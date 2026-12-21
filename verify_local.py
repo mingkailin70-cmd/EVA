@@ -77,12 +77,33 @@ try:
   check('Edge recall','白色杯子' in send('查看临时记忆')[0]['text'])
   send('清空临时记忆')
   check('Edge clear','白色杯子' not in send('查看临时记忆')[0]['text'])
+  page.locator('#week-panel summary').click()
+  page.locator('#week-preview').click()
+  page.locator('#week-status').filter(has_text='允许').wait_for(timeout=5000)
+  check('weekly requires permission',page.locator('#week-confirm').is_hidden())
+  with page.expect_response('**/api/memory/access'):
+   page.check('#access')
+  page.click('#week-preview')
+  page.wait_for_selector('#week-confirm:visible')
+  check('weekly authorized goal','读英语' in page.inner_text('#week-status'))
+  page.locator('#week-slots input').nth(1).fill('18:30')
+  check('weekly change invalidates',page.locator('#week-confirm').is_hidden())
+  page.click('#week-preview')
+  page.wait_for_selector('#week-confirm:visible')
+  check('weekly revised preview','18:30' in page.inner_text('#week-status'))
+  with closing(s.connect()) as db:
+   check('no writes from reads',db.execute('select count(*) from entries').fetchone()[0]==3 and db.execute('select count(*) from messages').fetchone()[0]==1)
+  page.click('#week-confirm')
+  page.locator('#week-status').filter(has_text='已添加').wait_for(timeout=5000)
+  page.reload()
+  page.locator('#goal-list').filter(has_text='读英语').wait_for(timeout=5000)
+  check('weekly persisted',len(page.request.get(base+'/api/goals').json()['goals'])==2)
   version=browser.version
   browser.close()
 finally:
  http.shutdown();http.server_close()
 with closing(s.connect()) as db:
- check('no writes from reads',db.execute('select count(*) from entries').fetchone()[0]==3 and db.execute('select count(*) from messages').fetchone()[0]==1)
+ check('weekly three tasks',db.execute('select count(*) from entries').fetchone()[0]==6)
 work.cleanup()
 Path('local-result.json').write_text(json.dumps(dict(checks=passed,edge=version,model=False,tools=b,example=a),ensure_ascii=False,indent=2),encoding='utf8')
 

@@ -10,6 +10,7 @@ import task_loop
 import memory_review
 import day_plan
 import goals_local
+import weekly_review
 import goal_progress
 import profile_local
 from agent_loop import AgentLoop, strict_object
@@ -132,6 +133,7 @@ def initialize():
         life.initialize(db)
         goals_local.initialize(db)
         wl.initialize(db)
+        weekly_review.initialize(db)
 
 
 def session_key(value):
@@ -295,7 +297,11 @@ class Handler(BaseHTTPRequestHandler):
                         return self.output({"steps":steps})
                     with closing(connect()) as db, db:
                         db.execute("BEGIN IMMEDIATE")
-                        result=goals_local.change(db,payload,datetime.now(timezone.utc))
+                        if payload.get("action") in ("review_week","confirm_week"):
+                            session_key(payload.get("session"))
+                            result=weekly_review.change(db,payload,datetime.now(timezone.utc))
+                        else:
+                            result=goals_local.change(db,payload,datetime.now(timezone.utc))
                 except ValueError as exc:
                     return self.output({"error":str(exc)},400)
                 return self.output(result)

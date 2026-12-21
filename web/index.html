@@ -41,6 +41,14 @@
 <button id="goal-confirm" type="button">确认添加</button>
 <button id="goal-cancel" type="button" class="quiet">取消预览</button>
 </div>
+<details id="week-panel">
+<summary>根据学习目标安排下周三次复习</summary>
+<p>读取本会话已授权的学习目标。选三天，每次从指定时间起的一小时里安排 30 分钟。每条已登记提醒按占用 30 分钟估算，未核对外部日历。确认后目标名称会写入跨会话可见的待办，之后关闭记忆权限不会删除这些待办。</p>
+<div id="week-slots"></div>
+<button id="week-preview" type="button">预览复习计划</button>
+<p id="week-status" role="status" style="white-space:pre-line"></p>
+<button id="week-confirm" type="button" hidden>确认添加三条待办</button>
+</details>
 <div id="goal-list"></div>
 </section>
 <section class="panel" id="recurring">
