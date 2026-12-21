@@ -34,3 +34,23 @@ class Vision(unittest.TestCase):
         self.assertEqual(text, ["样例"])
         self.assertEqual(model.tok.encode.call_args.args[0].count("<|image_pad|>"), 2)
         self.assertEqual(model.proc.stdin.getvalue(), b"GENI 3072 image_pad=248056 view.bin 248056,248056,12\n")
+
+    def test_page_binding(self):
+        from eva_queue import GenerationQueue
+        queue = GenerationQueue()
+        url = "https://example.org/article"
+        hit = dict(id="h", url=url)
+        page = dict(request_id="new", article_url=url, channel="background_browser",
+                    status="dom_unreadable", screen_region=dict(url=url, source_id="h", png=b"png"))
+        create = lambda: vision_local.page_reader(queue, None, "s", "new", hit, "读取标题")
+        read = create()
+        accept = lambda *_: None
+        with patch("vision_local.read_screen", return_value=["标题"]) as model:
+            self.assertRaises(ValueError, read, dict(page, request_id="old"), accept)
+            self.assertRaises(ValueError, read, dict(page, status="challenge"), accept)
+            self.assertRaises(ValueError, read, dict(page, article_url=url+"2"), accept)
+            self.assertEqual(read(page, accept), dict(status="done", observation="标题", sources=[]))
+            self.assertRaises(ValueError, read, page, accept)
+            cancelled = create()(page, lambda token, _: queue.cancel("s", token))
+            self.assertEqual(cancelled["status"], "cancelled")
+            model.assert_called_once()

@@ -97,10 +97,27 @@ try:
    check('no writes from reads',db.execute('select count(*) from entries').fetchone()[0]==3 and db.execute('select count(*) from messages').fetchone()[0]==1)
   page.click('#week-confirm')
   page.locator('#week-status').filter(has_text='已添加').wait_for(timeout=5000)
+  page.wait_for_load_state('networkidle')
   page.reload()
   page.locator('#goal-list').filter(has_text='读英语').wait_for(timeout=5000)
   check('weekly persisted',len(page.request.get(base+'/api/goals').json()['goals'])==2)
+  with closing(s.connect()) as db,db:
+   db.execute("UPDATE entries SET due='2020-01-01T00:00:00+00:00' WHERE kind='task' AND id=(SELECT min(entry_id) FROM goal_steps)")
+  page.wait_for_load_state('networkidle')
+  page.reload()
+  card=page.locator('#goal-list article').filter(has_text='练吉他')
+  card.get_by_text('预览重排').click(timeout=5000)
+  apply=card.get_by_text('确认调整',exact=False)
+  apply.wait_for(timeout=5000)
+  with closing(s.connect()) as db:
+   check('move preview no write',db.execute("SELECT count(*) FROM entries WHERE due LIKE '2020-%'").fetchone()[0]==1)
+  with page.expect_response(lambda r:r.url.endswith('/api/goals') and r.request.method=='POST') as moved:
+   apply.click(timeout=5000)
+  check('move approved',moved.value.json().get('ok'))
+  with closing(s.connect()) as db:
+   check('move persisted',not db.execute("SELECT id FROM entries WHERE due LIKE '2020-%'").fetchone())
   version=browser.version
+  page.wait_for_load_state('networkidle')
   browser.close()
 finally:
  http.shutdown();http.server_close()

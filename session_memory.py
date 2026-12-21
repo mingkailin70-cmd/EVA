@@ -22,6 +22,8 @@ def initialize(db):
 
 
 def reset(db, owner):
+    # 旧历史已被隔离，其到期时间不能再清掉后续的新对话。
+    db.execute("DELETE FROM context_expiry WHERE session=?", (owner,))
     db.execute(
         "INSERT OR REPLACE INTO history_floor SELECT ?,coalesce(max(id),0) FROM messages WHERE session=?",
         (owner, owner),
@@ -55,7 +57,6 @@ def purge(db, now):
         "SELECT session FROM working_notes WHERE expires<=? UNION SELECT session FROM context_expiry WHERE expires<=?",
         (now.isoformat(), now.isoformat()),
     ).fetchall():
-        db.execute("DELETE FROM context_expiry WHERE session=?", (row[0],))
         reset(db, row[0])
     db.execute("DELETE FROM working_notes WHERE expires<=?", (now.isoformat(),))
 
@@ -84,13 +85,15 @@ def history(db, owner, now):
 
 
 def epoch(db, session):
+    # 同一时刻替换临时信息时，到期时间可能相同。快照仅在内存中比较。
     return tuple(
         db.execute(
             """SELECT (SELECT rev FROM memory_revision WHERE id=1),
       EXISTS(SELECT 1 FROM memory_access WHERE session=?),
       (SELECT expires FROM working_notes WHERE session=?),
+      (SELECT body FROM working_notes WHERE session=?),
       (SELECT last_id FROM history_floor WHERE session=?)""",
-            (session, session, session),
+            (session, session, session, session),
         ).fetchone()
     )
 

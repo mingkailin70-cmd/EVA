@@ -1,6 +1,8 @@
 // 依赖 app.js 的会话和请求方法，切换会话或修改时段会作废旧预览。
 let weekToken=null,weekRevision=0
 function clearWeek(){
+  // 同一会话只保留最近一次排期预览。
+  document.querySelectorAll('.move-preview').forEach(panel=>panel.remove())
   weekToken=null
   weekRevision++
   el('week-status').textContent=''

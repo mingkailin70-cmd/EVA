@@ -53,3 +53,33 @@ def read_screen(port, stop, png, question):
     with encode(png) as image:
         if not stop.is_set():
             yield from port.stream(stop, lambda: req, image=image)
+
+
+def page_reader(queue, port, session, request_id, hit, question):
+    """仅供确认后的宿主创建。绑定本次命中，页面和模型均不能指定截图来源。"""
+    from threading import Lock
+
+    source_id, url = hit["id"], hit["url"]
+    if not all(isinstance(x, str) and x.strip() for x in (session, request_id, source_id, url, question)):
+        raise ValueError("缺少页面授权信息")
+    if not url.startswith("https://") or len(question) > 512:
+        raise ValueError("页面或问题不符合要求")
+    lock = Lock()
+
+    def observe(result, accept):
+        region = result.get("screen_region") or {}
+        if (result.get("request_id") != request_id or result.get("article_url") != url
+                or region.get("source_id") != source_id or region.get("url") != url
+                or result.get("channel") != "background_browser"
+                or result.get("status") not in ("unverified_body", "dom_unreadable")):
+            raise ValueError("截图与本次请求不匹配")
+        if not lock.acquire(blocking=False):
+            raise ValueError("本次截图已处理")
+        # 仅在队列完整结束后返回观察，不写聊天、记忆或已核实引用。
+        answers = []
+        status = queue.run(session, accept,
+                           lambda stop: read_screen(port, stop, region["png"], question),
+                           lambda _: None, answers.append)
+        return dict(status=status, observation=answers[0] if answers else "", sources=[])
+
+    return observe

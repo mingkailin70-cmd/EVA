@@ -95,3 +95,25 @@ with server.connect() as db:
         with closing(server.connect()) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM goals").fetchone()[0],0)
             self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0],2)
+
+    def test_move(self):
+        with closing(server.connect()) as db,db:
+            db.execute("INSERT INTO goals(id,title,total) VALUES(12,'英语',1)")
+            db.execute("INSERT INTO entries(id,kind,content,due) VALUES(98,'task','复习','2026-12-18T10:00:00+00:00')")
+            db.execute("INSERT INTO goal_steps VALUES(12,98)")
+        def move(token=None, action="confirm_move"):
+            p = dict(action=action, token=token) if token else dict(action="review_move",id=12)
+            with closing(server.connect()) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                return weekly.change(db,dict(session="a",**p),self.now)
+        ticket = move()["token"]
+        with closing(server.connect()) as db,db:
+            db.execute("UPDATE entries SET content='英语复习' WHERE id=98")
+        self.assertRaises(ValueError,move,ticket)
+        result = move()
+        ticket = result["token"]
+        self.assertRaises(ValueError,move,ticket,"confirm_week")
+        self.assertTrue(move(ticket)["ok"])
+        self.assertRaises(ValueError,move,ticket)
+        with closing(server.connect()) as db:
+            self.assertEqual(db.execute("SELECT due FROM entries WHERE id=98").fetchone()[0],result["items"][0]["due"])

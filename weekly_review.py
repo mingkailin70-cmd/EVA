@@ -9,11 +9,13 @@ from threading import Lock
 
 import life
 import profile_local
+import reschedule
+from reschedule import SESSION_LENGTH
 from plan import Span, first_free
 
 _lock = Lock()
 _pending = {}
-SESSION_LENGTH = timedelta(minutes=30)
+
 
 
 def initialize(db):
@@ -95,8 +97,22 @@ def change(db, p, now):
     if not db.in_transaction:
         raise RuntimeError("transaction required")
     owner = p["session"]
-    if p["action"] == "review_week" and set(p) == {"action", "session", "slots"}:
-        snapshot = preview(db, owner, p["slots"], now)
+    action = p["action"]
+    if action in ("review_week", "review_move"):
+        moving = action == "review_move"
+        key = "id" if moving else "slots"
+        if set(p) != {"action", "session", key}:
+            raise ValueError("请检查预览参数。")
+        if moving:
+            arg = p["id"]
+            snapshot = reschedule.preview(db, owner, arg, now)
+            view = {k: v for k, v in snapshot.items() if k != "rev"}
+            if not view["items"]:
+                return dict(token=None, **view)
+        else:
+            snapshot = preview(db, owner, p["slots"], now)
+            arg = list(p["slots"])
+            view = dict(items=snapshot[-1])
         token = secrets.token_urlsafe(24)
         with _lock:
             for k in list(_pending):
@@ -104,20 +120,33 @@ def change(db, p, now):
                     del _pending[k]
             if len(_pending) >= 64:
                 raise ValueError("预览过多，请稍后再试。")
-            _pending[token] = (time.monotonic() + 300, owner, list(p["slots"]), now, snapshot)
-        return dict(token=token, items=snapshot[-1])
-    if p["action"] != "confirm_week" or set(p) != {"action", "session", "token"} or type(p["token"]) != str:
+            _pending[token] = (time.monotonic() + 300, owner, arg, now, snapshot, action.replace("review_", "confirm_"))
+        return dict(token=token, **view)
+    if action not in ("confirm_week", "confirm_move") or set(p) != {"action", "session", "token"} or type(p["token"]) != str:
         raise ValueError("请重新预览。")
     # 同一张票据只消费一次，失败后要求重新预览。
     with _lock:
         ticket = _pending.get(p["token"])
-        if not ticket or ticket[1] != owner:
+        if not ticket or ticket[1] != owner or ticket[-1] != action:
             raise ValueError("预览无效或已提交。")
         del _pending[p["token"]]
-    limit, _, slots, issued, snapshot = ticket
+    limit, _, arg, issued, snapshot, _ = ticket
     if time.monotonic() >= limit or not issued <= now < issued + timedelta(minutes=5):
         raise ValueError("预览已过期。")
-    if preview(db, owner, slots, now) != snapshot:
+    if action == "confirm_move":
+        # 使用预览时刻重算方案，提交时仍要保证每个新时间都在未来。
+        if reschedule.preview(db, owner, arg, issued) != snapshot:
+            raise ValueError("日程或目标已变化，请重新预览。")
+        for item in snapshot["items"]:
+            if datetime.fromisoformat(item["due"]) <= now:
+                raise ValueError("新时段已过，请重新预览。")
+            updated = db.execute("""UPDATE entries SET due=?
+                WHERE id=? AND due IS ? AND kind='task' AND done=0""",
+                (item["due"], item["id"], item["before"]))
+            if updated.rowcount != 1:
+                raise ValueError("任务已变化，请重新预览。")
+        return dict(ok=True, id=arg)
+    if preview(db, owner, arg, now) != snapshot:
         raise ValueError("日程、权限或目标已变化，请重新预览。")
     _, title, key, items = snapshot
     gid = db.execute("INSERT INTO goals(title,signature,total) VALUES(?,?,3)", (title, key)).lastrowid

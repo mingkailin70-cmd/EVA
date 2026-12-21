@@ -639,6 +639,42 @@ el('goal-confirm').onclick=()=>{
   }
   changeGoal('/api/goals',{action:'confirm',token:goalDraft.token},'已添加到待办，可在下方跟踪进度。')
 }
+async function previewMove(g,box){
+  if(goalBusy||switching)return
+  clearWeek()
+  const owner=session,revision=weekRevision
+  lockGoals(true)
+  const panel=lifeNode(box,'div','正在核对未来七天的空档…')
+  panel.className='move-preview'
+  panel.setAttribute('role','status')
+  try{
+    const data=await req('/api/goals',{action:'review_move',session:owner,id:g.id})
+    if(owner!==session||revision!==weekRevision||!panel.isConnected)return
+    const reasons={not_scheduled:'原来未安排',past_slot:'原时段已过',registered_conflict_or_outside_window:'时间冲突或超出可用时段'}
+    const format=t=>t?beijing(t).slice(0,16):'未安排'
+    panel.textContent=data.items.length?'以下调整尚未保存，已完成的任务保持不变。':'没有可调整的任务。'
+    for(const item of data.items){
+      lifeNode(panel,'p',item.title+'（'+(reasons[item.reason]||'调整时段')+'）')
+      lifeNode(panel,'time',format(item.before)+' → '+format(item.due))
+    }
+    for(const note of data.advisories){
+      const task=g.items.find(x=>String(x.id)===String(note.task_id))
+      lifeNode(panel,'p',(task?.title||'待办')+(note.kind==='overdue'?'已逾期':'没有合适空档，暂不调整')).className='goal-warning'
+    }
+    if(data.token&&data.items.length){
+      const apply=lifeNode(panel,'button','确认调整（5 分钟内有效）')
+      apply.type='button'
+      apply.onclick=()=>{
+        if(goalBusy||switching||owner!==session||revision!==weekRevision)return
+        clearWeek()
+        changeGoal('/api/goals',{action:'confirm_move',session:owner,token:data.token},'已更新待办时间。')
+      }
+    }
+    const cancel=lifeNode(panel,'button','关闭预览')
+    cancel.type='button';cancel.className='quiet';cancel.onclick=clearWeek
+  }catch(err){panel.textContent=err.message}
+  finally{lockGoals(false)}
+}
 async function refreshGoals(){
   const seq=++goalSeq
   try{
@@ -665,6 +701,9 @@ async function refreshGoals(){
         lifeNode(row,'time',beijing(item.due).slice(0,16))
       }
       if(!g.stopped&&g.done<g.total){
+        const move=lifeNode(box,'button','预览重排')
+        move.type='button';move.className='quiet';move.disabled=goalBusy
+        move.onclick=()=>previewMove(g,box)
         const stop=lifeNode(box,'button','停止计划')
         stop.type='button';stop.className='quiet goal-stop';stop.disabled=goalBusy
         stop.onclick=()=>{

@@ -299,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.output({"steps":steps})
                     with closing(connect()) as db, db:
                         db.execute("BEGIN IMMEDIATE")
-                        if payload.get("action") in ("review_week","confirm_week"):
+                        if payload.get("action") in ("review_week","confirm_week","review_move","confirm_move"):
                             session_key(payload.get("session"))
                             result=weekly_review.change(db,payload,datetime.now(timezone.utc))
                         else:
