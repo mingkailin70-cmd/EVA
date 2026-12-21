@@ -1,5 +1,5 @@
 import unittest
-from agent_loop import AgentLoop
+from p3_web import run_web_research
 from p3_web import Hit
 from verified_https import Page
 from article_provider import Provider
@@ -11,8 +11,7 @@ def run(html,fail=False):
         if fail: raise ValueError("non_public_destination")
         return Page(U,html,(url,U))
     p=Provider(lambda *a,**k:[Hit("wool",U)],{"www.example.org"},reader=read)
-    a=AgentLoop(None,None)
-    return a.run_web_research("fixture","fixture-12345",Q,Q,provider=p)[0]["observations"][0]["data"]
+    return run_web_research("fixture","fixture-12345",Q,Q,provider=p)[0]["observations"][0]["data"]
 class TestArticle(unittest.TestCase):
     def test_source_passage(self):
         r=run("<title>Care</title><main><nav>dry wool sweater nonsense.</nav><article><p>Dry the wool sweater flat on a towel.</p></article></main>")

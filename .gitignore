@@ -2,8 +2,6 @@ __pycache__/
 state/
 models/
 runtime/
-*.log
-
 /verification/
 .codegraph/
 *.py[cod]

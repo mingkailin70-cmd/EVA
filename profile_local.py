@@ -97,6 +97,12 @@ def active_ids(db, session):
     return {eid for eid, _ in _active(db, session)[1]}
 
 
+def learning_goal(db, session):
+    # 复用画像的权限、到期和替换规则，不依赖前端分组文案。
+    return next((text for _, text in _active(db, session)[1]
+                 if text.strip().startswith(("我的学习目标是", "我学习目标是", "学习目标：", "学习目标:"))), None)
+
+
 def active_goals(db, session):
     return [text for _, text in _active(db, session)[1] if _label(text.strip()) == "当前目标"][:2]
 

@@ -1,0 +1,115 @@
+"""临时记忆和聊天上下文的有效期。历史可见不等于允许再次送入模型。"""
+from datetime import timedelta
+
+def initialize(db):
+    # 记忆失效后保留聊天记录，但不再把旧回复送给模型。
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS working_notes(
+      session TEXT PRIMARY KEY, body TEXT NOT NULL, expires TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS history_floor(
+      session TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS context_expiry(
+      session TEXT PRIMARY KEY, expires TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS forget_context AFTER DELETE ON memory_access BEGIN
+      INSERT OR REPLACE INTO history_floor SELECT OLD.session,coalesce(max(id),0)
+        FROM messages WHERE session=OLD.session;
+    END;
+    CREATE TRIGGER IF NOT EXISTS revision_context AFTER UPDATE OF rev ON memory_revision BEGIN
+      INSERT OR REPLACE INTO history_floor SELECT session,max(id) FROM messages
+      WHERE session IN (SELECT session FROM memory_access) GROUP BY session;
+    END;
+    """)
+
+
+def reset(db, owner):
+    db.execute(
+        "INSERT OR REPLACE INTO history_floor SELECT ?,coalesce(max(id),0) FROM messages WHERE session=?",
+        (owner, owner),
+    )
+
+
+def working(db, owner, now):
+    row = db.execute(
+        "SELECT body FROM working_notes WHERE session=? AND expires>?", (owner, now.isoformat())
+    ).fetchone()
+    return row[0] if row else ""
+
+
+def remember(db, owner, text, now):
+    if len(text) > 400 or not text.isprintable():
+        raise ValueError("临时信息限 400 字")
+
+    reset(db, owner)
+    if text:
+        db.execute(
+            "INSERT OR REPLACE INTO working_notes VALUES(?,?,?)",
+            (owner, text, (now + timedelta(hours=8)).isoformat()),
+        )
+        return "已记入当前会话，8 小时后失效。不会转入长期记忆。"
+    db.execute("DELETE FROM working_notes WHERE session=?", (owner,))
+    return "已清空当前会话临时信息并重置后续上下文。历史消息仍可查看。"
+
+
+def purge(db, now):
+    for row in db.execute(
+        "SELECT session FROM working_notes WHERE expires<=? UNION SELECT session FROM context_expiry WHERE expires<=?",
+        (now.isoformat(), now.isoformat()),
+    ).fetchall():
+        db.execute("DELETE FROM context_expiry WHERE session=?", (row[0],))
+        reset(db, row[0])
+    db.execute("DELETE FROM working_notes WHERE expires<=?", (now.isoformat(),))
+
+
+def history(db, owner, now):
+    expired = db.execute(
+        "SELECT 1 FROM working_notes WHERE session=? AND expires<=?", (owner, now.isoformat())
+    ).fetchone()
+    if (
+        expired
+        or db.execute(
+            "SELECT 1 FROM context_expiry WHERE session=? AND expires<=?", (owner, now.isoformat())
+        ).fetchone()
+    ):
+        return []
+    return [
+        dict(r)
+        for r in db.execute(
+            """SELECT role,content FROM
+      (SELECT id,role,content FROM messages WHERE session=? AND id>coalesce(
+       (SELECT last_id FROM history_floor WHERE session=?),0) ORDER BY id DESC LIMIT 48)
+       ORDER BY id""",
+            (owner, owner),
+        )
+    ]
+
+
+def epoch(db, session):
+    return tuple(
+        db.execute(
+            """SELECT (SELECT rev FROM memory_revision WHERE id=1),
+      EXISTS(SELECT 1 FROM memory_access WHERE session=?),
+      (SELECT expires FROM working_notes WHERE session=?),
+      (SELECT last_id FROM history_floor WHERE session=?)""",
+            (session, session, session),
+        ).fetchone()
+    )
+
+
+def expires(db, memories):
+    if not memories:
+        return None
+    marks = ",".join("?" for _ in memories)
+    return db.execute(
+        "SELECT min(review_at) FROM entries WHERE kind='memory' AND content IN (" + marks + ")", memories
+    ).fetchone()[0]
+
+
+def protect(db, owner, before, end, now):
+    if epoch(db, owner) != before or (end and end <= now.isoformat()):
+        reset(db, owner)
+    elif end:
+        db.execute(
+            """INSERT INTO context_expiry VALUES(?,?) ON CONFLICT(session)
+          DO UPDATE SET expires=min(expires,excluded.expires)""",
+            (owner, end),
+        )

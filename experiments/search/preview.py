@@ -1,23 +1,20 @@
 """EVA isolated search preview. No formal service or database dependency."""
+import json
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import json
 from secrets import token_urlsafe
 from time import monotonic
 from urllib.parse import parse_qs
 
-from agent_loop import AgentLoop
-from p3_web import normalize_query
 from browser_fallback import manual_links
+from p3_web import _public_url, normalize_query, run_web_research
+
 
 def make_handler(provider=None, *, prefix=""):
     if prefix not in ("", "/research"):
         raise ValueError("unsupported preview mount")
     home = prefix + "/"
     pending = {}
-    def blocked(*a, **kw):
-        raise RuntimeError("the preview cannot call the model or database")
-    agent = AgentLoop(blocked, blocked)
 
     class UI(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -60,16 +57,35 @@ def make_handler(provider=None, *, prefix=""):
                     if pending[token][1]<=now: pending.pop(token)
                 if len(pending)>=16: return self.send_page("<p>确认请求过多，稍后再试。</p>",429)
                 token=token_urlsafe(24)
-                pending[token]=(q,now+90)
-                return self.send_page(f'<p>即将发送：{escape(q)}</p><form method="post" action="{prefix}/search">'
-                    f'<input type="hidden" name="ticket" value="{token}"><button>确认搜索</button></form><p><a href="{home}">返回</a></p>')
-            if self.path==prefix+"/search" and set(params)=={"ticket"} and len(params["ticket"])==1:
+                pending[token]=(q,now+(300 if provider is None else 90))
+                return self.send_page(f'<p>即将发送：{escape(q)}</p>'+
+                    ((f'<form method="post" action="{prefix}/search">'
+                    f'<input type="hidden" name="ticket" value="{token}"><button>确认搜索</button></form>') if provider is not None else '')
+                    + (manual_links(q)+f'<form method="post" action="{prefix}/attach"><input type="hidden" name="ticket" value="{token}">'
+                       '<label>公开链接 <input name="url" type="url" required maxlength="2048"></label><button>带回链接（不验证正文）</button></form>' if provider is None else '')
+                    + f'<p><a href="{home}">返回</a></p>')
+            if provider is None and self.path==prefix+"/attach" and set(params)=={"ticket","url"} and all(len(v)==1 for v in params.values()):
+                token=params["ticket"][0]
+                record=pending.get(token)
+                if not record or record[1]<=monotonic():
+                    pending.pop(token,None)
+                    return self.send_page(f'<p>链接提交已过期或已使用。 <a href="{home}">重新开始</a></p>',403)
+                q=record[0]
+                url=params["url"][0].strip()
+                if len(url)>2048 or any(ord(c)<33 or c=="\\" for c in url) or not _public_url(url):
+                    return self.send_page("<p>请输入公开 HTTPS 链接。返回原页可重填。</p>",400)
+                if pending.pop(token,None) is not record:
+                    return self.send_page("<p>该链接已提交。</p>",403)
+                return self.send_page(f'<h2>手动附加：未读取正文，不作引用</h2><p>{escape(q)}</p>'
+                                      f'<a rel="noreferrer" href="{escape(url,quote=True)}">{escape(url)}</a>'
+                                      f'<p><a href="{home}">新查询</a></p>')
+            if provider is not None and self.path==prefix+"/search" and set(params)=={"ticket"} and len(params["ticket"])==1:
                 token=params["ticket"][0]
                 record=pending.pop(token,None)
                 if not record or record[1]<=monotonic():
                     return self.send_page(f'<p>确认已过期或使用，请<a href="{home}">重新输入</a>。</p>',403)
                 q=record[0]
-                result=agent.run_web_research("local-p3-preview",token,q,q,provider=provider)[0]
+                result=run_web_research("local-p3-preview",token,q,q,provider=provider)[0]
                 data=result["observations"][0]["data"]
                 status={"unavailable":"暂无授权的搜索通道","discovery_only":"找到链接，未核实可引用正文",
                         "single_source_reference":"单源参考，未经交叉核验"}.get(result["state"],"没有足够证据")

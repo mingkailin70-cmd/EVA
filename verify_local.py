@@ -1,9 +1,10 @@
 from pathlib import Path
-import os,tempfile,json,time,threading,urllib.request
+import os,tempfile,json,threading
 from datetime import datetime,timezone,timedelta
 from contextlib import closing
 from playwright.sync_api import sync_playwright
 os.environ.update(EVA_NO_MODEL='1',EVA_ENGINE_ASSETS=os.environ.get('EVA_ENGINE_ASSETS',str(Path(__file__).resolve().parent)))
+import session_memory
 import server as s,workspace_loop as w
 Path('state').mkdir(exist_ok=True)
 work=tempfile.TemporaryDirectory(dir='state')
@@ -19,17 +20,17 @@ with closing(s.connect()) as db,db:
  db.execute("insert into memory_access values('a')")
  db.execute("insert into entries(kind,content) values('memory','我的学习目标是学吉他')")
  db.execute("insert into messages(role,content,session) values('user','旧消息','a')")
- w.remember(db,'a','明天试课',now)
- check('note isolation',not w.working(db,'b',now) and w.working(db,'a',now)=='明天试课')
- check('expiry',not w.working(db,'a',now+timedelta(hours=8)))
- w.purge(db,now+timedelta(hours=9))
+ session_memory.remember(db,'a','明天试课',now)
+ check('note isolation',not session_memory.working(db,'b',now) and session_memory.working(db,'a',now)=='明天试课')
+ check('expiry',not session_memory.working(db,'a',now+timedelta(hours=8)))
+ session_memory.purge(db,now+timedelta(hours=9))
  check('expired removed',not db.execute('select * from working_notes').fetchone())
  args=dict(action='preview',title='练吉他',start=(now+timedelta(days=2)).date().isoformat(),clock='14:00',count=2,interval=2)
  token=s.goals_local.change(db,args,now)['token']
  s.goals_local.change(db,dict(action='confirm',token=token),now)
 with closing(s.connect()) as db,db:
  db.execute("update entries set content='我的学习目标是读英语' where kind='memory'")
- check('history fence',not w.history(db,'a',now))
+ check('history fence',not session_memory.history(db,'a',now))
 check('corrected goal','读英语' in w.run(s.connect,'a','学习目标')['text'])
 check('permission',w.run(s.connect,'b','学习目标')['state']=='incomplete')
 check('planner',w.run(s.connect,'a','请帮我看看',lambda _,frame:'[]' if json.loads(frame)['observations'] else '["today.brief","goals.progress"]')['tools']==['today.brief','goals.progress'])
@@ -43,15 +44,15 @@ with closing(s.connect()) as db,db:
  db.execute("insert into memory_access values('a')")
  db.execute("update entries set review_at=? where kind='memory'",((now+timedelta(hours=1)).isoformat(),))
  db.execute("insert into messages(role,content,session) values('assistant','回忆','a')")
- w.protect(db,'a',w.epoch(db,'a'),w.expires(db,['我的学习目标是读英语']),now)
- check('expiry fence',w.history(db,'a',now) and not w.history(db,'a',now+timedelta(hours=2)))
+ session_memory.protect(db,'a',session_memory.epoch(db,'a'),session_memory.expires(db,['我的学习目标是读英语']),now)
+ check('expiry fence',session_memory.history(db,'a',now) and not session_memory.history(db,'a',now+timedelta(hours=2)))
  rows=s.life.recall(db,'a','我的学习目标是什么')
  check('real BGE encoder',s.life.semantic_local.status=='ready' and '我的学习目标是读英语' in rows)
- stamp=w.epoch(db,'a')
+ stamp=session_memory.epoch(db,'a')
  db.execute("delete from memory_access")
  db.execute("insert into messages(role,content,session) values('assistant','撤权时的在途回复','a')")
- w.protect(db,'a',stamp,None,now)
- check('inflight revoked',not w.history(db,'a',now))
+ session_memory.protect(db,'a',stamp,None,now)
+ check('inflight revoked',not session_memory.history(db,'a',now))
  db.execute("delete from messages where role='assistant'")
 http=s.ThreadingHTTPServer(('127.0.0.1',0),s.Handler)
 s.PORT=http.server_port

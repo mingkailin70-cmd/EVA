@@ -26,17 +26,19 @@ class Recovery(unittest.TestCase):
         fake = FakeEngine()
         slot.acquire()
         t = threading.Thread(target=watch, args=(fake, slot, stop, (.01,)))
-        t.start()
-        try:
-            time.sleep(.04)
-            self.assertEqual(fake.starts, 0)
-            slot.release()
-            until = time.monotonic() + 1
-            while not fake.ready() and time.monotonic() < until:
-                time.sleep(.01)
-            self.assertTrue(fake.ready())
-            self.assertEqual(fake.starts, 2)
-        finally:
-            stop.set()
-            t.join(3)
+        # 首次启动故意失败，断言已记录异常，避免误报为真实故障。
+        with self.assertLogs(level="ERROR"):
+            t.start()
+            try:
+                time.sleep(.04)
+                self.assertEqual(fake.starts, 0)
+                slot.release()
+                until = time.monotonic() + 1
+                while not fake.ready() and time.monotonic() < until:
+                    time.sleep(.01)
+                self.assertTrue(fake.ready())
+                self.assertEqual(fake.starts, 2)
+            finally:
+                stop.set()
+                t.join(3)
         self.assertFalse(t.is_alive())

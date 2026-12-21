@@ -1,5 +1,6 @@
 import json
 import logging
+import session_memory
 import workspace_loop as wl
 import reminders
 import life
@@ -33,6 +34,7 @@ DB = Path(os.environ.get("EVA_DB", ROOT / "state" / "eva.sqlite3"))
 PORT = int(os.environ.get("EVA_PORT", "38117"))
 engine = Engine()
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/weekly.js": ("weekly.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"),
           "/agent": ("agent.html", "text/html"), "/agent.js": ("agent.js", "text/javascript")}
 LIMIT = threading.BoundedSemaphore(1)
@@ -132,7 +134,7 @@ def initialize():
         reminders.initialize(db)
         life.initialize(db)
         goals_local.initialize(db)
-        wl.initialize(db)
+        session_memory.initialize(db)
         weekly_review.initialize(db)
 
 
@@ -491,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not note and user!="清空临时记忆":raise ValueError()
                     with closing(connect()) as db,db:
                         db.execute("BEGIN IMMEDIATE")
-                        text=wl.remember(db,session,note,now)
+                        text=session_memory.remember(db,session,note,now)
                     data=dict(text=text,tools=["session.update"],ms=0,state="updated")
             except (sqlite3.Error,Busy,OSError,RuntimeError):
                 return self.output({"error":"本次工具请求未完成，请稍后再试。"},503)
@@ -552,10 +554,10 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect()) as db:
                 db.execute("BEGIN")
                 now=datetime.now(timezone.utc)
-                note=wl.working(db,session,now)
-                current["messages"]=wl.history(db,session,now)
+                note=session_memory.working(db,session,now)
+                current["messages"]=session_memory.history(db,session,now)
                 memories=life.recall(db,session,user)
-                snapshot[:]=[wl.epoch(db,session),wl.expires(db,memories)]
+                snapshot[:]=[session_memory.epoch(db,session),session_memory.expires(db,memories)]
                 used[:]=memories
             profile = "你是 EVA，本地个人助手。用自然中文，先说结论，给出可操作建议。默认用三条以内、120字内说明；用户要求细节才展开。未调用外部资料，不声称已联网或完成现实操作。普通回答不写入长期记忆；不要说“已记住”“已保存偏好”或暗示以后一定会记得。"
             if note:
@@ -596,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect()) as db, db:
                 db.executemany("INSERT INTO messages(role,content,session) VALUES (?,?,?)",
                                [("user", user, session), ("assistant", answer, session)])
-                wl.protect(db,session,*snapshot,datetime.now(timezone.utc))
+                session_memory.protect(db,session,*snapshot,datetime.now(timezone.utc))
 
         try:
             try:
@@ -641,7 +643,7 @@ def _run_service():
                     try:
                         reminders.collect(connect)
                         with closing(connect()) as cleanup,cleanup:
-                            wl.purge(cleanup,datetime.now(timezone.utc))
+                            session_memory.purge(cleanup,datetime.now(timezone.utc))
                         life.collect(connect)
                         desktop_alert.tick(connect)
                     except sqlite3.Error:

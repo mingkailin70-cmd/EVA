@@ -1,7 +1,23 @@
 import copy
 import unittest
 
-from proposal_adapter import build_review, demo_input
+from proposal_adapter import build_review
+
+def demo_input():
+    def s(day,a,b):
+        return {"start":f"2026-12-{day:02d}T{a}:00+08:00","end":f"2026-12-{day:02d}T{b}:00+08:00"}
+    return {
+        "now":"2026-12-21T09:30:00+08:00","until":"2026-12-28T21:00:00+08:00",
+        "availability":[s(22,"19:00","20:00"),s(24,"18:00","18:45"),s(27,"14:00","14:45")],
+        "busy":[s(22,"19:00","19:15")],"quiet":["22:00","08:00"],
+        "tasks":[
+            {"id":"review.done","minutes":30,"done":True,"planned":s(20,"13:00","13:30")},
+            {"id":"review.one","minutes":45,"priority":9,"due":"2026-12-22T21:00:00+08:00","planned":s(22,"19:00","19:45")},
+            {"id":"review.two","minutes":45,"priority":7,"due":"2026-12-24T21:00:00+08:00"},
+            {"id":"review.three","minutes":45,"priority":6,"due":"2026-12-27T16:00:00+08:00"},
+            {"id":"review.optional","minutes":60},
+        ],
+    }
 
 class Envelope(unittest.TestCase):
     def test_three_sessions_completed_retained_and_known_conflict_avoided(self):

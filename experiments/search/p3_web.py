@@ -99,3 +99,13 @@ def run_web(query, confirmed_query, provider, *, deadline=None):
             return stop("single_source_reference","original_passage_verified_not_cross_checked",attempts)
         attempts.append({"url":hit['url'],"reason":evidence.get('reason') if excerpt else "no_relevant_original_passage"})
     return stop("discovery_only",attempts[-1]["reason"] if attempts else "deadline",attempts)
+
+
+def run_web_research(session, request_id, question, confirmed_query, *, provider=None):
+    # 实验入口只保留请求校验和结果封装，不依赖日程、数据库或模型。
+    if (type(session) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session)
+            or type(request_id) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{12,64}", request_id)):
+        raise ValueError("identity")
+    data = run_web(question, confirmed_query, provider)
+    return {"state": data["status"], "observations": [{"tool": "web.research", "data": data}],
+            "writes": 0}, 200

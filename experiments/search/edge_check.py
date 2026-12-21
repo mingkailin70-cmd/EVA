@@ -1,8 +1,7 @@
-import sys,asyncio,json,time,ctypes as C
+import asyncio,json,time,ctypes as C
 from pathlib import Path
 
 from edge_offline_host import offline_dom
-from playwright.async_api import async_playwright
 from ctypes import wintypes as W
 import os
 class Entry(C.Structure):

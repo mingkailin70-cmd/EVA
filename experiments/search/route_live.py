@@ -1,12 +1,11 @@
 """Standalone public fixture only, using the currently configured system HTTPS proxy."""
 from pathlib import Path
-import urllib.request,urllib.parse,http.client,ssl,json,time,sys,uuid
+import json,time,sys,uuid
 
-from agent_loop import AgentLoop
+from p3_web import run_web_research
 from browser_provider import Hit,SearchObservation
 from research_provider import ResearchProvider
 from html import unescape
-def blocked(*_):raise AssertionError
 class Public:
  def __init__(self):self.trace=[];self.body=None
  def get(self,host,path,deadline):
@@ -56,7 +55,7 @@ if __name__!="__main__" or sys.argv[1:]!=["--allow-public-fixtures"]:
 out=[]
 for q in ['PolyStrata','chain rust']:
  src=Public()
- data=AgentLoop(blocked,blocked).run_web_research('isolated',uuid.uuid4().hex,q,q,provider=ResearchProvider(src.observe,verified_body=src.read))[0]
+ data=run_web_research('isolated',uuid.uuid4().hex,q,q,provider=ResearchProvider(src.observe,verified_body=src.read))[0]
  r=data['observations'][0]['data']
  out.append(dict(q=q,steps=src.trace,hits=len(r['results']),status=r['status'],body=src.body,verified_citations=len(r['sources'])))
  print(out[-1])

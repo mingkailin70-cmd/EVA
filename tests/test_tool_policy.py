@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 from tool_policy import permitted,TOOLS
+import session_memory
 import workspace_loop as w
 import tempfile,server
 from pathlib import Path
@@ -10,10 +11,10 @@ class Policy(unittest.TestCase):
         self.assertEqual(len(TOOLS),10)
         self.assertEqual(len(permitted('agenda')),3)
         self.assertEqual(len(permitted('agenda',propose=True)),4)
-        self.assertFalse(set(permitted('agenda',propose=True)) & set(w.CATALOG))
+        self.assertFalse(set(permitted('agenda',propose=True)) & set(permitted('workspace',memory=True)))
     def test_no_implicit_grant(self):
         for value in (False,None,1,"true"):
-            self.assertFalse(set(permitted('workspace',memory=value)) & w.PRIVATE)
+            self.assertFalse(set(permitted('workspace',memory=value)) & {'memory.goals','memory.recall'})
     def test_revoke_during_read(self):
         with tempfile.TemporaryDirectory() as folder,patch.object(server,'DB',Path(folder)/'test.sqlite'):
             server.initialize()
@@ -56,17 +57,17 @@ class Policy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder,patch.object(server,'DB',Path(folder)/'test.sqlite'):
             server.initialize()
             with server.closing(server.connect()) as db,db:
-                w.remember(db,'a','new',now)
+                session_memory.remember(db,'a','new',now)
                 db.execute("insert into context_expiry values('a',?)",(now.isoformat(),))
             server.initialize()
             with server.closing(server.connect()) as db,db:
-                w.purge(db,now)
-                self.assertEqual(w.working(db,'a',now),'new')
-                self.assertFalse(w.working(db,'b',now))
-                w.purge(db,now+timedelta(hours=8))
+                session_memory.purge(db,now)
+                self.assertEqual(session_memory.working(db,'a',now),'new')
+                self.assertFalse(session_memory.working(db,'b',now))
+                session_memory.purge(db,now+timedelta(hours=8))
             server.initialize()
             with server.closing(server.connect()) as db:
-                self.assertFalse(w.working(db,'a',now))
+                self.assertFalse(session_memory.working(db,'a',now))
 
     def test_stream_protocol(self):
         import io,json

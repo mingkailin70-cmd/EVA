@@ -1,7 +1,7 @@
-"""Offline smoke check for the actual isolated v1.2 Agent entry."""
+"""离线验证搜索实验的只读入口。"""
 import json,unittest,sys
 from dataclasses import replace
-from agent_loop import AgentLoop
+from p3_web import run_web_research
 from p3_web import Hit, Receipt
 from evidence import BrowserPage
 
@@ -9,8 +9,6 @@ QUERY="How should I air-dry a wool sweater?"
 BODY="For this fixture, dry the sweater flat on a clean towel, away from direct heat."
 URL="https://www.iana.org/domains/reserved"
 
-def forbidden(*a, **kw):
-    raise AssertionError("unexpected model/database call")
 
 class Fixture:
     def __init__(self):
@@ -24,7 +22,7 @@ class Fixture:
         return replace(Receipt(request_id,url,page,True,True,True),**self.override)
 
 def call(provider=None, confirmation=QUERY):
-    return AgentLoop(forbidden,forbidden).run_web_research(
+    return run_web_research(
         "fixture", "local-test-1234",QUERY,confirmation,provider=provider)[0]
 
 class Checks(unittest.TestCase):

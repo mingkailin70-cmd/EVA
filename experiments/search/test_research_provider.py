@@ -1,6 +1,6 @@
 import unittest
 from time import monotonic
-from agent_loop import AgentLoop
+from p3_web import run_web_research
 from browser_provider import SearchObservation
 from evidence import BrowserPage
 from p3_web import Hit, Receipt
@@ -16,8 +16,7 @@ def read(url, *, query, request_id, deadline):
     page = BrowserPage(query, "Wool care", url, "Wool care", "", "body_verified", BODY)
     return Receipt(request_id, url, page, True, True, True)
 def run(reader):
-    agent = AgentLoop(None, None)
-    reply, _ = agent.run_web_research("fixture", "fixture-1627", Q, Q, provider=ResearchProvider(observe, verified_body=reader))
+    reply, _ = run_web_research("fixture", "fixture-1627", Q, Q, provider=ResearchProvider(observe, verified_body=reader))
     return reply["observations"][0]["data"]
 
 class ResearchIntegration(unittest.TestCase):

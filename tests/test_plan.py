@@ -1,13 +1,25 @@
 import unittest
 from datetime import datetime, time, timedelta
-from demo import d, span
 from plan import Span, Task, propose
+
+def d(s):
+    return datetime.fromisoformat("2026-12-21T" + s + ":00+08:00")
+
+def span(a,b):
+    return Span(d(a),d(b))
 
 class Planning(unittest.TestCase):
     def call(self, **kw):
         args=dict(now=d("09:30"),until=d("18:00"),tasks=[],availability=[span("10:00","14:00")],busy=[])
         args.update(kw)
         return propose(**args)
+    def test_running_task_blocks_higher_priority(self):
+        running=Task("running",60,planned=span("09:15","10:15"))
+        high=Task("high",30,priority=9,planned=span("10:00","10:30"))
+        result=self.call(tasks=[high,running])
+        self.assertEqual([c["task_id"] for c in result["changes"]],["high"])
+        self.assertEqual(result["changes"][0]["to"]["start"],d("10:15").isoformat())
+
     def test_move_conflict_with_adjacent_boundary(self):
         r=self.call(tasks=[Task("a",30,planned=span("10:15","10:45"))],busy=[span("10:00","11:00")])
         self.assertEqual(r["changes"][0]["to"],{"start":d("11:00").isoformat(),"end":d("11:30").isoformat()})
