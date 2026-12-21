@@ -15,7 +15,7 @@ class ModelInput:
             raise ValueError("invalid effort")
         if not isinstance(self.profile, str) or not isinstance(self.user, str):
             raise ValueError("invalid model text")
-        if type(self.history) is not tuple or len(self.history) > 24:
+        if type(self.history) is not tuple or len(self.history) > 48:
             raise ValueError("invalid transcript")
         for turn in self.history:
             if (type(turn) is not tuple or len(turn) != 2 or

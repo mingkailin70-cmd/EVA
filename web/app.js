@@ -426,7 +426,7 @@ el('ask').addEventListener('submit',async e=>{
         if(data.done){
           if(el('access').checked)showContext(data,current)
           done=true;stop.disabled=true
-          metric.textContent=data.model+' · 首字（含排队）'+(data.firstMs/1000).toFixed(2)+' 秒'+
+          metric.textContent=data.model+(data.tools?.length?' · '+data.tools.join(' → '):'')+' · 首字（含排队）'+(data.firstMs/1000).toFixed(2)+' 秒'+
             (data.memorySaved===false?' · 未写入长期记忆':'')
           if(el('query').value.trim()===text)el('query').value=''
         }

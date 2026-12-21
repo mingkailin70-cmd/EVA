@@ -23,3 +23,7 @@ runtime/
 *.log
 .vscode/
 .idea/
+
+local-result.json
+edge-check.json
+route-live.json

@@ -7,7 +7,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 ASSETS = Path(os.environ["EVA_ENGINE_ASSETS"]) if "EVA_ENGINE_ASSETS" in os.environ else ROOT
 MODEL = ASSETS / "models/IQ4_XS"
-NAME = "Qwen4-35B-A3B · IQ4_XS 16K"
+CONTEXT=int(os.getenv("EVA_CONTEXT","16384"))
+if CONTEXT not in (16384,32768,65536):raise ValueError("Unsupported EVA_CONTEXT")
+NAME = f"Qwen4-35B-A3B · IQ4_XS {CONTEXT//1024}K"
 
 
 def route(text, choice="auto"):
@@ -60,7 +62,7 @@ class Engine:
                 raise ValueError("Unexpected tokenizer")
             args = [str(ASSETS / "runtime/PolyStrata/strata-poly.exe"), "--serve", "--model",
                     str(next(MODEL.glob("*00001-of-00002.gguf"))), "--threads", "8",
-                    "--max-context", "16384", "--vram-reserve-mib", "1536",
+                    "--max-context", str(CONTEXT), "--vram-reserve-mib", "1536",
                     "--vram-pool", "--ram-experts-mib", "10240", "--kv", "q8_0"]
             # 停止期间不得再启动模型子进程。
             with self._process_lock:
@@ -100,7 +102,7 @@ class Engine:
         old = [turn(m["role"], ("<think></think>" if m["role"] == "assistant" else "") + clean(m["content"])) for m in history]
         while True:
             ids = self.tok.encode(head + "".join(old) + tail).ids
-            if len(ids) <= 16384 - 3072:
+            if len(ids) <= CONTEXT - 3072:
                 break
             if not old:
                 raise ValueError()

@@ -1,0 +1,146 @@
+"""本机任务助手：检查重复提醒 → 建议错开 → 明确确认 → 条件更新并回读。"""
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import re
+import secrets
+import sqlite3
+import threading
+import time
+
+BJ = timezone(timedelta(hours=8))
+UTC = timezone.utc
+INTENT = re.compile(
+    r"(?:请)?(?:帮我)?(?:检查一下|检查|查看|看看|看下|查查|查一下|调整|错开)?"
+    r"(?P<when>今天|明天|未来七天|未来7天)?(?:的)?(?:待办|任务|提醒|日程|安排)?"
+    r"(?:有没有|有无|是否有|有|的)?(?:时间)?(?:冲突|撞车|重叠)(?:了)?(?:吗|嘛)?[？?。！!]*"
+)
+
+
+def requested_scope(text):
+    if re.fullmatch(r"(?:帮我)?看看我(今天|明天)两项待办是否撞时间[，,]?给个调整建议[。？?]?",text.strip()):
+        return "今天" if "今天" in text else "明天"
+    match = INTENT.fullmatch(text.strip())
+    if not match or len(text.strip("？?。！!")) <= 2:
+        return None
+    return match["when"] or "未来7天"
+
+
+@dataclass(frozen=True)
+class Move:
+    who: int
+    title: str
+    due: str
+    target: str
+    collisions: tuple
+
+
+def pending_rows(db, scope, now, limit):
+    """在统一的北京时间范围内只读取有提醒时间的未完成待办。"""
+    day = now.astimezone(BJ).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = day + timedelta(days=1) if scope == "明天" else now
+    end = day + timedelta(days={"今天": 1, "明天": 2}.get(scope, 7))
+    return db.execute("""
+        SELECT id, content, due FROM entries
+        WHERE kind='task' AND done=0 AND due>=? AND due<? ORDER BY due,id LIMIT ?
+    """, (start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat(), limit)).fetchall()
+
+
+def inspect(db, scope, now):
+    """只看提醒时间点，不推断活动时长。"""
+    return inspect_rows(pending_rows(db, scope, now, 501), scope)
+
+
+def inspect_rows(rows, scope):
+    if len(rows) > 500:
+        return {"text": "范围内超过 500 条提醒，请缩小时间范围。", "coverageComplete": False}, None
+    slots = {}
+    for row in rows:
+        slots.setdefault(row["due"][:16], []).append(tuple(row))
+    clashes = [group for group in slots.values() if len(group) > 1]
+    summary = f"{scope}有 {len(rows)} 条未到期提醒，{len(clashes)} 个时间点重叠。"
+    if not clashes:
+        return {"text": summary}, None
+    # 一次只处理最早一组中的一项。先保留排在前面的提醒。
+    group = clashes[0]
+    who, title, due = group[-1]
+    old = datetime.fromisoformat(due).astimezone(BJ)
+    view = {"text": summary, "time": old.strftime("%m-%d %H:%M"),
+            "other": group[0][1], "title": title, "taskId": who,
+            "together": len(group)}
+    # 保存可见的首项及同一时点的编号，避免在内存里缓存整批私密标题。
+    snapshot = (group[0], tuple(row[0] for row in group))
+    for step in range(1, 9):
+        new = old + timedelta(minutes=15 * step)
+        if new.date() != old.date() or new.hour >= 22:
+            break
+        target = new.astimezone(UTC).isoformat()
+        if target[:16] not in slots:
+            view["newTime"] = new.strftime("%m-%d %H:%M")
+            return view, Move(who, title, due, target, snapshot)
+    view["text"] += " 两小时内没有合适的同日空位（只建议 22 点前的提醒）。"
+    return view, None
+
+
+class TaskLoop:
+    def __init__(self, connect, clock=time.monotonic, now=lambda: datetime.now(UTC)):
+        self.connect, self.clock, self.now = connect, clock, now
+        self.pending = {}
+        self.lock = threading.Lock()
+
+    def review(self, session, scope):
+        if scope not in ("今天", "明天", "未来7天", "未来七天"):
+            raise ValueError("scope")
+        with closing(self.connect()) as db:
+            view, move = inspect(db, scope, self.now())
+        if move:
+            with self.lock:
+                t = self.clock()
+                self.pending = {key:v for key,v in self.pending.items() if v[0] > t}
+                if len(self.pending) >= 64:
+                    self.pending.pop(next(iter(self.pending)))
+                key = secrets.token_hex(24)
+                self.pending[key] = (t+300, session, scope, move)
+                view["proposal"] = key
+        return view
+
+    def decide(self, session, token, action):
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{48}", token):
+            raise ValueError("token")
+        if action not in ("confirm", "dismiss"):
+            raise ValueError("action")
+        with self.lock:
+            item = self.pending.get(token)
+            if not item or item[1] != session:
+                return {"error": "方案不存在或已处理，请刷新待办核对。"}, 409
+            expires, _, scope, move = self.pending.pop(token)
+        if action == "dismiss":
+            return {"state": "dismissed", "text": "已取消这份建议，未修改待办。"}, 200
+
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            # 确认后按最新数据重新计算，不能改成用户没看过的另一个时间。
+            _, current = inspect(db, scope, self.now())
+            if self.clock() >= expires or current != move:
+                db.rollback()
+                return {"error": "方案过期或提醒已变化，本次未修改。请核对新建议。",
+                        "review": self.review(session, scope)}, 409
+            n = db.execute("""
+                UPDATE entries SET due=?
+                WHERE id=? AND kind='task' AND done=0 AND content=? AND due=?
+            """, (move.target, move.who, move.title, move.due)).rowcount
+            if n != 1 or not self._matches(db, move):
+                raise sqlite3.IntegrityError("reschedule verification failed")
+
+        with closing(self.connect()) as db:
+            if not self._matches(db, move):
+                return {"error": "提交后状态有变化，请刷新核对。"}, 409
+        return {"state": "verified", "taskId": move.who, "due": move.target,
+                "text": "已改期并回读核对。再次检查可以处理其他冲突。"}, 200
+
+    @staticmethod
+    def _matches(db, move):
+        return bool(db.execute("""
+            SELECT 1 FROM entries WHERE id=? AND kind='task' AND done=0
+            AND content=? AND due=?
+        """, (move.who, move.title, move.target)).fetchone())
