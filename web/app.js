@@ -350,6 +350,7 @@ el('ask').addEventListener('submit',async e=>{
   e.preventDefault()
   const text=el('query').value.trim()
   if(!text||streaming||switching||taskBusy)return
+  if(openWeeklyRequest(text))return
   const range=text.match(/今天|明天|未来[七7]天/)
   if(!text.startsWith('助理：') && range && /待办|提醒/.test(text) && /冲突|撞时间|重叠/.test(text) &&
      !/删除|添加|新建|提醒我|调整|修改|移动|取消|(?<!不)改期/.test(text)){

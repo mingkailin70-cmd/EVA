@@ -84,7 +84,8 @@ try:
   check('weekly requires permission',page.locator('#week-confirm').is_hidden())
   with page.expect_response('**/api/memory/access'):
    page.check('#access')
-  page.click('#week-preview')
+  page.fill('#query','结合我的学习目标和日程，给下周安排三次复习。')
+  page.click('#send')
   page.wait_for_selector('#week-confirm:visible')
   check('weekly authorized goal','读英语' in page.inner_text('#week-status'))
   page.locator('#week-slots input').nth(1).fill('18:30')

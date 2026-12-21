@@ -34,14 +34,14 @@ class ModelPort:
     def can_accept(self):
         return self.demand is not None or self.engine.ready()
 
-    def stream(self, stop, load_input):
+    def stream(self, stop, load_input, *, image=None):
         # 到队首且取得同一个引擎锁后才构造输入，不遗漏前一轮答案。
         def invoke():
             request = load_input()
             if not isinstance(request, ModelInput):
                 raise ValueError("invalid model input")
             history = [{"role": role, "content": text} for role, text in request.history]
-            return self.engine.stream(request.effort, request.profile, history, request.user)
+            return self.engine.stream(request.effort, request.profile, history, request.user, image=image)
 
         return exclusive_stream(self.engine, self.limit, self.demand, stop, invoke)
 

@@ -92,11 +92,22 @@ class Engine:
             raise OSError("PolyStrata protocol error")
         return line
 
-    def stream(self, effort, profile, history, user):
+    def stream(self, effort, profile, history, user, *, image=None):
         def turn(role, body):
             return f"<|im_start|>{role}\n{body}<|im_end|>\n"
         head = turn("system", f"Reasoning effort is set to {effort}.") + turn("system", clean(profile))
-        tail = turn("user", clean(user)) + "<|im_start|>assistant\n<think>"
+        prefix = "GEN 3072 "
+        visual = ""
+        if image is not None:
+            vector, count = image
+            if not 1 <= count <= 512 or any(c.isspace() for c in str(vector)):
+                raise ValueError("无效的视觉输入")
+            pad = self.tok.token_to_id("<|image_pad|>")
+            if pad != 248056:
+                raise ValueError("模型缺少匹配的图像标记")
+            visual = "<|vision_start|>" + "<|image_pad|>" * count + "<|vision_end|>"
+            prefix = f"GENI 3072 image_pad={pad} {vector} "
+        tail = turn("user", visual + clean(user)) + "<|im_start|>assistant\n<think>"
         if effort == "off":
             tail += "</think>"
         old = [turn(m["role"], ("<think></think>" if m["role"] == "assistant" else "") + clean(m["content"])) for m in history]
@@ -111,7 +122,7 @@ class Engine:
         timer.start()
         complete = False
         try:
-            self.proc.stdin.write(("GEN 3072 " + ",".join(map(str, ids)) + "\n").encode())
+            self.proc.stdin.write((prefix + ",".join(map(str, ids)) + "\n").encode())
             self.proc.stdin.flush()
             visible = effort == "off"
             pending = []

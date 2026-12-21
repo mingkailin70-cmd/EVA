@@ -46,3 +46,15 @@ async function weekly(confirm){
 }
 el('week-preview').onclick=()=>weekly(false)
 el('week-confirm').onclick=()=>weekly(true)
+
+// 只识别明确的下周三次复习请求，不把其他日期或否定句套用到默认时段。
+function openWeeklyRequest(text){
+  const q=text.replace(/[，。！？、,\s]/g,'')
+  if(!/^(?:助理：)?(?:请)?(?:结合(?:我的)?学习目标和日程)?(?:帮我|给我|给)?(?:下周安排|安排下周|下星期安排|安排下星期)(?:三|3)次复习$/.test(q))return false
+  const panel=el('week-panel')
+  panel.open=true
+  panel.scrollIntoView({block:'center'})
+  el('query').value=''
+  if(!el('week-preview').disabled)weekly(false)
+  return true
+}
