@@ -351,7 +351,7 @@ el('ask').addEventListener('submit',async e=>{
   const text=el('query').value.trim()
   if(!text||streaming||switching||taskBusy)return
   const range=text.match(/今天|明天|未来[七7]天/)
-  if(range && /待办|提醒/.test(text) && /冲突|撞时间|重叠/.test(text) &&
+  if(!text.startsWith('助理：') && range && /待办|提醒/.test(text) && /冲突|撞时间|重叠/.test(text) &&
      !/删除|添加|新建|提醒我|调整|修改|移动|取消|(?<!不)改期/.test(text)){
     return inspectAgenda(text,range[0].replace('七','7'))
   }
@@ -426,7 +426,7 @@ el('ask').addEventListener('submit',async e=>{
         if(data.done){
           if(el('access').checked)showContext(data,current)
           done=true;stop.disabled=true
-          metric.textContent=data.model+(data.tools?.length?' · '+data.tools.join(' → '):'')+' · 首字（含排队）'+(data.firstMs/1000).toFixed(2)+' 秒'+
+          metric.textContent=data.model+(data.rounds?" · "+data.rounds+" 轮规划":"")+(data.tools?.length?' · '+data.tools.join(' → '):'')+' · 首字（含排队）'+(data.firstMs/1000).toFixed(2)+' 秒'+
             (data.memorySaved===false?' · 未写入长期记忆':'')
           if(el('query').value.trim()===text)el('query').value=''
         }

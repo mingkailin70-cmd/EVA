@@ -169,6 +169,36 @@ def new_entry(payload):
 class Handler(BaseHTTPRequestHandler):
     server_version = "EVA-local"
 
+    def run_tools(self,session,q):
+        outcome={}
+        def send(event):
+            self.wfile.write((json.dumps(event,ensure_ascii=False)+"\n").encode())
+            self.wfile.flush()
+        def accept(token,ahead):
+            self.send_response(200)
+            self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Connection","close")
+            self.end_headers()
+            self.close_connection=True
+            send(dict(cancelToken=token,ahead=ahead))
+        def produce(stop):
+            def plan(guide,frame):
+                req=ModelInput.prepare("off",guide,(),frame)
+                return "".join(model_port().stream(stop,lambda:req))
+            outcome.update(wl.run(connect,session,q,plan,stop=stop))
+            yield outcome["text"]
+        try:
+            status=GENERATION.run(session,accept,produce,lambda _:None,lambda _:None)
+            if status=="full":return self.output({"error":"队列已满。"},429)
+            if status=="cancelled":return send({"cancelled":True})
+            send(dict(text=outcome.pop("text")))
+            send(dict(done=True,model="本机助理",firstMs=outcome["ms"],**outcome))
+        except (Busy,ValueError,RuntimeError,sqlite3.Error):
+            send({"error":"工具执行未完成，请稍后再试。"})
+        except OSError:
+            return
+
     def log_message(self, fmt, *args):
         pass
 
@@ -233,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
         if self.path == "/api/health":
-            return self.output({"version":"1.4-candidate","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
+            return self.output({"version":"1.4-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
 
     def do_POST(self):
@@ -447,7 +477,9 @@ class Handler(BaseHTTPRequestHandler):
                 if user.startswith("助理：") or user=="查看临时记忆":
                     q="临时信息" if user=="查看临时记忆" else user[3:].strip()
                     if not q:raise ValueError()
-                    data=wl.run(connect,session,q,infer_suggestion if model_port().can_accept() else None,now)
+                    if user.startswith("助理：") and model_port().can_accept():
+                        return self.run_tools(session,q)
+                    data=wl.run(connect,session,q,None,now)
                 else:
                     note="" if user=="清空临时记忆" else user[5:].strip()
                     if not note and user!="清空临时记忆":raise ValueError()
