@@ -145,6 +145,11 @@ def change(db, p, now):
                 (item["due"], item["id"], item["before"]))
             if updated.rowcount != 1:
                 raise ValueError("任务已变化，请重新预览。")
+        # 同一事务内读回整组结果，任一项不符就回滚。
+        for item in snapshot["items"]:
+            row = db.execute("SELECT due,done FROM entries WHERE id=?", (item["id"],)).fetchone()
+            if not row or tuple(row) != (item["due"], 0):
+                raise ValueError("调整结果不一致，请重新预览。")
         return dict(ok=True, id=arg)
     if preview(db, owner, arg, now) != snapshot:
         raise ValueError("日程、权限或目标已变化，请重新预览。")
@@ -155,4 +160,8 @@ def change(db, p, now):
             "INSERT INTO entries(kind,content,due) VALUES('task',?,?)", (item["title"], item["due"])
         ).lastrowid
         db.execute("INSERT INTO goal_steps VALUES(?,?)", (gid, eid))
+    saved = db.execute("""SELECT e.content,e.due FROM goal_steps s JOIN entries e ON e.id=s.entry_id
+                          WHERE s.goal_id=? ORDER BY e.due""", (gid,))
+    if list(map(tuple, saved)) != [(item["title"], item["due"]) for item in items]:
+        raise ValueError("复习安排校验失败，请重新预览。")
     return dict(ok=True, id=gid)
