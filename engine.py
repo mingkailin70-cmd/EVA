@@ -1,0 +1,142 @@
+import os
+import re
+import subprocess
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+ASSETS = Path(os.environ["EVA_ENGINE_ASSETS"]) if "EVA_ENGINE_ASSETS" in os.environ else ROOT
+MODEL = ASSETS / "models/IQ4_XS"
+NAME = "Qwen4-35B-A3B · IQ4_XS 16K"
+
+
+def route(text, choice="auto"):
+    if choice != "auto":
+        if choice not in ("off", "low", "high"):
+            raise ValueError()
+        return choice
+    if re.search(r"规划|计划|排程|安排|推理|计算|预算|最优|冲突|一周|未来.*天|分析|证明|推导|比较|对比|算法|调试|\d\s*[+*/×÷-]\s*\d", text):
+        return "high"
+    if re.search(r"json|表格|提取|抽取|分类|整理|汇总|结构化|清单|csv|总结", text, re.I):
+        return "low"
+    return "off"
+
+
+def clean(text):
+    return text.replace("<|", "＜|").replace("<think>", "＜think＞").replace("</think>", "＜/think＞")
+
+
+class Engine:
+    def __init__(self):
+        self.proc = None
+        self.status = "offline"
+        self._closing = threading.Event()
+        self._process_lock = threading.Lock()
+
+    def shutdown(self):
+        self._closing.set()
+        self.close()
+
+    def ready(self):
+        return self.status == "ready" and self.proc is not None and self.proc.poll() is None
+
+    def close(self):
+        with self._process_lock:
+            self.status = "offline"
+            if self.proc and self.proc.poll() is None:
+                try:
+                    self.proc.kill()
+                except ProcessLookupError:
+                    pass
+                self.proc.wait(timeout=5)
+
+    def start(self):
+        self.status = "loading"
+        try:
+            from tokenizers import Tokenizer
+            self.tok = Tokenizer.from_file(str(MODEL / "tokenizer.json"))
+            self.end = self.tok.token_to_id("</think>")
+            if self.end != 248069:
+                raise ValueError("Unexpected tokenizer")
+            args = [str(ASSETS / "runtime/PolyStrata/strata-poly.exe"), "--serve", "--model",
+                    str(next(MODEL.glob("*00001-of-00002.gguf"))), "--threads", "8",
+                    "--max-context", "16384", "--vram-reserve-mib", "1536",
+                    "--vram-pool", "--ram-experts-mib", "10240", "--kv", "q8_0"]
+            # 停止期间不得再启动模型子进程。
+            with self._process_lock:
+                if self._closing.is_set():
+                    return
+                with (ROOT / "state/poly.log").open("wb") as log:
+                    self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            timer = threading.Timer(180, self.proc.kill)
+            timer.start()
+            try:
+                while not self.line().startswith(b"READY"):
+                    pass
+            finally:
+                timer.cancel()
+            for _ in self.stream("off", "你是 EVA。", [], "只回复好"):
+                pass
+            if not self._closing.is_set():
+                self.status = "ready"
+        except Exception:
+            self.close()
+            raise
+
+    def line(self):
+        line = self.proc.stdout.readline()
+        if not line or line.startswith(b"ERR"):
+            raise OSError("PolyStrata protocol error")
+        return line
+
+    def stream(self, effort, profile, history, user):
+        def turn(role, body):
+            return f"<|im_start|>{role}\n{body}<|im_end|>\n"
+        head = turn("system", f"Reasoning effort is set to {effort}.") + turn("system", clean(profile))
+        tail = turn("user", clean(user)) + "<|im_start|>assistant\n<think>"
+        if effort == "off":
+            tail += "</think>"
+        old = [turn(m["role"], ("<think></think>" if m["role"] == "assistant" else "") + clean(m["content"])) for m in history]
+        while True:
+            ids = self.tok.encode(head + "".join(old) + tail).ids
+            if len(ids) <= 16384 - 3072:
+                break
+            if not old:
+                raise ValueError()
+            del old[:2]
+        timer = threading.Timer(360, self.proc.kill)
+        timer.start()
+        complete = False
+        try:
+            self.proc.stdin.write(("GEN 3072 " + ",".join(map(str, ids)) + "\n").encode())
+            self.proc.stdin.flush()
+            visible = effort == "off"
+            pending = []
+            count = 0
+            while True:
+                line = self.line()
+                if line.startswith(b"DONE"):
+                    complete = True
+                    if count >= 3072 or not visible:
+                        raise ValueError()
+                    break
+                if not line.startswith(b"T "):
+                    continue
+                token = int(line.split()[1])
+                count += 1
+                if not visible:
+                    visible = token == self.end
+                    continue
+                pending.append(token)
+                chunk = self.tok.decode(pending)
+                if not chunk.endswith("\ufffd"):
+                    pending.clear()
+                    if chunk:
+                        yield chunk
+        finally:
+            timer.cancel()
+            if not complete:
+                self.close()
+
+

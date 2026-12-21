@@ -1,0 +1,112 @@
+"""Read-only views of confirmed memories. No model calls or persistent text copies."""
+import re
+from datetime import datetime, timezone
+
+# Only unambiguous single-value phrases compete. Other preferences may coexist.
+_SLOTS = {
+    "我最喜欢的饮品是": "drink", "我最喜欢的饮料是": "drink",
+    "我的饮食偏好是": "diet", "我最喜欢的运动是": "sport",
+    "我的健身目标是": "fitness", "我的学习目标是": "study",
+    "我的求职目标是": "career", "我的目标是": "goal",
+}
+_LABELS = ("当前目标", "个人偏好", "习惯", "限制条件", "其他资料")
+_GOAL = re.compile(r"^(?:我(?:的)?(?:健身|学习|求职|当前|近期|阶段|本月|本周)?目标|我(?:近期|最近)?(?:打算|计划|准备)|(?:健身|学习|求职)?目标[：:])")
+_PREFERENCE = re.compile(r"^(?:我(?:明确|就|一直|平时)?(?:最|特别|很|真|不)?(?:喜欢|偏好|偏爱|爱)|我的饮食偏好|偏好[：:])")
+
+
+def _slot_sql(column):
+    # Only module constants are used in the generated SQL.
+    return "CASE " + " ".join(
+        f"WHEN trim({column}) GLOB '{prefix}?*' THEN '{slot}'"
+        for prefix, slot in _SLOTS.items()
+    ) + " END"
+
+
+def initialize(db):
+    # A null pointer keeps an older value superseded after deletion and restart.
+    slot = _slot_sql("content")
+    new_slot = _slot_sql("NEW.content")
+    db.executescript(f"""
+        CREATE TABLE IF NOT EXISTS profile_current(
+            slot TEXT PRIMARY KEY, entry_id INTEGER
+        );
+        INSERT OR IGNORE INTO profile_current(slot,entry_id)
+        SELECT {slot}, MAX(id) FROM entries
+        WHERE kind='memory' AND ({slot}) IS NOT NULL GROUP BY 1;
+        CREATE TRIGGER IF NOT EXISTS profile_insert AFTER INSERT ON entries
+        WHEN NEW.kind='memory'
+        BEGIN
+            INSERT INTO profile_current(slot,entry_id)
+            SELECT {new_slot},NEW.id WHERE ({new_slot}) IS NOT NULL
+            ON CONFLICT(slot) DO UPDATE SET entry_id=excluded.entry_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS profile_edit AFTER UPDATE OF content ON entries
+        WHEN NEW.kind='memory' AND OLD.content<>NEW.content
+        BEGIN
+            UPDATE profile_current SET entry_id=NULL WHERE entry_id=OLD.id;
+            INSERT INTO profile_current(slot,entry_id)
+            SELECT {new_slot},NEW.id WHERE ({new_slot}) IS NOT NULL
+            ON CONFLICT(slot) DO UPDATE SET entry_id=excluded.entry_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS profile_delete AFTER DELETE ON entries
+        WHEN OLD.kind='memory'
+        BEGIN
+            UPDATE profile_current SET entry_id=NULL WHERE entry_id=OLD.id;
+        END;
+    """)
+
+
+def _label(text):
+    if _GOAL.match(text):
+        return "当前目标"
+    if _PREFERENCE.match(text):
+        return "个人偏好"
+    if text.startswith(("我习惯", "我的习惯", "我每天", "我每周", "习惯：")):
+        return "习惯"
+    if text.startswith(("我只能", "我不能", "我不吃", "我不喝", "我的预算", "预算", "限制：", "忌口")):
+        return "限制条件"
+    return "其他资料"
+
+
+def _active(db, session):
+    # Read authorization and entries in one snapshot, including the empty case.
+    rows = db.execute(f"""
+        SELECT e.id,e.content,e.review_at,c.slot,c.entry_id FROM memory_access AS a
+        LEFT JOIN entries AS e ON e.kind='memory'
+        LEFT JOIN profile_current AS c ON c.slot=({_slot_sql('e.content')})
+        WHERE a.session=? ORDER BY e.id DESC
+    """, (session,))
+    now = datetime.now(timezone.utc)
+    allowed, result = False, []
+    for eid, text, until, slot, current in rows:
+        allowed = True
+        if eid is None or not text.strip() or (slot is not None and current != eid):
+            continue
+        if until is not None:
+            try:
+                end = datetime.fromisoformat(until)
+            except (ValueError, TypeError):
+                continue
+            if end.tzinfo is None or end <= now:
+                continue
+        result.append((eid, text))
+    return allowed, result
+
+
+def active_ids(db, session):
+    return {eid for eid, _ in _active(db, session)[1]}
+
+
+def active_goals(db, session):
+    return [text for _, text in _active(db, session)[1] if _label(text.strip()) == "当前目标"][:2]
+
+
+def profile(db, session):
+    allowed, rows = _active(db, session)
+    groups = {label: [] for label in _LABELS}
+    for eid, text in rows:
+        groups[_label(text.strip())].append({"id": eid, "text": text})
+    return {"allowed": allowed, "groups": [
+        {"label": label, "items": items} for label, items in groups.items() if items
+    ]}
+

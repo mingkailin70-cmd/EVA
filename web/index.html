@@ -1,0 +1,77 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101713"><title>EVA · 私人助手</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>
+<header><a class="wordmark" href="/">EVA<span>私人工作台</span></a><span id="health" class="badge" role="status">连接本地模型…</span></header>
+<main><section class="hero"><div><p class="eyebrow" id="date"></p><h1>今天，先做什么？</h1><p>把生活里的小事说出来。想法、待办和对话留在这台电脑。</p></div><div class="orb" aria-hidden="true"></div></section>
+<nav class="workspace-nav" aria-label="工作台分区">
+<a href="#today">今日</a><a href="#assistant">对话</a><a href="#goals">目标</a><a href="#todos">待办</a><a href="#inbox-heading">提醒</a><a href="#profile-title">画像</a><a href="#memory-heading">记忆</a><a href="#runtime-heading">运行状态</a><a href="/agent">日程 Agent ↗</a><a href="#recurring">周期提醒</a>
+</nav>
+<section class="panel" id="today" aria-labelledby="brief-title">
+<div class="heading"><h2 id="brief-title">今日简报</h2><span class="muted" id="brief-stamp"></span></div>
+<div id="counts"></div>
+<div id="priority" aria-live="polite"></div>
+<details><summary>查看日程和晚间回顾</summary><div id="brief-details"></div></details>
+<section id="daily-plan" aria-labelledby="plan-title">
+<div class="heading"><h2 id="plan-title">今日行动建议</h2><button type="button" class="quiet" id="personal-refresh">刷新建议与画像</button></div>
+<p id="plan-summary"></p>
+<ol id="plan-steps"></ol>
+<p id="personal-status" class="muted" role="status">正在读取建议…</p>
+</section>
+</section><div class="columns"><div class="primary"><section class="panel" aria-labelledby="assistant"><div class="heading"><h2 id="assistant">和 EVA 聊聊</h2><select id="effort" aria-label="思考强度"><option value="auto">自动思考</option><option value="off">关闭思考</option><option value="low">低强度思考</option><option value="high">高强度思考</option></select></div><div class="conversation-controls"><label for="session-picker">对话记录</label><select id="session-picker"></select><button type="button" class="quiet" id="new-session">新对话</button></div><label class="opt"><input type="checkbox" id="access" disabled>允许本次对话读取长期记忆</label>
+<p class="muted" id="access-info">按对话保存授权。关闭后不再为后续回答读取记忆，已存在的对话历史会保留。</p>
+<div id="chat" aria-label="对话记录"></div>
+<div class="examples"><button type="button" class="example">今天先做什么</button><button type="button" class="example">查看明天的待办，找出同一时段的冲突；只查看，不改期。</button><button type="button" class="example">今日简报</button><button type="button" class="example">晚间回顾</button><button type="button" class="example">晚饭做红烧肉，怎么准备？</button><button type="button" class="example">怎么安排一小时的学习？</button></div>
+<form id="ask"><label for="query" class="sr">输入问题</label><textarea id="query" maxlength="1000" rows="2" placeholder="问点什么…"></textarea><button id="stop" type="button" hidden>停止</button><button id="send">发送</button></form><p class="muted">授权后可自动提出偏好和目标建议，确认后才会保存。请以我的记忆列表及确认结果为准。</p><p id="metric" class="muted" role="status"></p><section id="auto-memory" aria-live="polite" hidden></section><details id="used-memory" hidden><summary>本轮提供给模型的记忆</summary><ul></ul></details><section id="task-plan" aria-label="错开提醒建议" aria-live="polite" hidden></section></section>
+<section class="panel" id="goals" aria-labelledby="goal-heading">
+<div class="heading"><h2 id="goal-heading">目标计划</h2><span class="badge">北京时间</span></div>
+<form id="goal-form">
+<label>想坚持做什么？<input id="goal-title" required maxlength="80" placeholder="例如：每天读书 20 分钟"></label>
+<label>首次日期<input id="goal-start" type="date" required></label>
+<label>提醒时间<input id="goal-clock" type="time" value="19:00" required></label>
+<label>间隔（天）<input id="goal-interval" type="number" inputmode="numeric" min="1" max="30" value="1" required></label>
+<label>总次数<input id="goal-count" type="number" inputmode="numeric" min="1" max="12" value="7" required></label>
+<div class="goal-steps-box">
+<div class="heading"><label for="goal-steps">分步计划（可选）</label><button type="button" class="quiet" id="goal-split">用本机 Qwen 拆解</button></div>
+<textarea rows="3" id="goal-steps" maxlength="1212" placeholder="每行一步，行数与总次数一致。留空则重复同一个目标。"></textarea>
+<p class="muted">拆解只使用目标名称和总次数。可修改草稿，确认后写入全局待办。聊天中输入「目标进度」可查看进展。</p>
+</div>
+<button id="goal-preview">预览计划</button>
+</form>
+<p id="goal-status" class="muted" role="status">预览后确认，才会添加到待办。</p>
+<div id="goal-draft" hidden>
+<ul id="goal-items"></ul>
+<button id="goal-confirm" type="button">确认添加</button>
+<button id="goal-cancel" type="button" class="quiet">取消预览</button>
+</div>
+<div id="goal-list"></div>
+</section>
+<section class="panel" id="recurring">
+<div class="heading"><h2>周期提醒</h2><span class="badge">北京时间 · 本地入箱</span></div>
+<p class="muted">定时行动建议只使用日程，不读取个人目标。独立于单次待办，不参与 Agent 改期。服务离线最多补发 24 小时内的提醒，过期简报不补发。</p>
+<form id="rule-form">
+<label>类型<select id="rule-kind"><option value="reminder">重复提醒</option><option value="plan">每日行动建议</option><option value="brief">今日简报</option><option value="evening">晚间回顾</option></select></label>
+<label>重复<select id="cadence"><option value="daily">每天</option><option value="weekdays">周一至周五</option><option value="weekend">周末两天</option></select></label>
+<label>时间<input id="rule-clock" type="time" value="08:00" required></label>
+<input id="rule-label" maxlength="120" aria-label="提醒内容" required placeholder="例如：起身活动 5 分钟">
+<label class="opt"><input type="checkbox" id="quiet" checked>22:00 至次日 07:00 免打扰</label>
+<button id="save-rule">添加计划</button>
+</form><p class="muted" id="rule-status" role="status"></p><ul id="rules"></ul>
+</section></div><aside><section class="panel"><div class="heading"><h2 id="todos">我的待办</h2><span id="count" class="muted"></span></div><button id="inspect-tasks" class="quiet" type="button">检查未来 7 天的提醒冲突</button><form id="task"><label for="tasktext" class="sr">待办内容</label><input id="tasktext" placeholder="加一件要做的事" maxlength="400" required><label class="muted" for="due">提醒时间（北京时间，可选）</label><input id="due" type="datetime-local"><button>添加待办</button></form><ul id="tasks"></ul><p class="muted">到期提醒由本机服务记录，关闭网页不影响入箱。可在收件箱开启 Windows 提醒。</p></section>
+<section class="panel"><h2 id="inbox-heading">提醒收件箱</h2><label class="opt"><input type="checkbox" id="desktop" disabled>Windows 桌面提醒</label><p class="muted">仅提示开启后到期的新消息，不显示私人内容。22:00 至 07:00 静默。需 EVA 在后台运行，系统可能隐藏横幅。</p><p id="desktop-state" class="muted" role="status"></p><ul id="reminders" aria-live="polite"></ul></section>
+<section class="panel" aria-labelledby="profile-title">
+<div class="heading"><h2 id="profile-title">个人画像</h2><a href="#memory-heading">管理记忆</a></div>
+<p id="profile-info" class="muted"></p><div id="profile-groups"></div>
+</section>
+<section class="panel"><div class="heading"><h2 id="memory-heading">我的记忆</h2><span class="badge">确认后保存</span></div><button type="button" class="quiet" id="suggest-memory">从本会话最近一条已保存的发言提取建议</button><section id="suggestions" aria-live="polite"></section><form id="memory"><label for="memtext" class="sr">记忆内容</label><input id="memtext" placeholder="例如：我不喜欢太甜" maxlength="400" required><button id="memory-submit">记住</button><button id="memory-cancel" type="button" class="quiet" hidden>取消修改</button></form>
+<label class="sr" for="memory-filter">搜索已保存的记忆</label><input id="memory-filter" type="search" placeholder="搜索已保存的记忆">
+<ul id="memories"></ul><section id="forget-panel" aria-labelledby="forget-title" aria-describedby="forget-text" hidden><h3 id="forget-title">确认忘记这条记忆</h3><p id="forget-text" role="status"></p><button id="forget-cancel" class="quiet" type="button">保留记忆</button><button id="forget-confirm" type="button">确认忘记</button></section><p class="muted">开启读取后，用本地向量、关键词和主题匹配最多三条。普通对话中的记忆建议需逐条确认。</p></section>
+<section class="panel" aria-labelledby="runtime-heading">
+  <h2 id="runtime-heading">运行状态</h2>
+  <dl class="runtime-list">
+    <dt>本机服务</dt><dd id="runtime-service">检查中</dd>
+    <dt>模型模式</dt><dd id="runtime-mode">检查中</dd>
+    <dt>推理状态</dt><dd id="runtime-model">检查中</dd>
+    <dt>最近检查</dt><dd id="runtime-check">尚未检查</dd>
+  </dl>
+  <p class="muted">提醒、待办和记忆不依赖模型就绪。轻量后台模式只在模型问答时加载 Qwen4。</p>
+</section>
+</aside></div>
+<p id="notice" aria-live="polite" class="toast" hidden></p></main><footer>EVA 1.3 · 本机数据 · 未接入云模型 · 不授予模型系统操作权限</footer></body></html>

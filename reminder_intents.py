@@ -1,0 +1,64 @@
+"""仅处理用户明确发出的提醒命令，不从模型回答执行操作。"""
+import re
+from datetime import datetime, timedelta, timezone
+
+BEIJING = timezone(timedelta(hours=8))
+DIGITS = dict(zip("零一二三四五六七八九", range(10))) | {"〇": 0, "两": 2}
+NUMBER = r"[0-9零〇一二两三四五六七八九十]{1,3}"
+RELATIVE = re.compile(rf"(半小时|({NUMBER})\s*(分钟|小时))\s*后\s*提醒我\s*([\s\S]+)")
+CALENDAR = re.compile(
+    rf"(今天|明天|后天|今晚上?)\s*(上午|早上|中午|下午|晚上)?\s*"
+    rf"({NUMBER})\s*(?:[:：]\s*([0-9]{{2}})|点(?:\s*(半|{NUMBER}\s*分))?)"
+    rf"\s*提醒我\s*([\s\S]+)"
+)
+
+
+def number(text):
+    if text.isascii() and text.isdecimal():
+        return int(text)
+    if text.count("十") == 1:
+        left, right = text.split("十")
+        if len(left) <= 1 and len(right) <= 1:
+            try:
+                tens = DIGITS[left] if left else 1
+                units = DIGITS[right] if right else 0
+                if tens:
+                    return tens * 10 + units
+            except KeyError:
+                pass
+    if text in DIGITS:
+        return DIGITS[text]
+    raise ValueError("没看懂时间数字，请使用阿拉伯数字。")
+
+
+def parse(text, now=None):
+    text = text.strip()
+    now = (now or datetime.now(BEIJING)).astimezone(BEIJING)
+    m = RELATIVE.fullmatch(text)
+    if m:
+        value, digits, unit, title = m.groups()
+        minutes = 30 if value == "半小时" else number(digits) * (60 if unit == "小时" else 1)
+        if not 1 <= minutes <= 7 * 24 * 60:
+            raise ValueError("相对提醒时间请设在未来 1 分钟至 7 天内。")
+        return now + timedelta(minutes=minutes), title.strip()
+    m = CALENDAR.fullmatch(text)
+    if not m:
+        return None
+    day, period, digits, numeric_minutes, word_minutes, title = m.groups()
+    hour = number(digits)
+    minute = int(numeric_minutes) if numeric_minutes else 0
+    if word_minutes:
+        minute = 30 if word_minutes == "半" else number(word_minutes[:-1].strip())
+    period = period or ("晚上" if day.startswith("今晚") else None)
+    if period:
+        if not 1 <= hour <= 12 or (period in ("晚上", "下午") and hour == 12):
+            raise ValueError("这个时段有歧义，请改用 24 小时制，例如「明天 00:30 提醒我…」。")
+        if period in ("下午", "晚上") or (period == "中午" and hour < 12):
+            hour += 12
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise ValueError("提醒时间无效，请使用 0–23 时、0–59 分。")
+    due = (now + timedelta(days={"今天": 0, "今晚": 0, "今晚上": 0, "明天": 1, "后天": 2}[day])).replace(
+        hour=hour, minute=minute, second=0, microsecond=0)
+    if due <= now:
+        raise ValueError("这个时间已经过去，请换一个未来时间。")
+    return due, title.strip()

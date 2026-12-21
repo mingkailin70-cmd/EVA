@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本机 Agent · EVA</title><link rel="stylesheet" href="/style.css"><script src="/agent.js" defer></script></head>
+<body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
+<section class="hero"><div><h1>本机 Agent</h1><p>查看待办和提醒冲突。只有确认过的改期才会写入。</p></div></section>
+<section class="panel"><h2>你想检查什么？</h2>
+<form id="agent-run"><label for="agent-scope">时间范围（北京时间）</label>
+<select id="agent-scope" aria-describedby="agent-scope-help"><option value="今天">今天 · 仅剩余时段</option><option value="明天">明天 · 全天</option><option value="未来7天">未来7个自然日 · 含今天</option></select>
+<p id="agent-scope-help">按北京时间。只能选上述日期范围，不支持按小时或滚动时长查询。</p>
+<label for="agent-mode">允许的操作</label><select id="agent-mode"><option value="inspect">只读查看待办与提醒冲突</option><option value="propose">可提出改期（仍需确认）</option></select>
+<label for="agent-question">需求</label><textarea id="agent-question" maxlength="360" rows="2" required>查看所选日期的待办，提醒有没有撞时间？</textarea>
+<button id="agent-start">开始规划</button><button id="agent-stop" type="button" class="quiet" hidden>停止规划</button></form>
+<p id="agent-status" role="status" aria-live="polite">在本机处理，不联网。不做自动改期。</p>
+</section>
+<section class="panel"><h2>操作记录</h2><ul id="agent-results"></ul><div id="agent-preview"></div></section></main></body></html>
