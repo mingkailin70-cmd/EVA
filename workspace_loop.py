@@ -59,15 +59,9 @@ def history(db,owner,now):
        (SELECT last_id FROM history_floor WHERE session=?),0) ORDER BY id DESC LIMIT 48)
        ORDER BY id""",(owner,owner))]
 
-CATALOG=MappingProxyType({
-    "goals.progress":"目标进度和下一步",
-    "today.brief":"今日简报",
-    "today.plan":"今日行动建议与时间冲突",
-    "session.note":"本会话临时信息",
-    "memory.goals":"经确认的个人目标",
-    "memory.recall":"与问题相关的已确认记忆",
-})
-PRIVATE={'memory.goals','memory.recall'}
+from tool_policy import TOOLS,permitted
+CATALOG=MappingProxyType(permitted("workspace",memory=True))
+PRIVATE={key for key in CATALOG if TOOLS[key].memory}
 
 def choose(question,allowed,planner):
     hints=[('goals.progress','进度|目标完成|计划完成'),('today.brief','今日简报|今天的待办|今日待办'),
@@ -93,8 +87,7 @@ def run(connect,owner,q,planner=None,now=None):
     if re.search('改期|删除|新建|添加|提醒我|取消|替换|修改|帮我记|生成待办|发送|完成任务|创建|保存|清空',q):
         return result('此入口只读。请在目标或待办面板预览并确认变更。')
     with closing(connect()) as db:
-        allowed=set(CATALOG)
-        if not life.allowed(db,owner):allowed-=PRIVATE
+        allowed=permitted("workspace",memory=life.allowed(db,owner))
         try:
             calls=choose(q,allowed,planner)
         except (ValueError,TypeError,RecursionError):
@@ -105,6 +98,7 @@ def run(connect,owner,q,planner=None,now=None):
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         if PRIVATE.intersection(calls) and not life.allowed(db,owner):return result('记忆权限已撤销。')
+        version=epoch(db,owner)
         functions={
           'goals.progress':lambda:goal_progress.progress(db,now),
           'today.brief':lambda:life.summary(life.briefing(db,now)),
@@ -127,6 +121,9 @@ def run(connect,owner,q,planner=None,now=None):
                 due=datetime.fromisoformat(next_step['due']).astimezone(life.BJ)
                 label='已逾期，先核对是否需要改期' if due<now else ('今天到期，优先预留时间' if due.date()==now.astimezone(life.BJ).date() else '尚未到期，可提前准备')
                 blocks.insert(0,f"【下一步】{next_step['content']}（{due:%m-%d %H:%M}）。{label}。未调整日程。")
+        db.rollback()
+        if epoch(db,owner)!=version:
+            return result('权限或记忆发生变化，请重新查询。')
         return result('\n\n'.join(blocks),trace,'read_only')
 
 def epoch(db,session):

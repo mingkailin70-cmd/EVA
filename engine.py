@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 ASSETS = Path(os.environ["EVA_ENGINE_ASSETS"]) if "EVA_ENGINE_ASSETS" in os.environ else ROOT
 MODEL = ASSETS / "models/IQ4_XS"
-CONTEXT=int(os.getenv("EVA_CONTEXT","16384"))
+CONTEXT=int(os.getenv("EVA_CONTEXT","32768"))
 if CONTEXT not in (16384,32768,65536):raise ValueError("Unsupported EVA_CONTEXT")
 NAME = f"Qwen4-35B-A3B · IQ4_XS {CONTEXT//1024}K"
 

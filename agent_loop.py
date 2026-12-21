@@ -12,6 +12,7 @@ from datetime import datetime
 from types import MappingProxyType
 
 from date_scope import clarification
+from tool_policy import permitted, TOOLS
 from eva_queue import Busy
 from task_loop import BJ, UTC, TaskLoop, inspect, inspect_rows, pending_rows
 
@@ -70,13 +71,17 @@ class ToolRegistry:
             "tasks.preview_reschedule": Tool("preview", ("scope",), self._preview),
         })
 
+        if set(self._tools)!=set(permitted("agenda",propose=True)) or any(
+                TOOLS[k].action!=v.kind for k,v in self._tools.items()):
+            raise RuntimeError("agenda policy mismatch")
+
     def catalog(self, mode):
         return {name: list(tool.arguments) for name, tool in self._tools.items()
-                if tool.kind == "read" or mode == "propose"}
+                if name in permitted("agenda",propose=mode=="propose")}
 
     def call(self, session, mode, scope, name, args, observations, agenda=None):
         tool = self._tools.get(name)
-        if tool is None or (tool.kind != "read" and mode != "propose"):
+        if tool is None or name not in permitted("agenda",propose=mode=="propose"):
             raise Rejected("tool_not_allowed")
         if set(args) != set(tool.arguments) or ("scope" in args and args["scope"] != scope):
             raise Rejected("arguments_outside_user_scope")
