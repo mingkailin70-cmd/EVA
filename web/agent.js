@@ -101,17 +101,17 @@ function resetWeb(message=''){
   $('prepare').disabled=false;
   $('note-preview').hidden=$('send-web').hidden=$('cancel-web').hidden=true;
 }
-$('terms').oninput=$('engine').onchange=()=>resetWeb();
+$('visual').onchange=$('terms').oninput=$('engine').onchange=()=>resetWeb();
 $('cancel-web').onclick=()=>resetWeb('已停止，已发送的请求无法撤回。');
 $('prepare').onclick=async()=>{
   resetWeb();
   const rev=generation;
   $('prepare').disabled=true;
   try{
-    const t=await invokeWeb({action:'prepare',query:$('terms').value,engine:$('engine').value});
+    const t=await invokeWeb({action:'prepare',query:$('terms').value,engine:$('engine').value,rank:true,visual:$('visual').checked});
     if(rev!==generation)return;
     webTicket=t;
-    $('web-state').textContent='发送至 '+t.engine+'：'+t.query+'。本机模型可从命中中选择一个受支持的公开站点，自动读取正文。';
+    $('web-state').textContent='发送至 '+t.engine+'：'+t.query+'。按顺序搜索，未命中或受限时尝试下一个所选引擎。模型未选中时按站点和排名选取，最多读取四家公开站点，正文不足时本地 Edge 离线读图。';
     $('cancel-web').hidden=$('send-web').hidden=false;
   }catch(e){if(rev===generation)resetWeb(e.message);}
 };
@@ -126,6 +126,12 @@ $('send-web').onclick=async()=>{
     $('prepare').disabled=false;
     $('web-state').textContent=r.evidence.length?'找到匹配原文。核对范围为 HTTPS 站点及原文片段，代理上游地址未独立验证。':
       r.hits.length?'找到搜索结果，缺少支持完整问题的正文依据。':'未取得可用结果，请更换搜索站点。';
+    for(const msg of r.notices)put($('evidence'),'p',msg);
+    if(r.comparison){
+      put($('evidence'),'p','资料对照 · '+r.comparison.relation+'（来源独立性未核实） · '+r.comparison.fact);
+      for(const q of r.comparison.quotes)put($('evidence'),'blockquote',q);
+    }else if(r.evidence.length)put($('evidence'),'p',r.evidence.length===1?'仅一份原文':'未证实共同结论');
+    if(r.observation)put($('evidence'),'p','本地读图（仅供参考） · '+r.observation.text+' · '+r.observation.url);
     for(const h of r.hits){
       const a=put(put($('links'),'li',''),'a',h.title+' · '+h.host);
       a.href=h.url;a.rel='noopener noreferrer';a.target='_blank';
@@ -155,3 +161,16 @@ async function note(action){
 }
 $('write-note').onclick=()=>note('note');
 $('undo-note').onclick=()=>note('undo');
+
+for(const app of ['Word','Excel']){
+  $(app).onclick=async()=>{
+    const keep=$('keep').checked;
+    if(!confirm('确认向新建的 '+app+' 写入上方草稿并读回？'+(keep?'保留文档供另存。':'随后关闭，不保存。')))return;
+    $('note-preview').hidden=true;
+    $('note-state').textContent='正在读回…';
+    try{
+      const r=await invokeWeb({action:app,id:webTicket?.id,keep});
+      $('note-state').textContent=app+(r.state==='opened'?' 已读回，文档保留。':' 已读回并关闭，未保存。');
+    }catch(e){$('note-state').textContent=e.message;}
+  };
+}

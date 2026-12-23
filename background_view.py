@@ -1,0 +1,36 @@
+"""在无网、无脚本的独立 Edge 渲染同次响应。禁止页面另取资源。"""
+import subprocess
+import sys
+from pathlib import Path
+
+
+def screenshot(html):
+    python = Path(sys.base_prefix)/"python.exe"
+    proc = subprocess.run([python,"-E","-P","-B",__file__],input=html.encode(),capture_output=True,
+                          timeout=21,creationflags=subprocess.CREATE_NO_WINDOW)
+    if proc.returncode or not proc.stdout.startswith(b"\x89PNG"):
+        raise OSError("后台 Edge 未能读取页面")
+    return proc.stdout
+
+
+if __name__ == "__main__":
+    from playwright.sync_api import sync_playwright
+    html = sys.stdin.buffer.read().decode()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="msedge",chromium_sandbox=True,timeout=10000)
+        try:
+            ctx = browser.new_context(offline=True,java_script_enabled=False,service_workers="block",
+                                      viewport={"width":800,"height":540},accept_downloads=False)
+            ctx.route("**/*",lambda route: route.abort())
+            page = ctx.new_page()
+            page.set_content("""<meta http-equiv="Content-Security-Policy"
+                content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+                <style>nav,aside,footer,form,[role=navigation]{display:none!important}</style>"""+html,
+                timeout=4500)
+            block = page.locator('main h1,article h1,h1:visible').first
+            if block.count():
+                block.scroll_into_view_if_needed(timeout=1500)
+            sys.stdout.buffer.write(page.screenshot(timeout=3000))
+        finally:
+            browser.close()
+

@@ -21,6 +21,18 @@ READERS = {"docs.python.org", "www.fuzhou.gov.cn", "wlj.fuzhou.gov.cn",
            "learn.microsoft.com", "docs.github.com", "www.w3.org"}
 
 
+# 允许出版方子域，不通过任意结果链接访问代理后的内部服务。
+PUBLISHERS = {"python.org","runoob.com","mozilla.org","datacamp.com","cnblogs.com",
+              "csdn.net","tencent.com","pythonlang.cn","baidu.com","ctrip.com","sohu.com",
+              "w3.org","github.com","microsoft.com","wikipedia.org","meipian.cn","baike.com"}
+def publisher(host):
+    return next((d for d in PUBLISHERS if host==d or host.endswith("."+d)),host)
+
+
+def readable(host):
+    return host in READERS or host.endswith((".gov.cn",".edu.cn")) or publisher(host) in PUBLISHERS
+
+
 def normalized(url):
     if not url or len(url)>2048 or re.search(r"[\x00-\x20\\]",url):
         return None
@@ -37,7 +49,7 @@ def normalized(url):
 
 def fetch(url,route,guard,events):
     u=urlsplit(url)
-    if normalized(url)!=url or u.netloc not in READERS|{urlsplit(x).netloc for x in ENGINES.values()}:
+    if normalized(url)!=url or not readable(u.netloc) and u.netloc not in {urlsplit(x).netloc for x in ENGINES.values()}:
         raise ValueError("不支持该站点")
     start=time.monotonic()
     guard()
@@ -48,8 +60,10 @@ def fetch(url,route,guard,events):
         guard()
         tls=c.sock.version()
         target=urlunsplit(("","",u.path or "/",u.query,""))
-        c.request("GET",target,headers={"User-Agent":"EVA-local/1.7","Accept-Encoding":"identity"})
+        c.request("GET",target,headers={"User-Agent":"EVA-local/1.8","Accept-Encoding":"identity"})
         res=c.getresponse()
+        if u.hostname=="www.baidu.com" and res.status in (301,302,303,307,308):
+            raise ValueError("百度要求跳转或验证，已停止百度请求")
         if res.status!=200 or res.headers.get_content_type()!="text/html":
             raise OSError("未取得公开网页")
         raw=res.read(3500001)
@@ -89,11 +103,16 @@ class SearchPage(HTMLParser):
 
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
+        if tag=="div" and "result" in (a.get("class") or "").split():
+            self.baidu_url=normalized(a.get("mu"))
         if tag in ("h2","h3"):
             self.heading=True
         if tag=="a" and (self.heading or "result__a" in (a.get("class") or "").split()):
             href=a.get("href") or ""
             target=destination(href)
+            if target and target.startswith("https://www.baidu.com/link?"):
+                target=getattr(self,"baidu_url",None) or target
+                self.baidu_url=None
             self.link=(target,[])
 
     def handle_data(self,text):
@@ -142,20 +161,26 @@ class Article(HTMLParser):
 
 def find(query, engine, route, guard, events):
     page=SearchPage()
-    page.feed(fetch(ENGINES[engine]+quote(query,safe=""),route,guard,events))
+    html=fetch(ENGINES[engine]+quote(query,safe=""),route,guard,events)
+    if engine=="百度" and re.search(r"<title[^>]*>[^<]*(安全验证|验证码)",html):
+        raise ValueError("百度要求验证，已停止百度请求")
+    page.feed(html)
     return [dict(id=i,title=title,url=url,host=urlsplit(url).hostname,
-                 readable=urlsplit(url).hostname in READERS and url.isascii() and not urlsplit(url).query)
+                 readable=readable(urlsplit(url).hostname) and urlsplit(url).hostname!="www.baidu.com" and url.isascii() and not urlsplit(url).query)
             for i,(url,title) in enumerate(page.hits.items(),1)]
 
 
-def inspect_hit(hit, query, route, guard, events):
+def inspect_hit(hit, query, route, guard, events, views=None):
     if not hit["readable"]:
         return None
     article=Article()
-    article.feed(fetch(hit["url"],route,guard,events))
+    html=fetch(hit["url"],route,guard,events)
+    article.feed(html)
     title=next((line[:180] for tag,line in article.blocks if tag=="title"),"")
-    if not title or any(x in title.casefold() for x in ("captcha","access denied","人机验证","just a moment")):
+    if not title or any(x in title.casefold() for x in ("captcha","access denied","人机验证","just a moment","安全验证","百度验证","登录","sign in")):
         return None
+    if views is not None:
+        views.append((hit,html))
     events[-1]["page_title"]=title
     events[-1]["url"]=hit["url"]
     # 只回传原文中同时含全部主题词的连续文字，不把检索摘要当正文。
@@ -172,4 +197,14 @@ def inspect_hit(hit, query, route, guard, events):
                 break
         if len(excerpts)==4:
             break
+    if excerpts and terms and all(t in title.casefold() for t in terms):
+        # 标题匹配时附开篇定义，仍保留包含检索词的正文段。
+        intro=[]
+        for tag,line in article.blocks:
+            if tag in ("h1","p") and len(line)<=440:
+                intro.append(line)
+                if sum(map(len,intro))>=160:
+                    break
+        if intro:
+            excerpts.insert(1,"\n".join(intro)[:480])
     return excerpts

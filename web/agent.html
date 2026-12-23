@@ -6,18 +6,21 @@
 <section class="panel" aria-labelledby="web-title">
 <h2 id="web-title">联网查资料</h2>
 <label for="engine">搜索站点</label>
-<select id="engine"><option>Bing</option><option>百度</option><option>DuckDuckGo</option></select>
+<select id="engine"><option>Bing</option><option>百度</option><option>百度 + Bing</option><option>DuckDuckGo</option></select>
 <label for="terms">只输入可公开的关键词，不附带个人信息</label>
 <input id="terms" maxlength="100" placeholder="输入要查的主题">
+<label><input type="checkbox" id="visual"> 同时让本地模型读图</label>
 <button id="prepare">预览外发内容</button>
 <button id="send-web" hidden>确认搜索并读取原页</button>
 <button id="cancel-web" class="quiet" hidden>取消</button>
 <p role="status" id="web-state"></p><div id="evidence"></div>
 <details><summary>查看搜索候选（链接未核实，点击会访问外站）</summary><ol id="links"></ol></details>
-<div id="note-preview" hidden><h3>记事本草稿</h3>
-<p>仅向新建空白记事本写入以下文字，不自动保存。已有窗口时停止。五分钟内可撤销。</p>
+<div id="note-preview" hidden><h3>桌面草稿</h3>
+<p>仅写入新建空白文档，目标应用已打开时停止。记事本可撤销，Office 默认读回后关闭，不保存。</p>
 <pre id="draft"></pre>
-<button id="write-note">确认写入新记事本</button></div>
+<button id="write-note">确认写入新记事本</button>
+<label><input type="checkbox" id="keep"> 保留新建的 Office 文档供我另存</label>
+<button id="Word">确认写入 Word</button> <button id="Excel">确认写入 Excel</button></div>
 <button class="quiet" id="undo-note" hidden>撤销记事本文字</button>
 <p role="status" id="note-state"></p>
 </section>

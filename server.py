@@ -268,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
         if self.path == "/api/health":
-            return self.output({"version":"1.7-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
+            return self.output({"version":"1.8-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
 
     def do_POST(self):
@@ -289,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output({"error":"请从本机工作台操作。"},403)
                 import web_tools
                 try:
-                    result=web_tools.run(payload,session_key(payload["session"]),infer_suggestion)
+                    result=web_tools.run(payload,session_key(payload["session"]),infer_suggestion, (GENERATION,model_port))
                 except ValueError as exc:
                     return self.output({"error":str(exc) or "请核对参数并重新预览。"},400)
                 except (OSError,RuntimeError,Busy,web_tools.web.http.client.HTTPException):
