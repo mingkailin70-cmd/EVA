@@ -81,3 +81,77 @@ $('agent-stop').onclick=async()=>{
     if(activeId===requestId)writeStatus(result.note || '已请求停止。');
   }catch(_){if(activeId===requestId)writeStatus('没有收到停止确认。');}
 };
+
+// 公开查询和桌面写入分别确认，草稿内容由服务端保留。
+let webTicket=null, generation=0;
+const invokeWeb=async body=>{
+  const r=await post('/api/agent/research',body);
+  if(r.error)throw Error(r.error);
+  return r;
+};
+function resetWeb(message=''){
+  const old=webTicket;
+  webTicket=null;
+  generation++;
+  if(old)invokeWeb({action:'cancel',id:old.id}).catch(()=>{});
+  $('web-state').textContent=message;
+  $('links').replaceChildren();
+  $('evidence').replaceChildren();
+  $('draft').textContent='';
+  $('prepare').disabled=false;
+  $('note-preview').hidden=$('send-web').hidden=$('cancel-web').hidden=true;
+}
+$('terms').oninput=$('engine').onchange=()=>resetWeb();
+$('cancel-web').onclick=()=>resetWeb('已停止，已发送的请求无法撤回。');
+$('prepare').onclick=async()=>{
+  resetWeb();
+  const rev=generation;
+  $('prepare').disabled=true;
+  try{
+    const t=await invokeWeb({action:'prepare',query:$('terms').value,engine:$('engine').value});
+    if(rev!==generation)return;
+    webTicket=t;
+    $('web-state').textContent='发送至 '+t.engine+'：'+t.query+'。本机模型可从命中中选择一个受支持的公开站点，自动读取正文。';
+    $('cancel-web').hidden=$('send-web').hidden=false;
+  }catch(e){if(rev===generation)resetWeb(e.message);}
+};
+$('send-web').onclick=async()=>{
+  const rev=generation;
+  $('send-web').hidden=true;
+  $('web-state').textContent='检索中，正在检查可读来源…';
+  try{
+    const r=await invokeWeb({...webTicket,action:'confirm'});
+    if(rev!==generation)return;
+    $('cancel-web').hidden=true;
+    $('prepare').disabled=false;
+    $('web-state').textContent=r.evidence.length?'找到匹配原文。核对范围为 HTTPS 站点及原文片段，代理上游地址未独立验证。':
+      r.hits.length?'找到搜索结果，缺少支持完整问题的正文依据。':'未取得可用结果，请更换搜索站点。';
+    for(const h of r.hits){
+      const a=put(put($('links'),'li',''),'a',h.title+' · '+h.host);
+      a.href=h.url;a.rel='noopener noreferrer';a.target='_blank';
+    }
+    const origin=r.events.at(-1);
+    if(origin?.page_title){
+      put($('evidence'),'p','已读取：'+origin.page_title+' · '+origin.host+' · '+origin.tls);
+      put($('evidence'),'small','页面摘要 SHA-256 · '+origin.digest.slice(0,16)+'… · 代理上游地址未独立验证');
+    }
+    for(const item of r.evidence){
+      put($('evidence'),'blockquote',item.text);
+      const a=put($('evidence'),'a','查看原文 · '+item.host);
+      a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
+    }
+    $('draft').textContent=r.draft;
+    $('note-preview').hidden=!r.draft;
+  }catch(e){if(rev===generation)resetWeb(e.message);}
+};
+async function note(action){
+  $('write-note').disabled=$('undo-note').disabled=true;
+  try{
+    const r=await invokeWeb({action,id:webTicket?.id});
+    $('undo-note').hidden=r.state!=='read_back';
+    $('note-state').textContent=r.state==='read_back'?'写入并读回成功，请自行另存。':'已撤销，窗口保留。';
+  }catch(e){$('note-state').textContent=e.message;}
+  finally{$('write-note').disabled=$('undo-note').disabled=false;}
+}
+$('write-note').onclick=()=>note('note');
+$('undo-note').onclick=()=>note('undo');

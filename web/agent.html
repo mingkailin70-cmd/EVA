@@ -2,7 +2,25 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>本机 Agent · EVA</title><link rel="stylesheet" href="/style.css"><script src="/agent.js" defer></script></head>
 <body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
-<section class="hero"><div><h1>本机 Agent</h1><p>查看待办和提醒冲突。只有确认过的改期才会写入。</p></div></section>
+<section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
+<section class="panel" aria-labelledby="web-title">
+<h2 id="web-title">联网查资料</h2>
+<label for="engine">搜索站点</label>
+<select id="engine"><option>Bing</option><option>百度</option><option>DuckDuckGo</option></select>
+<label for="terms">只输入可公开的关键词，不附带个人信息</label>
+<input id="terms" maxlength="100" placeholder="输入要查的主题">
+<button id="prepare">预览外发内容</button>
+<button id="send-web" hidden>确认搜索并读取原页</button>
+<button id="cancel-web" class="quiet" hidden>取消</button>
+<p role="status" id="web-state"></p><div id="evidence"></div>
+<details><summary>查看搜索候选（链接未核实，点击会访问外站）</summary><ol id="links"></ol></details>
+<div id="note-preview" hidden><h3>记事本草稿</h3>
+<p>仅向新建空白记事本写入以下文字，不自动保存。已有窗口时停止。五分钟内可撤销。</p>
+<pre id="draft"></pre>
+<button id="write-note">确认写入新记事本</button></div>
+<button class="quiet" id="undo-note" hidden>撤销记事本文字</button>
+<p role="status" id="note-state"></p>
+</section>
 <section class="panel"><h2>你想检查什么？</h2>
 <form id="agent-run"><label for="agent-scope">时间范围（北京时间）</label>
 <select id="agent-scope" aria-describedby="agent-scope-help"><option value="今天">今天 · 仅剩余时段</option><option value="明天">明天 · 全天</option><option value="未来7天">未来7个自然日 · 含今天</option></select>

@@ -268,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
         if self.path == "/api/health":
-            return self.output({"version":"1.6-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
+            return self.output({"version":"1.7-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
 
     def do_POST(self):
@@ -283,6 +283,18 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path=="/api/goals" else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
+
+            if self.path == "/api/agent/research":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台操作。"},403)
+                import web_tools
+                try:
+                    result=web_tools.run(payload,session_key(payload["session"]),infer_suggestion)
+                except ValueError as exc:
+                    return self.output({"error":str(exc) or "请核对参数并重新预览。"},400)
+                except (OSError,RuntimeError,Busy,web_tools.web.http.client.HTTPException):
+                    return self.output({"error":"通道不可用、请求已停止或工具未完成，请重新预览。"},409)
+                return self.output(result)
 
             if self.path == "/api/plan-tools":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:

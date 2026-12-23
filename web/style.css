@@ -76,3 +76,7 @@
 #goal-form #goal-preview{grid-column:1/-1}
 #goals input{min-width:0;max-width:100%;box-sizing:border-box}
 #goals #goal-draft[hidden]{display:none}
+
+#draft{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+#links,#evidence{overflow-wrap:anywhere}
+#evidence blockquote{margin:1em 0;border-left:3px solid currentColor;padding-left:1em}
