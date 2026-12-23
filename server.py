@@ -1,3 +1,4 @@
+import dynamic_plan, plan_card
 import json
 import logging
 import session_memory
@@ -267,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
         if self.path == "/api/health":
-            return self.output({"version":"1.5-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
+            return self.output({"version":"1.6-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
 
     def do_POST(self):
@@ -282,6 +283,36 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path=="/api/goals" else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
+
+            if self.path == "/api/plan-tools":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台操作。"},403)
+                owner = session_key(payload["session"])
+                action = payload["action"]
+                try:
+                    if action == "recommend":
+                        result = dynamic_plan.recommend(connect, owner, infer_suggestion)
+                    elif action == "open":
+                        lines = dynamic_plan.card_lines(connect, owner, payload["id"])
+                        result = plan_card.control(owner, action, lines)
+                    elif action == "close":
+                        result = plan_card.control(owner, action)
+                    else:
+                        raise ValueError("不支持此操作。")
+                except ValueError as exc:
+                    return self.output({"error":str(exc)},400)
+                except (Busy,OSError,RuntimeError,sqlite3.Error):
+                    return self.output({"error":"本机工具暂不可用，请稍后重试。"},503)
+                return self.output(result)
+
+            if self.path == "/api/research":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台操作。"},403)
+                import research
+                try:
+                    return self.output(research.run(payload,session_key(payload["session"])))
+                except (OSError, research.http.client.HTTPException):
+                    return self.output({"error":"连接中断、代理不可用或网络已变化，请重新预览。"},409)
 
             if self.path == "/api/goals":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:
@@ -327,7 +358,9 @@ class Handler(BaseHTTPRequestHandler):
                         owner=session_key(payload["session"])
                         db.execute("INSERT OR IGNORE INTO memory_access VALUES(?)" if payload["enabled"]
                                    else "DELETE FROM memory_access WHERE session=?", (owner,))
-                        if not payload["enabled"]:SUGGEST.revoke(owner)
+                        if not payload["enabled"]:
+                            SUGGEST.revoke(owner)
+                            plan_card.close(owner)
                         result={"memoryAccess":life.allowed(db,owner)}
                 return self.output(result)
             if agent_path:
@@ -655,6 +688,7 @@ def _run_service():
             stopping.set()
             try:
                 engine.shutdown()
+                plan_card.close()
                 if watcher:
                     watcher.join(timeout=5)
             finally:

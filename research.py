@@ -1,0 +1,103 @@
+"""固定百科查询，确认票据不持久化。"""
+import ctypes
+import http.client
+import secrets
+import ssl
+import threading
+import time
+import urllib.request
+from urllib.parse import urlsplit
+
+import wiki_read
+
+_lock = threading.Lock()
+_jobs = {}
+
+
+def network():
+    # 仅在内存比较本地接口地址，拒绝静默切换到直连。
+    u = urlsplit(urllib.request.getproxies().get("https", ""))
+    if (u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost")
+            or not u.port or u.username is not None or u.path not in ("", "/") or u.query or u.fragment):
+        raise OSError("unsupported proxy")
+    buf = ctypes.create_string_buffer(65536)
+    size = ctypes.c_ulong(len(buf))
+    if ctypes.windll.iphlpapi.GetIpAddrTable(buf, ctypes.byref(size), True):
+        raise OSError("interface unavailable")
+    return u.port, buf.raw[:size.value]
+
+
+def run(p, owner):
+    action = p.get("action")
+    now = time.monotonic()
+    with _lock:
+        for key in list(_jobs):
+            if now >= _jobs[key]["expires"]:
+                del _jobs[key]
+        if action == "prepare":
+            if not isinstance(p.get("query"), str) or len(_jobs) >= 32:
+                raise ValueError()
+            q = " ".join(p["query"].split())
+            if not 2 <= len(q) <= 90:
+                raise ValueError()
+            host = "zh.wikipedia.org" if any("\u3400" <= c <= "\u9fff" for c in q) else "en.wikipedia.org"
+            key = secrets.token_urlsafe(22)
+            ticket = dict(id=key, query=q, host=host)
+            _jobs[key] = dict(ticket=ticket, owner=owner, expires=now+90, route=network(), running=False)
+            return ticket
+        key = p.get("id")
+        j = _jobs.get(key) if isinstance(key, str) else None
+        if not j or j["owner"] != owner:
+            raise ValueError()
+        if action == "cancel":
+            del _jobs[key]
+            return dict(status="cancelled")
+        if action != "confirm" or j["running"] or any(p.get(k) != v for k,v in j["ticket"].items()):
+            raise ValueError()
+        j["running"] = True
+
+    host = j["ticket"]["host"]
+    deadline = min(j["expires"], now+20)
+    events = []
+
+    def guard():
+        if time.monotonic() >= deadline or j["route"] != network():
+            raise OSError("network changed or deadline reached")
+        with _lock:
+            if _jobs.get(key) is not j:
+                raise OSError("cancelled")
+
+    def get(path, phase, _deadline):
+        guard()
+        start = time.monotonic()
+        c = http.client.HTTPSConnection("127.0.0.1", j["route"][0], timeout=6,
+                                        context=ssl.create_default_context())
+        c.set_tunnel(host, 443)
+        try:
+            c.connect()
+            guard()
+            tls = c.sock.version()
+            c.request("GET", path, headers={"User-Agent":"EVA-local/1.5","Accept-Encoding":"identity"})
+            res = c.getresponse()
+            if res.status != 200:
+                raise OSError("no redirect")
+            body = res.read(4500001)
+            guard()
+            if len(body) > 4500000:
+                raise OSError("body too large")
+            events.append(dict(phase=phase, tls=tls, status=res.status, ms=round(1000*(time.monotonic()-start))))
+            return body, res.getheader("Content-Type","")
+        finally:
+            c.close()
+
+    try:
+        info = {}
+        result = wiki_read.observe(j["ticket"]["query"],host,get,guard,info)
+        guard()
+        with _lock:
+            if _jobs.pop(key,None) is not j or time.monotonic() >= deadline:
+                raise OSError()
+            return dict(result, events=events, id=key, hits=info.get("hits",[]), sources=[])
+    finally:
+        with _lock:
+            _jobs.pop(key,None)

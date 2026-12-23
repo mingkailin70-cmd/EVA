@@ -145,6 +145,10 @@ function sessionBusy(value){
 async function switchSession(next){
   if(streaming||switching||taskBusy||next===session)return
   clearWeek();resetSuggestions();clearPlan();switching=true;sessionBusy(true)
+  resetWiki()
+  req('/api/plan-tools',{session,action:'close'}).catch(()=>{})
+  el('dynamic-status').textContent=''
+  el('wiki-q').value=''
   const previous=session;sessionDrafts.set(previous,el('query').value);session=next
   try{
     await refresh(true)
@@ -701,6 +705,11 @@ async function refreshGoals(){
         lifeNode(row,'time',beijing(item.due).slice(0,16))
       }
       if(!g.stopped&&g.done<g.total){
+        box.dataset.goalId=String(g.id)
+        const card=lifeNode(box,'button','打开桌面计划卡')
+        card.type='button'
+        card.className='quiet'
+        card.onclick=()=>planTool('open',g.id)
         const move=lifeNode(box,'button','预览重排')
         move.type='button';move.className='quiet';move.disabled=goalBusy
         move.onclick=()=>previewMove(g,box)
@@ -784,3 +793,71 @@ function showContext(data,owner){
   ok.onclick=()=>decide('confirm')
   no.onclick=()=>decide('dismiss')
 }
+
+let wikiTicket=null,wikiEpoch=0
+function resetWiki(message=''){
+  ++wikiEpoch
+  const t=wikiTicket
+  wikiTicket=null
+  if(t)req('/api/research',{session:t.session,id:t.id,action:'cancel'}).catch(()=>{})
+  el('wiki-stop').hidden=el('wiki-go').hidden=true
+  el('wiki-prepare').disabled=false
+  el('wiki-result').textContent=message
+}
+el('wiki-q').oninput=()=>resetWiki()
+el('wiki-stop').onclick=()=>resetWiki('已停止，已发出的请求无法撤回。')
+el('wiki-prepare').onclick=async()=>{
+  resetWiki()
+  const version=wikiEpoch,owner=session
+  el('wiki-prepare').disabled=true
+  try{
+    const t=await req('/api/research',{session:owner,action:'prepare',query:el('wiki-q').value})
+    if(version!==wikiEpoch||owner!==session)return
+    wikiTicket={...t,session:owner}
+    el('wiki-result').textContent='即将发送至 '+t.host+' · '+t.query
+    el('wiki-go').hidden=el('wiki-stop').hidden=false
+  }catch(e){if(version===wikiEpoch)resetWiki(e.message)}
+}
+el('wiki-go').onclick=async()=>{
+  const t=wikiTicket,version=wikiEpoch,box=el('wiki-result')
+  if(!t||t.session!==session)return
+  el('wiki-go').hidden=true
+  box.textContent='正在查找并核对页面版本…'
+  try{
+    const r=await req('/api/research',{...t,action:'confirm'})
+    if(version!==wikiEpoch||t.session!==session)return
+    wikiTicket=null
+    resetWiki()
+    if(r.status!=='unverified_body'){
+      box.textContent='没有找到标题和版本均匹配的可读正文。'
+      return
+    }
+    lifeNode(box,'h3',r.title)
+    lifeNode(box,'p',r.body)
+    const a=lifeNode(box,'a','查看对应修订 '+r.revid)
+    a.href=r.url;a.target='_blank';a.rel='noopener noreferrer'
+    lifeNode(box,'p','代理读取，未独立核验上游。链接由修订号生成，点击后访问维基百科。')
+  }catch(e){if(version===wikiEpoch)resetWiki(e.message)}
+}
+
+async function planTool(action,id){
+  if(taskBusy||switching||streaming||goalBusy)return
+  const status=el('dynamic-status'),owner=session
+  taskBusy=true
+  sessionBusy(true)
+  status.textContent=action==='recommend'?'正在检查冲突和可用时间…':'正在更新桌面卡片…'
+  try{
+    const r=await req('/api/plan-tools',{session:owner,action,id})
+    if(owner!==session)return
+    if(r.id){
+      const box=goalList.querySelector('[data-goal-id="'+r.id+'"]')
+      if(!box)throw Error('目标列表已变化，请刷新页面。')
+      status.textContent='建议先调整「'+r.title+'」，预计 '+r.count+' 项。以下预览以最新日程为准。'
+      await previewMove({id:r.id,items:[]},box)
+      box.scrollIntoView({block:'nearest'})
+    }else status.textContent=r.note||(r.state==='opened'?'桌面卡片已打开，显示当前计划快照。':'桌面卡片已关闭。')
+  }catch(e){status.textContent=e.message}
+  finally{taskBusy=false;sessionBusy(false)}
+}
+el('dynamic').onclick=()=>planTool('recommend')
+el('card-close').onclick=()=>planTool('close')

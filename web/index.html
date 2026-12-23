@@ -15,7 +15,12 @@
 <ol id="plan-steps"></ol>
 <p id="personal-status" class="muted" role="status">正在读取建议…</p>
 </section>
-</section><div class="columns"><div class="primary"><section class="panel" aria-labelledby="assistant"><div class="heading"><h2 id="assistant">和 EVA 聊聊</h2><select id="effort" aria-label="思考强度"><option value="auto">自动思考</option><option value="off">关闭思考</option><option value="low">低强度思考</option><option value="high">高强度思考</option></select></div><div class="conversation-controls"><label for="session-picker">对话记录</label><select id="session-picker"></select><button type="button" class="quiet" id="new-session">新对话</button></div><label class="opt"><input type="checkbox" id="access" disabled>允许本次对话读取长期记忆</label>
+</section><div class="columns"><div class="primary"><section class="panel">
+<h2>百科检索</h2><p>只发送确认的公开词。通过本机代理读取中英文维基百科，不发送会话内容。</p>
+<label for="wiki-q">公开词条</label><input id="wiki-q" maxlength="90" placeholder="输入中文或英文词条">
+<button id="wiki-prepare">预览</button> <button id="wiki-go" hidden>确认发送</button>
+<button class="quiet" id="wiki-stop" hidden>取消</button>
+<div role="status" id="wiki-result"></div></section><section class="panel" aria-labelledby="assistant"><div class="heading"><h2 id="assistant">和 EVA 聊聊</h2><select id="effort" aria-label="思考强度"><option value="auto">自动思考</option><option value="off">关闭思考</option><option value="low">低强度思考</option><option value="high">高强度思考</option></select></div><div class="conversation-controls"><label for="session-picker">对话记录</label><select id="session-picker"></select><button type="button" class="quiet" id="new-session">新对话</button></div><label class="opt"><input type="checkbox" id="access" disabled>允许本次对话读取长期记忆</label>
 <p class="muted" id="access-info">按对话保存授权。关闭后不再为后续回答读取记忆，已存在的对话历史会保留。</p>
 <div id="chat" aria-label="对话记录"></div>
 <div class="examples"><button type="button" class="example">助理：列出明天的待办并检查同一时段冲突</button><button type="button" class="example">助理：结合目标进度和今日简报，今天先做什么？</button><button type="button" class="example">临时记住：</button><button type="button" class="example">查看临时记忆</button><button type="button" class="example">清空临时记忆</button><button type="button" class="example">今天先做什么</button><button type="button" class="example">查看明天的待办，找出同一时段的冲突；只查看，不改期。</button><button type="button" class="example">今日简报</button><button type="button" class="example">晚间回顾</button><button type="button" class="example">晚饭做红烧肉，怎么准备？</button><button type="button" class="example">怎么安排一小时的学习？</button></div>
@@ -49,7 +54,9 @@
 <p id="week-status" role="status" style="white-space:pre-line"></p>
 <button id="week-confirm" type="button" hidden>确认添加三条待办</button>
 </details>
-<div id="goal-list"></div>
+<button type="button" id="dynamic">智能检查未来七天</button>
+<button type="button" id="card-close" class="quiet">关闭桌面卡片</button>
+<p id="dynamic-status" role="status"></p><div id="goal-list"></div>
 </section>
 <section class="panel" id="recurring">
 <div class="heading"><h2>周期提醒</h2><span class="badge">北京时间 · 本地入箱</span></div>
