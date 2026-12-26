@@ -404,7 +404,7 @@ async function loadExperience(){
 }
 $('experience-refresh').onclick=loadExperience;loadExperience();
 $('project-cancel').onclick=()=>{const t=ticket;clear('已取消本次展示。');$('project-review-experience').checked=false;if(t)post(t.s,'revoke',t.id).catch(()=>{})}
-window.addEventListener('storage',e=>{if(e.key==='eva.activeSession'||e.key===null){$('project-cancel').click();$('project-review-memory').checked=false;$('project-review-experience').checked=false;clearLaunch();showOwner();loadRegistry();
+window.addEventListener('storage',e=>{if(['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key)||e.key===null){$('project-cancel').click();$('project-review-memory').checked=false;$('project-review-experience').checked=false;clearLaunch();showOwner();loadRegistry();
 if(location.hash==='#today-review'&&!$('project-review-question').value.trim()){
  $('project-review-question').value='结合当前已选择登记项目与今天剩余待办，核对需要确认的事项。'
  $('project-review-scope').value='今天';$('project-review-memory').checked=false;$('project-review-experience').checked=false

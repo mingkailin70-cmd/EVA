@@ -12,8 +12,12 @@ class OutlineTests(unittest.TestCase):
         self.assertEqual(outline({"question":"先看日程再查公开网页"}, select),
                          dict(steps=["plan.review","web.search"],selectedBy="model",writes=0))
 
+    def test_unclear_never_executes(self):
+        result = outline({"question":"帮我弄一下"}, lambda *_:"[]")
+        self.assertEqual((result["state"], result["steps"], result["writes"]), ("clarify", [], 0))
+
     def test_no_authority_or_parameters(self):
-        for reply in ([], ["plan.review"]*2, ["desktop.write"], [{"name":"web.search"}],
+        for reply in (["plan.review"]*2, ["desktop.write"], [{"name":"web.search"}],
                       {"steps":["plan.review"],"approved":True}, ["web.search","plan.write"]):
             with self.subTest(reply=reply), self.assertRaises(ValueError):
                 outline({"question":"复盘"}, lambda *_:json.dumps(reply))
