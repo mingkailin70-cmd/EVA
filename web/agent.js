@@ -523,3 +523,115 @@ for(const app of ['Word','Excel']){
     }catch{if(!id||task===id)finish('预览状态不可用，不会自动重试。');}
   };
 }
+
+// 每次确认只消费当前步骤的宿主票据。下一步不继承上一步的权限或文本。
+{
+  const names={'web.search':'公开网页','project.search_passages':'项目原文','plan.review':'今日计划'};
+  const question=$('outline-question'),start=$('outline-start'),stop=$('outline-stop');
+  const status=$('outline-status'),list=$('outline-list'),panel=$('outline-action');
+  const owner=()=>localStorage.getItem('eva.activeSession');
+  let active=null;
+  function reset(){
+    const old=active;
+    active=null;
+    old?.revoke?.();
+    list.replaceChildren(); panel.replaceChildren();
+    start.disabled=false; stop.hidden=true;
+    status.textContent='已清空。已发出的请求无法撤回。';
+  }
+  stop.onclick=reset;
+  question.oninput=reset;
+  window.addEventListener('storage',e=>{
+    if(active && (!e.key || ['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key)))reset();
+  });
+  function button(label,fn){
+    const b=put(panel,'button',label);
+    b.onclick=fn;
+    return b;
+  }
+  function field(label,max,initial=''){
+    const input=put(put(panel,'label',label),'input','');
+    input.maxLength=max; input.value=initial;
+    return input;
+  }
+  function show(job){
+    if(active!==job)return;
+    panel.replaceChildren();
+    const key=job.steps[job.index];
+    if(!key){
+      status.textContent='已结束。各项结果和未完成原因见上方。';
+      start.disabled=false;
+      return;
+    }
+    const row=list.children[job.index], web=key==='web.search', kb=key==='project.search_passages';
+    const api=web?'/api/agent/combined':'/api/agent/project-preview';
+    const current=()=>active===job && owner()===job.owner;
+    status.textContent='当前步骤 · '+names[key];
+    function next(note){
+      if(!current())return;
+      put(row,'p',note);
+      job.revoke=null;
+      job.index++;
+      show(job);
+    }
+    const skip=()=>button('跳过此项',()=>{job.revoke?.();next('已跳过');});
+    async function run(payload){
+      panel.replaceChildren();
+      status.textContent='正在核对 '+names[key];
+      try{
+        const r=await post(web||kb?api:'/api/plan-tools',payload);
+        if(!current())return;
+        if(r.error)return next(r.error);
+        if(web){
+          const obs=r.review?.['web.excerpt'];
+          if(!obs?.passages?.length)return next('未取得匹配正文，不能引用。');
+          put(row,'p',obs.url);
+          for(const text of obs.passages)put(row,'blockquote',text);
+          next('单页观察，代理上游未经独立核实。');
+        }else if(kb){
+          if(r.completion!=='registered_project_kb_search')return next('未获本次检索结果。');
+          const data=r.observations.find(o=>o.tool===key).data;
+          for(const item of data.items)put(row,'p',item.file+' · '+(item.cell||item.number)+' · '+item.quote+' / SHA-256 '+item.content_sha256);
+          next(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。');
+        }else next(r.tool===key && r.writes===0?r.note:'未取得只读预览。');
+      }catch{next('请求失败，未自动重试。');}
+    }
+    if(!web&&!job.owner)put(panel,'p','请先在主页选择会话并授权。');
+    else if(web||kb){
+      const q=field(web?'仅向 Bing 发送以下公开词':'本地项目关键词',web?100:80);
+      const d=web&&field('限定原页域名',100,'docs.python.org'), k=web&&field('原页关键词',60);
+      button('核对本步范围',async()=>{
+        const body=web?{action:'prepare',query:q.value.trim(),domain:d.value.trim(),keyword:k.value.trim(),desktop:false}:
+          {session:job.owner,action:'prepare_kb',question:q.value.trim()};
+        panel.replaceChildren();
+        try{
+          const r=await post(api,body);
+          const id=web?r.id:r.requestId;
+          const revoke=()=>post(api,web?{action:'cancel',id}:{session:job.owner,action:'revoke',requestId:id}).catch(()=>{});
+          if(!current()){if(id)revoke();return;}
+          if(!id||r.error||kb&&r.state!=='await_consent')return next(r.error||r.note||'未取得授权票据。');
+          job.revoke=revoke;
+          put(panel,'p',web?'向 Bing 发送「'+r.query+'」，仅读取 '+r.domain+' 中匹配「'+r.keyword+'」的一页。':r.note+' · '+body.question);
+          button('同意仅本次读取',()=>run(web?{action:'confirm',id}:{session:job.owner,action:'confirm',requestId:id}));
+          skip();
+        }catch{next('范围核对失败，未执行。');}
+      });
+    }else button('同意只读今日计划和目标进度',()=>run({session:job.owner,action:'review'}));
+    skip();
+  }
+  start.onclick=async()=>{
+    reset();
+    const job=active={owner:owner(),index:0};
+    start.disabled=true;stop.hidden=false;
+    status.textContent='本地模型正在规划，尚未执行…';
+    try{
+      const res=await fetch('/api/agent/outline',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:question.value}),redirect:'error'});
+      const r=await res.json();
+      if(active!==job)return;
+      if(!res.ok){reset();status.textContent=r.error||'无法规划';return;}
+      job.steps=r.steps;
+      for(const key of r.steps)put(list,'li',names[key]);
+      show(job);
+    }catch{if(active===job){reset();status.textContent='规划失败，未执行。';}}
+  };
+}

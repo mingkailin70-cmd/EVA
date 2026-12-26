@@ -474,7 +474,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 1 <= size <= 10000:
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
-            agent_path = self.path in ("/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
+            agent_path = self.path in ("/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
             payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/goals","/api/agent/project-preview","/api/experiences") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
@@ -732,6 +732,16 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError,PermissionError,OSError,RuntimeError):
                     return self.output({"error":"窗口请求不可用或已失效，请重新确认。"},409)
                 return self.output(result)
+            if self.path == "/api/agent/outline":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                    return self.output({"error":"只能从本机工作台规划。"},403)
+                from task_outline import outline
+                try:
+                    return self.output(outline(payload, infer_step))
+                except ValueError:
+                    return self.output({"error":"未得到有效的只读计划，请明确说明要查什么。"},422)
+                except (Busy, RuntimeError, OSError, TimeoutError):
+                    return self.output({"error":"本地模型暂不可用，尚未执行工具。"},503)
             if self.path == "/api/agent/combined":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:
                     return self.output({"error":"请从本机工作台操作。"},403)

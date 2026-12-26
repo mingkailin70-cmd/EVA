@@ -3,6 +3,15 @@
 <title>本机 Agent · EVA</title><link rel="stylesheet" href="/style.css"><script src="/agent.js" defer></script><script src="/project-preview.js" defer></script></head>
 <body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
+<section class="panel">
+<h2>跨领域只读任务</h2>
+<label for="outline-question">用一句话描述需要核对的资料和计划</label>
+<textarea id="outline-question" rows="2" maxlength="360" placeholder="查 pathlib 文档，核对项目预算和合同，再复盘今日进度"></textarea>
+<button id="outline-start">在本机拆解任务</button>
+<button id="outline-stop" class="quiet" hidden>停止并清空</button>
+<p id="outline-status" role="status">仅生成顺序。公开词另填，项目和日程分别确认。</p>
+<ol id="outline-list"></ol><div id="outline-action"></div>
+</section>
 <details class="panel" id="desk">
 <summary>多来源检索 · 先选原页再读正文</summary>
 <p>确认后向 Bing 发送公开词。可读站点清单在确认前展示，每个发布方最多一页。</p>
