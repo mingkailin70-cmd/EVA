@@ -16,6 +16,7 @@ import session_memory
 import task_loop
 from agent_loop import parse_step
 from tool_policy import permitted
+from tool_run import ToolRun, validate_batch
 
 UTC = timezone.utc
 
@@ -30,6 +31,8 @@ def suggested_tools(question):
         ("memory.goals", "个人目标|学习目标|健身目标"),
         ("memory.recall", "长期记忆|偏好|口味|约束|预算|限制条件"),
     ]
+    if re.search(r"^(?:请|帮我)?(?:查询|查看|读取|检查|显示)本机(?:硬件|配置)",question.strip()):
+        hints.append(("device.summary","本机"))
     return [name for name, pattern in hints if re.search(pattern, question)]
 
 
@@ -196,6 +199,23 @@ def run(connect, owner, q, planner=None, now=None, stop=None):
         }
         try:
             hints = suggested_tools(q)
+            if "device.summary" in hints and not re.search("不查|不读|不要|禁止|别查|无需|不用|不要读取",q):
+                from release_plan import hardware
+                def device():
+                    import subprocess
+                    try:
+                        h=hardware()
+                    except (OSError,subprocess.SubprocessError):
+                        raise ValueError("无法读取本机硬件") from None
+                    return f"{h['cpu']} · {h['ramGiB']} GiB · {h['gpu']} · {h['vram']} · 驱动 {h['driver']}"
+                allowed["device.summary"]=permitted("workflow")["device.summary"]
+                functions["device.summary"]=device
+
+            def check():
+                if not fresh():
+                    raise ValueError("授权失效或请求取消")
+
+            dispatch=ToolRun(allowed,{k:((),functions[k]) for k in allowed},check)
             required = set(hints) & set(allowed)
             if agenda and "冲突" in q and "today.plan" not in required:
                 required.add("tasks.conflicts")
@@ -209,6 +229,7 @@ def run(connect, owner, q, planner=None, now=None, stop=None):
                     calls.append("tasks.list")
                 if "冲突" in q and "today.plan" not in calls:
                     calls.append("tasks.conflicts")
+            corrected = False
             while True:
                 if not fresh():
                     return result("请求已取消、超时或记忆已变化，请重新查询。")
@@ -221,25 +242,28 @@ def run(connect, owner, q, planner=None, now=None, stop=None):
                     pending = sorted(required - set(trace))
                     frame = dict(question=q, scope=scope, pending=pending, observations=observations)
                     guide = planner_guide(pending, remaining)
+                    if corrected:
+                        guide += " 上次调用无效。仅选择尚未执行且已授权的名称，禁止添加参数。"
+                        frame["available"] = list(remaining)
                     raw = planner(guide, json.dumps(frame, ensure_ascii=False))
                     db.execute("BEGIN")
                     rounds += 1
                     if not fresh():
                         raise ValueError()
-                    calls = parse_calls(raw)
-                if (
-                    type(calls) != list
-                    or len(calls) > len(allowed)
-                    or any(type(k) != str or k not in allowed or k in trace for k in calls)
-                    or len(set(calls)) != len(calls)
-                ):
-                    raise ValueError()
+                    try:
+                        calls = parse_calls(raw)
+                        validate_batch(calls,remaining)
+                    except (ValueError,TypeError):
+                        # 仅修正未执行的计划，不重放已完成的工具。
+                        if corrected or not pending or rounds >= 7:
+                            raise ValueError()
+                        corrected = True
+                        continue
+                dispatch.dispatch(calls)
                 if not calls:
                     break
                 for tool in calls:
-                    if not fresh():
-                        raise ValueError()
-                    value = functions[tool]()
+                    value = dispatch.results[tool]
                     if not isinstance(value, str) or not fresh():
                         raise ValueError()
                     trace.append(tool)
