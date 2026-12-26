@@ -122,7 +122,11 @@ class ResearchDesk:
                 stage = scope.confirm_sources(owner,job["proposal"])
                 review = execute(stage,"web.general.compare")["web.general.compare"]
                 result = dict(status=review["status"],sources=[],pages=[
-                    dict(url=o["url"], passages=[p["text"] for p in o["passages"]])
+                    dict(url=o["url"], passages=[p["text"] for p in o["passages"]],
+                         evidence=dict(query=o["query"], trust=o["trust"], tls=o["receipt"]["tls"],
+                                       observed_at=o["receipt"]["observed_at"],
+                                       search_sha256=o["search_sha256"], body_sha256=o["body_sha256"],
+                                       excerpt_sha256=[p["sha256"] for p in o["passages"]]))
                     for o in review["observations"]])
                 draft = office_draft(query, result["pages"])
                 if draft:

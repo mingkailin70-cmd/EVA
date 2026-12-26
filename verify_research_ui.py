@@ -68,6 +68,8 @@ def run(app, tmp, save=False):
             assert len(calls)==2
             button.click()
             expect(status).to_contain_text("两个发布方均有匹配段落")
+            page.get_by_text("查看来源记录",exact=True).first.click()
+            expect(page.get_by_text("原页响应 SHA-256",exact=False).first).to_be_visible()
             page.click("#desk-output summary")
             expect(page.locator("#desk-output pre")).to_contain_text("未核验")
             assert len(calls)==4

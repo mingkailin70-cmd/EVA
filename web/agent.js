@@ -456,6 +456,20 @@ for(const app of ['Word','Excel']){
           link.href=page.url;link.target='_blank';link.rel='noopener noreferrer';
           if(!page.passages.length) put(out,'p','没有匹配的正文段落。');
           for(const text of page.passages) put(out,'blockquote',text);
+          if(page.evidence){
+            const e=page.evidence;
+            const info=put(out,'div','');
+            const toggle=put(info,'button','查看来源记录');
+            toggle.className='quiet';
+            const record=put(info,'div','');
+            record.hidden=true;
+            record.style.overflowWrap='anywhere';
+            put(record,'p',e.query+' · '+e.observed_at+' · '+e.tls+' · 代理上游未核验');
+            put(record,'p','搜索响应 SHA-256 '+e.search_sha256);
+            put(record,'p','原页响应 SHA-256 '+e.body_sha256);
+            e.excerpt_sha256.forEach((hash,i)=>put(record,'p','摘录 '+(i+1)+' SHA-256 '+hash));
+            toggle.onclick=()=>{record.hidden=!record.hidden;toggle.textContent=record.hidden?'查看来源记录':'收起来源记录';};
+          }
         }
         if(r.draft)offerOffice(id,r);
         reset((r.status==='two_distinct_publisher_observations'?'两个发布方均有匹配段落。':'缺少两个不同发布方的匹配正文。')+'代理上游及结论一致性未核验，仅供参考。',true);
