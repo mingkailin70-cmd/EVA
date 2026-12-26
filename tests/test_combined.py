@@ -93,3 +93,25 @@ class Combined(TestCase):
         self.assertFalse(result["decisions"])
         self.assertEqual(len(result["trace"]),5)
         self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)
+        self.assertEqual(result["steps"][0]["selectedBy"],"fallback")
+        self.assertEqual([s["tool"] for s in result["steps"]],result["trace"])
+        self.assertTrue(all(s["ms"]>=0 for s in result["steps"]))
+
+    def test_failure_does_not_replay(self):
+        with patch.object(wb.web,"fetch",side_effect=OSError("private")) as fetch:
+            with self.assertRaises(wb.StepFailure) as error:
+                self.run_action(self.confirm)
+            self.assertEqual(str(error.exception),"web.search")
+            with self.assertRaises(PermissionError):
+                self.run_action(self.confirm)
+            fetch.assert_called_once()
+
+    def test_only_ready_choices_count(self):
+        from contextlib import nullcontext
+        from test_host_run import Desktop
+        self.host.desktop=lambda:nullcontext(Desktop())
+        key=self.run_action(dict(self.scope,desktop=True))["id"]
+        result=self.host.request("a",dict(action="confirm",id=key),lambda *_:"web.search")
+        self.assertEqual(result["decisions"],["web.search"])
+        self.assertEqual(result["steps"][0]["selectedBy"],"model")
+        self.assertEqual(result["steps"][-1]["selectedBy"],"dependency")

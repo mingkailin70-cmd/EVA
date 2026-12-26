@@ -60,6 +60,13 @@ class Search:
         return self.page
 
 
+class StepFailure(ValueError):
+    """只报告失败阶段，不透传窗口文字、内部路径或上游响应。"""
+    def __init__(self, stage):
+        self.stage = stage
+        super().__init__(stage)
+
+
 class Workbench:
     def __init__(self, desktop=None):
         self.desktop = desktop
@@ -107,30 +114,45 @@ class Workbench:
             with self.lock:
                 if self.jobs.get(key) is not job or time.monotonic()>=job["end"]:
                     raise PermissionError()
+        stage = "scope"
         try:
             guard()
             q,terms=job["query"],job["terms"]
             search=Search(owner,key,q,job["domain"],terms,job["route"],guard)
             decisions=[]
+            steps=[]
+            stage="desktop.open" if job["desktop"] else "scope"
             with self.desktop() if job["desktop"] else nullcontext() as desktop:
                 run=HostRun(guard,research=(search,owner,key,q,terms),desktop=desktop)
                 frame=run.frame()
                 while frame["available"]:
                     ready=frame["available"]
                     step=ready[0]
+                    started=time.monotonic()
+                    actor="dependency"
                     if len(ready)>1:
+                        stage="planner"
+                        actor="fallback"
                         choice=infer("只从 available 中选一个工具名，不加参数或解释。",
                                      json.dumps(frame)).strip().strip('"')
                         if choice in ready:
                             step=choice
                             decisions.append(step)
+                            actor="model"
+                    stage=step
                     frame=run.advance([step])
+                    steps.append(dict(tool=step,selectedBy=actor,ms=round((time.monotonic()-started)*1000)))
+                stage="review"
                 review=run.host_review()
             guard()
             with self.lock:
                 if self.jobs.pop(key,None) is not job or time.monotonic()>=job["end"]:
                     raise PermissionError()
-            return dict(state="complete",trace=frame["completed"],decisions=decisions,review=review)
+            return dict(state="complete",trace=frame["completed"],decisions=decisions,steps=steps,review=review)
+        except PermissionError:
+            raise
+        except (ValueError,KeyError,OSError,RuntimeError) as exc:
+            raise StepFailure(stage) from exc
         finally:
             with self.lock:
                 self.jobs.pop(key,None)

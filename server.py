@@ -48,7 +48,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css"),
           "/agent": ( "agent.html", "text/html"), "/agent.js": ("agent.js", "text/javascript"),
           "/project-preview.js": ("project-preview.js", "text/javascript")}
-from workbench import Workbench
+from workbench import Workbench, StepFailure
 workbench = Workbench()
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
@@ -647,6 +647,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     owner = session_key(payload.pop("session",None))
                     return self.output(workbench.request(owner,payload,infer_suggestion))
+                except StepFailure as err:
+                    return self.output({"error":"步骤未完成，请核对范围后重新预览。","stage":err.stage},409)
                 except PermissionError:
                     return self.output({"error":"已取消、网络变化或授权过期，请重新预览。"},409)
                 except (ValueError,KeyError):

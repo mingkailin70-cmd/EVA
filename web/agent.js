@@ -302,7 +302,8 @@ for(const app of ['Word','Excel']){
     try{
       const r=await post(endpoint,body);
       if(current!==generation)return;
-      if(r.error)return clear(r.error);
+      const labels={scope:'授权核对',planner:'模型选择',review:'最终核对','desktop.open':'连接测试窗口','web.search':'搜索','web.read':'检查命中','web.excerpt':'核对摘录','desktop.inspect':'读取测试控件','desktop.preview_value':'预览变更'};
+      if(r.error)return clear(r.stage?(labels[r.stage]||'当前任务')+' · '+r.error:r.error);
       if(body.action==='prepare'){
         id=r.id;
         status.textContent='发送至 Bing：'+r.query+'。只读取 '+r.domain+' 的一条匹配结果，核对“'+r.keyword+'”。'+(r.desktop?'同时预览自建窗口。':'');
@@ -311,8 +312,13 @@ for(const app of ['Word','Excel']){
         start.textContent='确认并执行';
         return;
       }
-      const labels={'web.search':'搜索','web.read':'检查命中','web.excerpt':'核对摘录','desktop.inspect':'读取测试控件','desktop.preview_value':'预览变更'};
       clear(r.trace.map(n=>labels[n]||n).join(' → '));
+      const details=put(result,'details','');
+      put(details,'summary','查看步骤选择和耗时');
+      const actors={dependency:'依赖顺序',model:'模型选择',fallback:'默认顺序'};
+      for(const step of r.steps){
+        put(details,'p',labels[step.tool]+' · '+actors[step.selectedBy]+' · '+step.ms+' ms');
+      }
       const obs=r.review['web.excerpt'];
       put(result,'p',obs.passages.length?'单页观察，代理上游未独立核验。':'没有匹配的原文，无法引用。');
       if(obs.url){
