@@ -26,3 +26,27 @@ class OutlineTests(unittest.TestCase):
         for data in ({"question":"查网页","approved":True},{"question":""},{"question":"x"*361}):
             with self.assertRaises(ValueError):
                 outline(data, lambda *_:self.fail("unexpected inference"))
+
+    def test_remaining_only(self):
+        def infer(prompt, raw):
+            self.assertEqual(json.loads(raw), dict(available=list(TOOLS[1:]), completed=["web.search empty 0"]))
+            return json.dumps(TOOLS[:0:-1])
+        data = dict(order=list(TOOLS), results=[dict(state="empty", count=0)])
+        self.assertEqual(outline(data, infer)["steps"], list(TOOLS[:0:-1]))
+        for reply in [TOOLS, TOOLS[1:2], [], [TOOLS[0],TOOLS[2]], [TOOLS[1]]*2]:
+            with self.assertRaises(ValueError):
+                outline(data, lambda *_:json.dumps(reply))
+
+    def test_reject_result_payloads(self):
+        for row in [dict(state="ok",count=3,text="private"),dict(state="failed",count=1),
+                    dict(state="ok",count=True),dict(state="ok",count=100),dict(state="path",count=0)]:
+            with self.assertRaises(ValueError):
+                outline(dict(order=list(TOOLS),results=[row]), lambda *_:self.fail())
+
+    def test_single_json_fence(self):
+        data = dict(order=list(TOOLS), results=[dict(state="empty", count=0)])
+        answer = '```json\n["plan.review", "project.search_passages"]\n```'
+        self.assertEqual(outline(data, lambda *_:answer)["steps"], list(TOOLS[:0:-1]))
+        for bad in (answer+" run", answer+answer, answer.replace("plan.review","web.search")):
+            with self.assertRaises(ValueError):
+                outline(data, lambda *_:bad)

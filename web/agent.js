@@ -567,26 +567,48 @@ for(const app of ['Word','Excel']){
     const api=web?'/api/agent/combined':'/api/agent/project-preview';
     const current=()=>active===job && owner()===job.owner;
     status.textContent='当前步骤 · '+names[key];
-    function next(note,ok=false){
+    function next(note,ok=false,state=ok?'ok':'failed',count=0){
       if(!current())return;
       put(row,'p',note);
       job.revoke=null;
+      job.results.push({state,count:Math.min(99,count)});
       job.index++;
       // 缺失上游结果时暂停。只有用户确认独立的剩余步骤才能提前执行。
       if(!ok)job.blocked=true;
       if(!job.blocked || job.index===job.steps.length)return show(job);
       panel.replaceChildren();
       status.textContent='前序步骤未完成。请选择不依赖缺失结果的下一项，或停止并清空。';
+      if(job.steps.length-job.index>1){
+        const at=job.index;
+        const suggest=button('让本地模型建议剩余顺序',async()=>{
+          suggest.disabled=true;
+          try{
+            const res=await fetch('/api/agent/outline',{method:'POST',redirect:'error',
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({order:job.steps,results:job.results})});
+            const r=await res.json();
+            if(!current()||at!==job.index||!suggest.isConnected)return;
+            const remaining=job.steps.slice(at);
+            if(!res.ok||!Array.isArray(r.steps)||r.steps.length!==remaining.length||
+                remaining.some(n=>!r.steps.includes(n)))throw Error();
+            status.textContent='模型建议：'+r.steps.map(n=>names[n]).join(' → ')+'。请确认下一项可独立执行。';
+            const choices=[...panel.querySelectorAll('[data-next]')];
+            for(const name of r.steps)panel.append(choices.find(b=>b.dataset.next===name));
+          }catch{
+            if(current()&&suggest.isConnected)status.textContent='建议不可用，请手动选择独立步骤。';
+          }
+        });
+      }
       for(let i=job.index;i<job.steps.length;i++){
         button('独立继续 · '+names[job.steps[i]],()=>{
           if(!current())return;
           list.insertBefore(list.children[i],list.children[job.index]);
           job.steps.splice(job.index,0,job.steps.splice(i,1)[0]);
           show(job);
-        });
+        }).dataset.next=job.steps[i];
       }
     }
-    const skip=()=>button('跳过此项',()=>{job.revoke?.();next('已跳过');});
+    const skip=()=>button('跳过此项',()=>{job.revoke?.();next('已跳过',false,'skipped');});
     async function run(payload){
       panel.replaceChildren();
       status.textContent='正在核对 '+names[key];
@@ -596,16 +618,16 @@ for(const app of ['Word','Excel']){
         if(r.error)return next(r.error);
         if(web){
           const obs=r.review?.['web.excerpt'];
-          if(!obs?.passages?.length)return next('未取得匹配正文，不能引用。');
+          if(!obs?.passages?.length)return next('未取得匹配正文，不能引用。',false,'empty');
           put(row,'p',obs.url);
           for(const text of obs.passages)put(row,'blockquote',text);
-          next('单页观察，代理上游未经独立核实。',true);
+          next('单页观察，代理上游未经独立核实。',true,'ok',obs.passages.length);
         }else if(kb){
           if(r.completion!=='registered_project_kb_search')return next('未获本次检索结果。');
           const data=r.observations.find(o=>o.tool===key).data;
           for(const item of data.items)put(row,'p',item.file+' · '+(item.cell||item.number)+' · '+item.quote+' / SHA-256 '+item.content_sha256);
-          next(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。',data.items.length>0);
-        }else if(r.tool===key && r.writes===0)next(r.note,true);
+          next(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。',data.items.length>0,data.items.length?'ok':'empty',data.items.length);
+        }else if(r.tool===key && r.writes===0)next(r.note,true,'ok',r.cards||0);
         else next('未取得只读预览。');
       }catch{next('请求失败，未自动重试。');}
     }
@@ -634,7 +656,7 @@ for(const app of ['Word','Excel']){
   }
   start.onclick=async()=>{
     reset();
-    const job=active={owner:owner(),index:0};
+    const job=active={owner:owner(),index:0,results:[]};
     start.disabled=true;stop.hidden=false;
     status.textContent='本地模型正在规划，尚未执行…';
     try{
