@@ -1,4 +1,7 @@
 import dynamic_plan, plan_card
+from host_run import run_readonly
+from project_agent_stage import confirm_knowledge
+from plan_review_port import PlanReviewPort
 import json
 import logging
 import session_memory
@@ -373,6 +376,36 @@ class Handler(BaseHTTPRequestHandler):
         try:self.wfile.write(frame[1:])
         except OSError:self.close_connection=True
 
+    def plan_review(self, owner):
+        import secrets
+        task=secrets.token_urlsafe(24)
+        with GOAL_HOST.lock:
+            version=GOAL_HOST.version(owner,personal=True)
+            if version is None or owner in GOAL_HOST.access_pending:
+                raise Denied()
+
+        def current(user,session,key):
+            with GOAL_HOST.lock:
+                return ((user,session,key)==(owner,owner,task)
+                        and owner not in GOAL_HOST.access_pending
+                        and GOAL_HOST.version(owner,personal=True)==version)
+
+        port=PlanReviewPort(connect,owner,owner,task,current)
+        results=run_readonly(port)
+        snapshot=port.host_review(results)
+        body=dict(state="preview_only",writes=0,tool="plan.review",
+                  note=snapshot["daily"]["summary"]+"\n"+snapshot["progress"],
+                  cards=len(snapshot["proactive"]["cards"]))
+
+        def commit(send_one):
+            # 与权限变更同序，最后复核快照；首字节之后不持锁发送。
+            with GOAL_HOST.lock, closing(goal_fence()) as db:
+                db.execute("BEGIN IMMEDIATE")
+                port.host_review(results)
+                if send_one()!=1:
+                    raise Denied()
+        return self.output_goal(body,200,commit)
+
     def do_GET(self):
         if not self.allowed():
             return self.output({"error": "仅允许本机访问"}, 403)
@@ -650,6 +683,16 @@ class Handler(BaseHTTPRequestHandler):
                         GOAL_HOST.release_idle_managed(owner)
                         return self.output({"state":"revoked","observations":[],"writes":0})
                     if action!="confirm":raise ValueError()
+                    # 由已签发的项目授权选择工具，不接受客户端声明的工具名。
+                    with GOAL_HOST.lock:
+                        row,_=GOAL_HOST.check((owner,rid),"ready")
+                        binding=row[3]
+                        kb=binding.goal==pp.KB_GOAL and getattr(binding.project,"managed",False)
+                    if kb:
+                        try:
+                            return confirm_knowledge(GOAL_HOST,owner,rid,BUDGET_SECONDS,run_readonly,self.output_goal)
+                        except PermissionError as exc:
+                            raise Denied() from exc
                     return GOAL_HOST.confirm(AGENT,owner,rid,BUDGET_SECONDS,self.output_goal)
                 except Denied:
                     return self.output({"state":"not_delivered","observations":[],"writes":0,
@@ -723,6 +766,11 @@ class Handler(BaseHTTPRequestHandler):
                 owner = session_key(payload["session"])
                 action = payload["action"]
                 try:
+                    if action == "review" and set(payload)=={"session","action"}:
+                        try:
+                            return self.plan_review(owner)
+                        except (Denied,PermissionError,ValueError):
+                            return self.output({"error":"请检查记忆权限和日程变化，重新点击只读复盘。"},409)
                     if action == "recommend":
                         result = dynamic_plan.recommend(connect, owner, infer_suggestion)
                     elif action == "open":

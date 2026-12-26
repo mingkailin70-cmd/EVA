@@ -4,6 +4,18 @@ from threading import Lock
 from tool_run import ToolRun
 
 
+def run_readonly(port):
+    """单一已授权意图只执行登记的只读工具，无须模型再次选名。"""
+    from project_agent_stage import KnowledgeStage
+    from plan_review_port import PlanReviewPort
+    if type(port) not in (KnowledgeStage, PlanReviewPort):
+        raise PermissionError("unknown_readonly_port")
+    steps = port.steps()
+    run = ToolRun(steps, steps, port.guard)
+    run.dispatch(run.plan(list(steps)))
+    return run.results
+
+
 class ResearchTimeout(TimeoutError):
     """只有读取公开网页超时才允许保留独立的只读分支。"""
 

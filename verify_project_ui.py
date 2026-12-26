@@ -17,7 +17,9 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
  project=s.PROJECTS.register('alice','synthetic',str(d),xlsx_grant=GRANT)
  s.PROJECTS.select('alice',project)
  with closing(s.connect()) as db,db:db.execute("insert into memory_access(session) values('alice')")
- s.AGENT._planner=lambda frame,stop:json.dumps(dict(tool=pp.KB_SEARCH,args={}))
+ def unexpected(*args):
+  raise AssertionError('single authorized KB tool must not invoke planner')
+ s.AGENT._planner=unexpected
  http=s.ThreadingHTTPServer(('127.0.0.1',0),s.Handler)
  s.PORT=http.server_port
  threading.Thread(target=http.serve_forever,daemon=True).start()

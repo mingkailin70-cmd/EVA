@@ -82,10 +82,19 @@ try:
   page.locator('#week-preview').click()
   page.locator('#week-status').filter(has_text='允许').wait_for(timeout=5000)
   check('weekly requires permission',page.locator('#week-confirm').is_hidden())
+  with page.expect_response('**/api/plan-tools') as denied:
+   page.click('#plan-review',timeout=4000)
+  check('plan review denied',denied.value.status==409 and '练吉他' not in denied.value.text())
   with page.expect_response('**/api/memory/access'):
    page.click('#access')
   page.locator('#access:checked:enabled').wait_for(timeout=5000)
   check('access confirmed',page.is_checked('#access'))
+  with page.expect_response('**/api/plan-tools') as review:
+   page.click('#plan-review',timeout=4000)
+  preview=review.value.json()
+  check('plan review snapshot',preview.get('tool')=='plan.review' and preview['writes']==0)
+  page.locator('#dynamic-status').filter(has_text='练吉他').wait_for(timeout=5000)
+  check('plan review UI','未修改日程' in page.inner_text('#dynamic-status'))
   page.fill('#query','结合我的学习目标和日程，给下周安排三次复习。')
   page.click('#send')
   page.wait_for_selector('#week-confirm:visible')

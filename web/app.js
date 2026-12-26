@@ -1104,7 +1104,8 @@ async function planTool(action,id){
   const status=el('dynamic-status'),owner=session
   taskBusy=true
   sessionBusy(true)
-  status.textContent=action==='recommend'?'正在检查冲突和可用时间…':'正在更新桌面卡片…'
+  status.style.whiteSpace='pre-line'
+  status.textContent=action==='review'?'正在核对日程与目标…':action==='recommend'?'正在检查冲突和可用时间…':'正在更新桌面卡片…'
   try{
     const r=await req('/api/plan-tools',{session:owner,action,id})
     if(owner!==session)return
@@ -1118,5 +1119,6 @@ async function planTool(action,id){
   }catch(e){status.textContent=e.message}
   finally{taskBusy=false;sessionBusy(false)}
 }
+el('plan-review').onclick=()=>planTool('review')
 el('dynamic').onclick=()=>planTool('recommend')
 el('card-close').onclick=()=>planTool('close')
