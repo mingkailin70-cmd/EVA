@@ -57,6 +57,8 @@ from research_desk import ResearchDesk
 from office_preview import PreviewUnavailable
 research_desk = ResearchDesk(os.getenv("EVA_OFFICE_COPY_DIR"))
 workbench = Workbench()
+# 只有可信本机选择器已注册时才开放桌面预览。
+native_previews = None
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
 
@@ -459,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
         if self.path == "/api/agent/combined":
-            return self.output({"desktopPreview": workbench.desktop is not None})
+            return self.output({"desktopPreview": workbench.desktop is not None, "nativePreview": native_previews is not None})
         if self.path == "/api/health":
             return self.output({"version":"1.16-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
@@ -721,6 +723,15 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError, RuntimeError):
                     return self.output({"error":"网络变化或读取中断，未重发。请重新预览。"},503)
 
+            if self.path == "/api/agent/native-preview":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"] or native_previews is None:
+                    return self.output({"error":"本机窗口选择器未授权。"},403)
+                try:
+                    session=session_key(payload.pop("session",None))
+                    result=native_previews.request(session,payload)
+                except (ValueError,PermissionError,OSError,RuntimeError):
+                    return self.output({"error":"窗口请求不可用或已失效，请重新确认。"},409)
+                return self.output(result)
             if self.path == "/api/agent/combined":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:
                     return self.output({"error":"请从本机工作台操作。"},403)

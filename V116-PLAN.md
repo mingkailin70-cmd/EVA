@@ -69,3 +69,9 @@
 
 已登记项目的关键词确认走原 GoalHost 单次授权和首字节检查，项目与日程分开授权。单一工具由 host_run.run_readonly 直接调度，不把原文、路径或日程交给模型选工具。首页“只读复盘今日与目标进度”仅输出今日概况和目标完成度，不批准改期。真实 Edge 159、临时库、BGE 本地编码器 42 项检查通过，另验工作表 A1、合同、改动重建及旧预览清空。主回归 216 项通过。未做新 Qwen 或真实个人资料验收。
 桌面待接：SelectedDesktop 需要目标持续处于前台，用户点击 Edge 确认会切换前台。不能从 HTTP 接受窗口句柄、安装路径或控件令牌替代原生授权。尚未注册此适配器。
+
+## 12 月 27 日原生前景交接
+
+工作台 /api/agent/native-preview 接受 confirm、status、cancel，按会话和任务隔离。默认 native_previews=None 不显示入口。可信本机入口登记 PreviewRegistry(picker)，picker.offer(task, callback) 仅保存本地回调，picker.discard(task) 释放；在用户从本机选择宿主自有草稿窗口、控件及拟预览值后，前台仍匹配才可调用 callback(hwnd, install_pin, control_id, proposal)。安装摘要由可信主机预配，禁止由网页或模型选择。60 秒过期，仅一次尝试，失焦不自动重试。网页仅显示状态和有无差异。此入口不提交写入。
+
+原生依赖 DesktopBridge.exe 不入库；安装须与 selected_host.py 的两项 SHA 一致，desktop_port.py 保留 Dot 原字节及文件末空行。此轮未启动桥接程序。真实 Edge 159 与本机 HTTP 使用替身选择器和控件，确认、回传、取消通过。开发目录和无桥接程序的源码快照分别运行同一组 230 项回归。尚缺可信前台选择器实际注册及真人前景操作，不能算第三方窗口真验。

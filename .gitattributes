@@ -66,3 +66,4 @@
 /index_jobs.py -text
 
 /tool_run.py -text
+/ports/desktop/desktop_port.py -text

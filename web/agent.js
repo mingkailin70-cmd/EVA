@@ -272,6 +272,7 @@ for(const app of ['Word','Excel']){
   const endpoint='/api/agent/combined';
   fetch(endpoint,{redirect:'error',cache:'no-store'}).then(r=>r.json()).then(cap=>{
     $('combined-test').hidden=cap.desktopPreview!==true;
+    $('native-panel').hidden=cap.nativePreview!==true;
   }).catch(()=>{});
   const start=$('combined-start'), cancel=$('combined-cancel');
   const status=$('combined-state'), result=$('combined-result');
@@ -484,5 +485,41 @@ for(const app of ['Word','Excel']){
         reset((r.status==='two_distinct_publisher_observations'?'两个发布方均有匹配段落。':'缺少两个不同发布方的匹配正文。')+'代理上游及结论一致性未核验，仅供参考。',true);
       }
     }catch{if(stamp===version)reset('工作台连接中断。请重新预览，不会自动重试。');}
+  };
+}
+
+{
+  const start=$('native-start'), cancel=$('native-cancel'), status=$('native-state');
+  const send=body=>post('/api/agent/native-preview',body);
+  let task=null;
+  function finish(message){
+    const id=task;
+    task=null;
+    cancel.hidden=true;
+    start.disabled=false;
+    status.textContent=message;
+    if(id)send({action:'cancel',id}).catch(()=>{});
+  }
+  cancel.onclick=()=>finish('已取消，未写入。');
+  start.onclick=async()=>{
+    start.disabled=true;
+    let id;
+    try{
+      const grant=await send({action:'confirm'});
+      if(grant.state!=='await_native'||!grant.id)return finish(grant.error||'授权未完成。');
+      id=task=grant.id;
+      cancel.hidden=false;
+      status.textContent='等待本机选择。请保持目标窗口在前台。';
+      while(task===id){
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        if(task!==id)return;
+        const result=await send({action:'status',id});
+        if(task!==id)return;
+        if(result.state==='complete' && result.review?.writes===0)
+          return finish(result.review.changed?'已预览差异，未写入。':'内容一致，未写入。');
+        if(!['await_native','running'].includes(result.state))
+          return finish('窗口预览失败或已失效，未写入。');
+      }
+    }catch{if(!id||task===id)finish('预览状态不可用，不会自动重试。');}
   };
 }

@@ -1,0 +1,83 @@
+"""工作台只创建短时请求。本机前台选择器独立持有应用、窗口和草稿。"""
+import secrets
+import threading
+import time
+from .native_handoff import NativePreviewHandoff
+from .selected_host import SelectedDesktop
+
+
+class PreviewRegistry:
+    def __init__(self, picker):
+        self.picker = picker
+        self.jobs = {}
+        self.lock = threading.Lock()
+
+    def _current(self, owner, session, task):
+        with self.lock:
+            job = self.jobs.get(task)
+            return job is not None and job.binding == (owner, session, task) and time.monotonic() < job.end
+
+    def request(self, session, data):
+        if data == {"action":"confirm"}:
+            task = secrets.token_urlsafe(24)
+            binding = (session, session, task)
+            job = NativePreviewHandoff(binding, self._current)
+            with self.lock:
+                if len(self.jobs) >= 8 or any(j.binding[1] == session for j in self.jobs.values()):
+                    raise PermissionError()
+                self.jobs[task] = job
+            try:
+                result = job.browser_confirm(binding)
+                # 仅登记回调。不能由网页选择前台应用或读取控件。
+                self.picker.offer(task, lambda *args: self._selected(job, *args))
+                timer = threading.Timer(60, self._remove, args=(job,))
+                timer.daemon = True
+                job.timer = timer
+                timer.start()
+                return dict(result, id=task)
+            except Exception:
+                self._remove(job)
+                raise
+        if (set(data) != {"action","id"} or data["action"] not in ("status","cancel")
+                or type(data["id"]) is not str):
+            raise ValueError()
+        task=data["id"]
+        with self.lock:
+            job=self.jobs.get(task)
+        if not job or job.binding != (session,session,task):
+            raise PermissionError()
+        if data["action"]=="cancel":
+            self._remove(job)
+            return dict(state="cancelled",writes=0)
+        return job.status(job.binding)
+
+    def _remove(self, job):
+        task = job.binding[2]
+        with self.lock:
+            if self.jobs.pop(task,None) is not job:
+                return
+        if hasattr(job, "timer"):
+            job.timer.cancel()
+        job.cancel(job.binding)
+        self.picker.discard(task)
+
+    def _selected(self, job, hwnd, pin, control, proposal):
+        # 选择器只交接显式授权的自有草稿目标；任何失败都消费此次选择。
+        with job.lock:
+            job._check(job.binding)
+            if job.state != 'await_native' or job.claimed:
+                raise PermissionError()
+            job.claimed = True
+        selection = None
+        try:
+            selection = SelectedDesktop(*job.binding, self._current, hwnd, pin)
+            selection.select(control, proposal, owned_draft=True)
+            job.native_preview(job.binding, selection)
+        except Exception:
+            with job.lock:
+                if job.state == 'await_native':
+                    job.state = 'failed'
+            raise
+        finally:
+            if selection is not None:
+                selection.close()

@@ -5,7 +5,7 @@
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
 <details class="panel" id="desk">
 <summary>多来源检索 · 先选原页再读正文</summary>
-<p>确认后向 Bing 发送公开词。当前可选读 Python 文档、MDN 和 W3C，每个发布方最多一页。</p>
+<p>确认后向 Bing 发送公开词。可读站点清单在确认前展示，每个发布方最多一页。</p>
 <label>公开搜索词<input id="desk-query" maxlength="100" placeholder="例如 pathlib"></label>
 <p role="status" id="desk-status">预览不会发送查询。</p>
 <div id="desk-output"></div>
@@ -13,6 +13,13 @@
 <button id="desk-next" type="button">预览搜索词</button>
 <button id="desk-cancel" type="button" class="quiet" hidden>取消</button>
 </details>
+<section class="panel" id="native-panel" hidden>
+<h2>本机窗口只读预览</h2>
+<p>确认后请在 60 秒内通过本机选择器选择自有草稿。保持目标窗口在前台，网页只显示状态，不写入内容。</p>
+<button id="native-start">确认发起预览</button>
+<button id="native-cancel" hidden>取消请求</button>
+<p id="native-state" role="status"></p>
+</section>
 <section class="panel" aria-labelledby="combined-title">
 <h2 id="combined-title">检索与原页核对</h2>
 <div class="combined-fields"><label>公开搜索词<input id="combined-query" maxlength="100" placeholder="例如 Python pathlib documentation"></label>
