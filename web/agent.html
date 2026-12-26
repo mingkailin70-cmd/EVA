@@ -4,14 +4,16 @@
 <body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
 <section class="panel" aria-labelledby="flow-title">
-<h2 id="flow-title">跨工具任务 · PolyStrata</h2>
+<h2 id="flow-title">跨工具任务</h2>
 <label for="flow-mode">任务范围</label>
 <select id="flow-mode">
+<option value="custom">用一句话规划任务</option>
 <option value="weekend">核对发布和硬件，安排周末测试</option>
 <option value="compare">仅比较版本与硬件</option>
 <option value="release">仅查询最新发布</option>
 <option value="hardware">仅查看本机配置</option>
 </select>
+<input id="flow-question" maxlength="400" aria-label="任务描述" placeholder="查看本机配置，结合未来七天的日程和目标给出建议">
 <p id="flow-scope"></p>
 <button id="flow-run">确认范围并运行</button>
 <button id="flow-cancel" class="quiet" hidden>取消任务</button>

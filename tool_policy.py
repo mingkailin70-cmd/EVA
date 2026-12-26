@@ -10,6 +10,9 @@ class Spec:
     memory: bool = False
 
 TOOLS=MappingProxyType({
+    "agenda.load":Spec("workflow","未来七天待办数量与时间冲突"),
+    "goals.load":Spec("workflow","进行中的目标数量"),
+    "focus.suggest":Spec("workflow","根据日程冲突与目标负荷建议下一步"),
     "release.latest":Spec("workflow","查询 PolyStrata 最新正式发布"),
     "device.summary":Spec("workflow","本机硬件和构建版本"),
     "release.compare":Spec("workflow","对照版本与架构"),

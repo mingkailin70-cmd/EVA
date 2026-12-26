@@ -177,7 +177,8 @@ for(const app of ['Word','Excel']){
 {
   const mode=$('flow-mode'),run=$('flow-run'),cancel=$('flow-cancel'),save=$('flow-save');
   const state=$('flow-state'),out=$('flow-output');
-  let rev=0,ticket,preview;
+  const question=$('flow-question');
+  let rev=0,ticket,preview,stage='prepare';
   async function call(body){
     const data=await post('/api/agent/workflow',body);
     if(data.error)throw Error(data.error);
@@ -190,27 +191,50 @@ for(const app of ['Word','Excel']){
     save.hidden=cancel.hidden=true;
     mode.disabled=run.disabled=false;
     out.replaceChildren();state.textContent=message;
-    $('flow-scope').textContent=[
+    stage='prepare';
+    question.hidden=mode.value!=='custom';
+    question.disabled=false;
+    run.textContent=question.hidden?'确认范围并运行':'生成计划';
+    $('flow-scope').textContent=!question.hidden?'可组合 PolyStrata 发布、本机配置、目标数量、未来七天日程与周末测试。先由本机模型规划，确认后才调用工具。':[
       mode.value==='hardware'?'':'通过当前代理访问 GitHub 公开仓库 simplexai-labs/PolyStrata 最新发布。',
       mode.value==='release'?'':'仅读本机 CPU、内存、NVIDIA 显卡和构建版本，硬件信息不外发。',
       mode.value==='weekend'?'查看周末待办占用，预览后另行确认写入。':'',
       '不安装升级。'
     ].join('');
   }
-  mode.onchange=()=>reset();
+  mode.onchange=question.oninput=()=>reset();
   cancel.onclick=()=>reset('已取消，已发出的请求无法撤回。');
   reset();
   run.onclick=async()=>{
-    reset();
+    if(stage==='prepare')reset();
     const seq=rev;
-    mode.disabled=run.disabled=true;cancel.hidden=false;
-    state.textContent='本地模型正在规划和执行…';
+    mode.disabled=question.disabled=run.disabled=true;cancel.hidden=false;
+    state.textContent='正在处理…';
     try{
-      const t=await call({action:'prepare',mode:mode.value});
-      if(seq!==rev){await call({...t,action:'cancel'});return;}
-      ticket=t;
-      const data=await call({...t,action:'confirm'});
+      if(stage==='prepare'){
+        const custom=mode.value==='custom';
+        const t=await call(custom?{action:'plan',question:question.value}:{action:'prepare',mode:mode.value});
+        const token={id:t.id,mode:t.mode};
+        if(seq!==rev){await call({...token,action:'cancel'});return;}
+        ticket=token;
+        stage='confirm';
+        if(custom){
+          const steps=Object.values(t.tools);
+          if(t.tools['release.latest'])steps.push('经现有代理访问 GitHub 上 simplexai-labs/PolyStrata 最新发布，仅发送固定请求');
+          state.textContent='计划范围 · '+steps.join(' · ')+'。仅预览，不写入。';
+          run.textContent='确认计划并执行';
+          run.disabled=false;
+          return;
+        }
+      }
+      const data=await call({...ticket,action:stage});
       if(seq!==rev)return;
+      if(data.state==='paused'){
+        state.textContent='读取中断，已完成：'+(data.completed.join('、')||'暂无')+'。继续会重试未完成的读取。';
+        stage='resume';run.textContent='继续未完成步骤';run.disabled=false;return;
+      }
+      stage='prepare';question.disabled=false;
+      run.textContent=question.hidden?'确认范围并运行':'生成计划';
       const r=data.results,s=r['release.latest'],h=r['device.summary'];
       state.textContent=(data.planner==='model'?'模型规划':'按已确认范围使用默认顺序')+' · '+data.trace.join(' → ');
       if(s){
@@ -220,6 +244,9 @@ for(const app of ['Word','Excel']){
         put(out,'small',s.updated+' · '+s.tls+' · 单源，代理上游 IP 未独立核验');
       }
       if(h)put(out,'p',[h.cpu,h.ramGiB+' GiB',h.gpu,h.vram,'驱动 '+h.driver,'本机版本 '+h.installed].join(' · '));
+      if(r['agenda.load'])put(out,'p','未来七天待办 '+r['agenda.load'].count+' 条，同分钟冲突 '+r['agenda.load'].conflicts+' 处');
+      if(r['goals.load'])put(out,'p','活动目标 '+r['goals.load'].count+' 个');
+      if(r['focus.suggest'])put(out,'strong',r['focus.suggest']);
       if(r['release.compare'])put(out,'p',r['release.compare']);
       preview=r['weekend.preview'];
       if(preview){
@@ -232,11 +259,11 @@ for(const app of ['Word','Excel']){
   };
   save.onclick=async()=>{
     save.hidden=cancel.hidden=true;
-    mode.disabled=run.disabled=true;
+    mode.disabled=question.disabled=run.disabled=true;
     try{
       const r=await call({...ticket,action:'commit',preview});
       state.textContent='已创建并读回提醒 #'+r.entry;
     }catch(e){state.textContent=e.message+' 请先核对待办。';}
-    finally{ticket=null;mode.disabled=run.disabled=false;}
+    finally{ticket=null;mode.disabled=question.disabled=run.disabled=false;}
   };
 }

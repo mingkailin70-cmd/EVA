@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import shutil
 import subprocess
 import threading
@@ -14,7 +15,8 @@ import time
 
 from engine import ASSETS
 from research import network
-from workflow import execute
+from workflow import select, advance, DEPS, MODES
+from tool_run import ToolRun
 
 BJ=timezone(timedelta(hours=8))
 REPO="simplexai-labs/PolyStrata"
@@ -94,25 +96,59 @@ def weekend(db,now):
     raise ValueError("周末无合适时段")
 
 
+def load_counts(connect,goals):
+    with closing(connect()) as db:
+        db.execute("BEGIN")
+        rev=revision(db)
+        if goals:
+            count=db.execute("""SELECT count(*) FROM goals g WHERE stopped=0 AND EXISTS
+                (SELECT 1 FROM goal_steps s JOIN entries e ON e.id=s.entry_id
+                 WHERE s.goal_id=g.id AND e.done=0)""").fetchone()[0]
+            return dict(rev=rev,count=count)
+        now=datetime.now(timezone.utc)
+        groups=db.execute("""SELECT count(*) FROM entries WHERE kind='task' AND done=0
+            AND due>=? AND due<? GROUP BY substr(due,1,16)""",
+            (now.isoformat(),(now+timedelta(days=7)).isoformat())).fetchall()
+        return dict(rev=rev,count=sum(r[0] for r in groups),conflicts=sum(r[0]>1 for r in groups))
+
+
+def focus(agenda,goals):
+    if agenda["rev"]!=goals["rev"]:
+        raise ValueError("日程已更新，请重新规划")
+    if agenda["conflicts"]:
+        return f"先解决 {agenda['conflicts']} 处同分钟冲突，再分配目标时间。"
+    if not goals["count"]:
+        return "目前没有未完成的活动目标，先核对近期待办。"
+    return f"未来七天有 {agenda['count']} 条待办，建议从 {goals['count']} 个活动目标中选一个优先推进。"
+
+
 def run(p,owner,connect,infer):
     action=p.get("action")
-    fields={"prepare":{"mode"},"confirm":{"id","mode"},"cancel":{"id","mode"},
+    fields={"plan":{"question"},"resume":{"mode","id"},"prepare":{"mode"},"confirm":{"id","mode"},"cancel":{"id","mode"},
             "commit":{"id","mode","preview"}}
     if not isinstance(action,str) or action not in fields or set(p)-{"session","action"}!=fields[action]:
         raise ValueError("任务参数不匹配")
+    selected=select(p["question"],infer) if action=="plan" else None
     key=p.get("id")
     with LOCK:
         for k in list(JOBS):
             if JOBS[k]["end"]<=time.monotonic():
                 del JOBS[k]
-        if action=="prepare":
-            mode=p.get("mode")
-            if mode not in ("release","hardware","compare","weekend") or len(JOBS)>=32:
+        if action in ("prepare","plan"):
+            mode="custom" if selected else p.get("mode")
+            if len(JOBS)>=32 or (not selected and mode not in MODES):
                 raise ValueError("请选择任务")
+            if selected:
+                names=list(selected)
+            else:
+                names=[MODES[mode]]
+                for n in names:
+                    names.extend(d for d in DEPS[n] if d not in names)
+                names=[n for n in DEPS if n in names]
             key=secrets.token_urlsafe(24)
-            JOBS[key]=dict(owner=owner,mode=mode,end=time.monotonic()+120,state="ready",
-                           route=None if mode=="hardware" else network())
-            return dict(id=key,mode=mode)
+            JOBS[key]=dict(owner=owner,mode=mode,end=time.monotonic()+180,state="ready",
+                           names=names,cache={},tries=0,route=network() if "release.latest" in names else None)
+            return dict(id=key,mode=mode,**({"tools":selected} if selected else {}))
         job=JOBS.get(key) if isinstance(key,str) else None
         if not job or job["owner"]!=owner or p["mode"]!=job["mode"]:
             raise ValueError("授权已失效")
@@ -134,7 +170,7 @@ def run(p,owner,connect,infer):
                 if tuple(db.execute("SELECT content,due FROM entries WHERE id=?",(row,)).fetchone())!=(plan["title"],plan["due"]):
                     raise ValueError("读回失败")
             return dict(state="created",entry=row)
-        if action!="confirm" or job["state"]!="ready" or p.get("mode")!=mode:
+        if (action,job["state"]) not in (("confirm","ready"),("resume","paused")):
             raise ValueError("请核对任务范围")
         job["state"]="running"
 
@@ -151,19 +187,30 @@ def run(p,owner,connect,infer):
             return dict(**weekend(db,datetime.now(BJ)),title="隔离测试 PolyStrata "+source["tag"])
 
     try:
-        steps={}
-        if mode!="hardware":
-            steps["release.latest"]=([],lambda:release(job["route"],guard))
-        if mode!="release":
-            steps["device.summary"]=([],hardware)
-        if mode in ("compare","weekend"):
-            steps["release.compare"]=(["release.latest","device.summary"],assess)
-        if mode=="weekend":
-            steps["weekend.preview"]=(["release.latest","release.compare"],preview)
-        out=execute(steps,infer,guard)
+        functions={"release.latest":lambda:release(job["route"],guard),
+                   "device.summary":hardware,"release.compare":assess,"weekend.preview":preview,
+                   "agenda.load":lambda:load_counts(connect,False),
+                   "goals.load":lambda:load_counts(connect,True),"focus.suggest":focus}
+        steps={n:(DEPS[n],functions[n]) for n in job["names"]}
+        run=ToolRun(job["names"],steps,guard)
+        try:
+            out=advance(run,infer,job["cache"])
+        except (OSError,http.client.HTTPException,subprocess.SubprocessError,sqlite3.OperationalError):
+            with LOCK:
+                guard()
+                if job["tries"]>=2:
+                    raise ValueError("已达恢复次数上限，请重新规划")
+                job["tries"]+=1
+                job["state"]="paused"
+                return dict(state="paused",completed=list(job["cache"]))
+        versions={v["rev"] for v in out["results"].values() if isinstance(v,dict) and "rev" in v}
+        if versions:
+            with closing(connect()) as db:
+                if versions!={revision(db)}:
+                    raise ValueError("日程已变化，请重新规划")
         with LOCK:
             guard()
-            if mode=="weekend":
+            if "weekend.preview" in out["results"]:
                 job.update(state="preview",preview=out["results"]["weekend.preview"],end=time.monotonic()+300)
             return out
     finally:

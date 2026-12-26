@@ -8,7 +8,7 @@ from pathlib import Path
 
 class Policy(unittest.TestCase):
     def test_catalog(self):
-        self.assertEqual(len(TOOLS),14)
+        self.assertEqual(len(TOOLS),17)
         self.assertEqual(len(permitted('agenda')),3)
         self.assertEqual(len(permitted('agenda',propose=True)),4)
         self.assertFalse(set(permitted('agenda',propose=True)) & set(permitted('workspace',memory=True)))

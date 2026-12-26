@@ -404,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
         if self.path == "/api/health":
-            return self.output({"version":"1.13.1-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
+            return self.output({"version":"1.15-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
 
     def do_POST(self):

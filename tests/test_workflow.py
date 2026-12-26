@@ -48,3 +48,72 @@ class Workflow(unittest.TestCase):
         with patch.object(p,"network",side_effect=OSError):
             t=self.call("prepare",mode="hardware")
             self.assertEqual(self.call("confirm",**t)["trace"],["device.summary"])
+
+    def test_adaptive_resume(self):
+        def invoke(**body):
+            return p.run(body,"a",server.connect,lambda prompt,raw:
+                         '["weekend.preview","focus.suggest"]' if "数组" in prompt else "release.latest")
+        t=invoke(action="plan",question="安排周末测试并核对目标和日程")
+        self.assertEqual(len(t.pop("tools")),7)
+        p.release.assert_not_called()
+        p.hardware.side_effect=[OSError(),dict(installed="1",covered=True)]
+        pause=invoke(action="confirm",**t)
+        self.assertEqual(pause,dict(state="paused",completed=["release.latest"]))
+        with self.assertRaises(ValueError):invoke(action="confirm",**t)
+        result=invoke(action="resume",**t)
+        self.assertEqual(len(result["trace"]),7)
+        self.assertIn("focus.suggest",result["results"])
+        p.release.assert_called_once()
+        invoke(action="cancel",**t)
+        with self.assertRaises(ValueError):invoke(action="commit",preview=result["results"]["weekend.preview"],**t)
+
+    def test_pause_route_change(self):
+        p.release.side_effect=OSError()
+        self.assertEqual(self.call("confirm",**self.ticket)["state"],"paused")
+        with patch.object(p,"network",return_value=(2,b"net")):
+            with self.assertRaises(ValueError):self.call("resume",**self.ticket)
+        p.release.assert_called_once()
+
+    def test_bad_intent(self):
+        with self.assertRaises(ValueError):
+            self.call("plan",question="请添加一个没有登记的工具")
+        p.release.assert_not_called()
+
+    def test_model_contract(self):
+        replies=iter(['{"tools":["goals.load"],"args":{}}','```json\n{"tools":["focus.suggest"]}\n```'])
+        self.assertEqual(set(p.select("结合日程目标建议",lambda *_:next(replies))),
+                         {"agenda.load","goals.load","focus.suggest"})
+        with self.assertRaises(ValueError):
+            p.select("未知任务",lambda *_:'{"tools":["unknown"]}')
+
+    def test_retry_budget(self):
+        p.release.side_effect=OSError()
+        for action in ("confirm","resume"):
+            self.assertEqual(self.call(action,**self.ticket)["state"],"paused")
+        with self.assertRaisesRegex(ValueError,"上限"):
+            self.call("resume",**self.ticket)
+        with self.assertRaises(ValueError):
+            self.call("resume",**self.ticket)
+        self.assertEqual(p.release.call_count,3)
+
+    def test_cancel_in_flight(self):
+        def interrupt(*_):
+            self.call("cancel",**self.ticket)
+            return {"tag":"v2"}
+        p.release.side_effect=interrupt
+        with self.assertRaises(ValueError):
+            self.call("confirm",**self.ticket)
+        with self.assertRaises(ValueError):
+            self.call("resume",**self.ticket)
+        p.hardware.assert_not_called()
+
+    def test_local_only(self):
+        with patch.object(p,"network",side_effect=AssertionError):
+            def infer(_,raw):
+                return '{"tools":["focus.suggest"]}' if "question" in raw else "goals.load"
+            t=p.run(dict(action="plan",question="核对日程与目标"),"a",server.connect,infer)
+            t.pop("tools")
+            result=p.run(dict(action="confirm",**t),"a",server.connect,infer)
+            self.assertEqual(result["trace"],["goals.load","agenda.load","focus.suggest"])
+            p.release.assert_not_called()
+            p.hardware.assert_not_called()

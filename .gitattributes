@@ -64,3 +64,5 @@
 /web/weekly.js -text
 /goal_watch.py -text
 /index_jobs.py -text
+
+/tool_run.py -text
