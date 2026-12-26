@@ -313,7 +313,9 @@ for(const app of ['Word','Excel']){
         return;
       }
       clear((r.state==='partial'?'部分完成 · ':'')+r.trace.map(n=>labels[n]||n).join(' → '));
-      if(r.state==='partial'){
+      if(r.reason==='no_matching_hit'){
+        put(result,'p','指定网站没有标题匹配的可读结果，已跳过原页读取和摘录。请调整关键词或网站后重新确认。');
+      }else if(r.state==='partial'){
         put(result,'p',labels[r.failed]+'超时，已跳过'+r.skipped.map(n=>labels[n]).join('、')+'。没有自动重试，请重新确认后再检索。');
       }
       const details=put(result,'details','');
@@ -323,7 +325,7 @@ for(const app of ['Word','Excel']){
         put(details,'p',labels[step.tool]+(step.tool===r.failed?'（超时）':'')+' · '+actors[step.selectedBy]+' · '+step.ms+' ms');
       }
       const obs=r.review['web.excerpt'];
-      if(obs)put(result,'p',obs.passages.length?'单页观察，代理上游未独立核验。':'没有匹配的原文，无法引用。');
+      if(obs && !r.reason)put(result,'p',obs.passages.length?'单页观察，代理上游未独立核验。':'没有匹配的原文，无法引用。');
       if(obs?.url){
         const link=put(result,'a','打开原页 · '+new URL(obs.url).hostname);
         link.href=obs.url;

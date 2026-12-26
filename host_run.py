@@ -15,18 +15,22 @@ def research_steps(web, owner, ticket_id, query, terms):
         raise ValueError("请指定一至四个关键词")
 
     def search():
-        return web.search(owner, ticket_id, query)
+        found = web.search(owner, ticket_id, query)
+        # 只保留本次命中、可读取且标题满足全部关键词的候选。
+        hit = next((h for h in found["hits"] if h.get("link") and
+                    all(t.casefold() in h["title"].casefold() for t in terms)), None)
+        return dict(hit=hit, receipt=found["receipt"])
 
     def read(found):
-        for hit in found["hits"]:
-            if hit.get("link") and all(t.casefold() in hit["title"].casefold() for t in terms):
-                page = web.read(owner, ticket_id, hit["link"])
-                origin = page["origin"]
-                if (origin["kind"] != "bing_candidate" or origin["query"] != query
-                        or origin["search_sha256"] != found["receipt"]["digest"]
-                        or page["url"] != hit["url"] or origin["url"] != page["url"]):
-                    raise ValueError("原页与本次命中不匹配")
-                return page
+        hit = found["hit"]
+        if hit:
+            page = web.read(owner, ticket_id, hit["link"])
+            origin = page["origin"]
+            if (origin["kind"] != "bing_candidate" or origin["query"] != query
+                    or origin["search_sha256"] != found["receipt"]["digest"]
+                    or page["url"] != hit["url"] or origin["url"] != page["url"]):
+                raise ValueError("原页与本次命中不匹配")
+            return page
         return None
 
     def excerpt(page):
@@ -84,6 +88,7 @@ class HostRun:
         self._run = ToolRun(steps, steps, check)
         self._failed = False
         self.skipped = ()
+        self.no_match = False
         self._lock = Lock()
 
     def plan(self, targets):
@@ -111,6 +116,10 @@ class HostRun:
                 raise ValueError("已停止的工具不能重新执行")
             try:
                 self._run.dispatch(names)
+                if (self._stage is None and "web.search" in names and
+                        "web.read" not in self._run.results and self._run.results["web.search"]["hit"] is None):
+                    self.no_match = True
+                    self.skipped = ("web.read", "web.excerpt")
             except ResearchTimeout:
                 run = self._run
                 if (names not in (["web.search"], ["web.read"]) or
@@ -155,5 +164,8 @@ class HostRun:
             review = self._stage.host_review()
             self._run.guard()
             return review
-        return {k:v for k,v in self._run.results.items()
-                if k in ("web.excerpt","desktop.preview_value")}
+        review = {k:v for k,v in self._run.results.items()
+                  if k in ("web.excerpt","desktop.preview_value")}
+        if self.no_match:
+            review["web.excerpt"] = dict(state="discovery_only", sources=[], passages=[])
+        return review

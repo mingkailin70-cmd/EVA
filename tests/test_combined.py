@@ -62,6 +62,9 @@ class Combined(TestCase):
         key=self.run_action(dict(self.scope,domain="www.fuzhou.gov.cn"))["id"]
         result=self.run_action(dict(action="confirm",id=key))
         self.assertEqual(result["review"]["web.excerpt"]["state"],"discovery_only")
+        self.assertEqual(result["trace"],["web.search"])
+        self.assertEqual(result["reason"],"no_matching_hit")
+        self.assertEqual(result["skipped"],["web.read","web.excerpt"])
         self.assertEqual(len(self.calls),1)
 
     def test_wrong_article(self):
@@ -192,3 +195,22 @@ class Combined(TestCase):
     def test_web_only_timeout_still_fails(self):
         with patch.object(wb.web,"fetch",side_effect=TimeoutError), self.assertRaises(wb.StepFailure):
             self.run_action(self.confirm)
+
+    def test_irrelevant_title_prunes_only_web_branch(self):
+        ticket=self.desktop_confirmation()
+        from unittest.mock import Mock
+        planner=Mock(return_value="web.search")
+        def irrelevant(url,route,guard,events):
+            self.calls.append(url)
+            html='<h2><a href="https://docs.python.org/3/tutorial/">Python tutorial</a></h2>'
+            events.append(wb.web.provenance.event(url,html.encode(),"TLSv1.3",b"test",1))
+            return html
+        with patch.object(wb.web,"fetch",irrelevant):
+            result=self.host.request("a",ticket,planner)
+        planner.assert_called_once()
+        self.assertEqual(result["trace"],["web.search","desktop.inspect","desktop.preview_value"])
+        self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)
+        self.assertEqual(result["review"]["web.excerpt"]["sources"],[])
+        self.assertEqual(result["reason"],"no_matching_hit")
+        self.assertNotIn("failed",result)
+        self.assertEqual(len(self.calls),1)

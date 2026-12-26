@@ -164,7 +164,9 @@ class Workbench:
                 if self.jobs.pop(key,None) is not job or time.monotonic()>=job["end"]:
                     raise PermissionError()
             result=dict(state="complete",trace=frame["completed"],decisions=decisions,steps=steps,review=review)
-            if run.skipped:
+            if run.no_match:
+                result.update(state="partial",reason="no_matching_hit",skipped=list(run.skipped))
+            elif run.skipped:
                 result.update(state="partial",failed=run.skipped[0],skipped=list(run.skipped[1:]))
             return result
         except PermissionError:
