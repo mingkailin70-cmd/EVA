@@ -31,6 +31,21 @@ class ResearchDesk:
         self.jobs = {}
         self.lock = threading.Lock()
 
+    def offer_excerpt(self, owner, query, page, route):
+        """仅宿主可登记本轮公开摘录，不接受前端提供的文件内容。"""
+        if not self.copy_dir or not page.get("passages"):
+            return None
+        draft = office_draft(query, [page])
+        key, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        with self.lock:
+            now = time.monotonic()
+            self.jobs = {k:j for k,j in self.jobs.items() if j["until"] > now}
+            if len(self.jobs) >= 16:
+                return None
+            self.jobs[key] = dict(owner=owner, state="office", draft=draft, nonce=None,
+                                  copies={"Excel":nonce}, route=route, until=now+60)
+        return dict(id=key, nonce=nonce, draft=draft)
+
     def prepare(self, owner, query):
         key = secrets.token_urlsafe(24)
         job = dict(owner=owner, state="search", until=time.monotonic()+60)
@@ -94,6 +109,7 @@ class ResearchDesk:
             def before_open():
                 if public_web.network() != job["route"] or time.monotonic() >= job["until"]:
                     raise PermissionError()
+            before_open()
             if action == "save":
                 return office_preview.save_copy(payload["application"], job["draft"], before_open, self.copy_dir)
             return office_preview.check_draft(payload["application"], job["draft"], before_open)

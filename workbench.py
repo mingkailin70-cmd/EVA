@@ -77,7 +77,8 @@ class StepFailure(ValueError):
 
 
 class Workbench:
-    def __init__(self, desktop=None):
+    def __init__(self, desktop=None, *, copies=None):
+        self.copies = copies
         self.desktop = desktop
         self.jobs = {}
         self.lock = threading.Lock()
@@ -113,7 +114,7 @@ class Workbench:
             if action=="cancel":
                 del self.jobs[key]
                 return dict(state="cancelled")
-            if action!="confirm" or job["running"]:
+            if action not in ("confirm","preview_export") or job["running"]:
                 raise PermissionError()
             job["running"]=True
 
@@ -168,6 +169,8 @@ class Workbench:
                 result.update(state="partial",reason="no_matching_hit",skipped=list(run.skipped))
             elif run.skipped:
                 result.update(state="partial",failed=run.skipped[0],skipped=list(run.skipped[1:]))
+            if action=="preview_export" and self.copies and result["state"]=="complete" and not job["desktop"]:
+                result["export"] = self.copies.offer_excerpt(owner,q,review["web.excerpt"],job["route"])
             return result
         except PermissionError:
             raise

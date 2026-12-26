@@ -56,7 +56,7 @@ from planner_route import route as planner_policy, TokenLimit, StepRouter
 from research_desk import ResearchDesk
 from office_preview import PreviewUnavailable
 research_desk = ResearchDesk(os.getenv("EVA_OFFICE_COPY_DIR"))
-workbench = Workbench()
+workbench = Workbench(copies=research_desk)
 # 只有可信本机选择器已注册时才开放桌面预览。
 native_previews = None
 LIMIT = threading.BoundedSemaphore(1)

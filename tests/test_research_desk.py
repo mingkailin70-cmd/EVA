@@ -157,3 +157,40 @@ class DeskTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.call("save",application="Excel",nonce=nonce)
             save.assert_not_called()
+
+class ExcerptCopyTests(unittest.TestCase):
+    def test_copy_bound_to_owner_route_and_single_use(self):
+        desk=ResearchDesk()
+        page=dict(url="https://docs.python.org/demo",passages=["public"])
+        self.assertIsNone(desk.offer_excerpt("a","query",page,1))
+        desk.copy_dir="fixture"
+        with patch("office_preview.save_copy",side_effect=TimeoutError) as save, patch.object(web,"network",return_value=1):
+            ticket=desk.offer_excerpt("a","query",page,1)
+            req=dict(action="save",application="Excel",id=ticket["id"],nonce=ticket["nonce"])
+            with self.assertRaises(PermissionError):
+                desk.request("b",req)
+            with self.assertRaises(ValueError):
+                desk.request("a",dict(req,draft="injected"))
+            with self.assertRaises(TimeoutError):
+                desk.request("a",req)
+            self.assertEqual(save.call_args.args[1],ticket["draft"])
+            with self.assertRaises(PermissionError):
+                desk.request("a",req)
+            save.assert_called_once()
+
+    def test_cancel_drops_export(self):
+        desk=ResearchDesk()
+        desk.copy_dir="fixture"
+        ticket=desk.offer_excerpt("a","query",dict(url="https://docs.python.org/demo",passages=["public"]),1)
+        desk.request("a",dict(action="cancel",id=ticket["id"]))
+        with self.assertRaises(PermissionError):
+            desk.request("a",dict(action="save",id=ticket["id"],nonce=ticket["nonce"],application="Excel"))
+
+    def test_route_change_stops_before_open(self):
+        desk=ResearchDesk()
+        desk.copy_dir="fixture"
+        ticket=desk.offer_excerpt("a","query",dict(url="https://docs.python.org/demo",passages=["public"]),1)
+        with patch.object(web,"network",return_value=2), patch("office_preview.save_copy") as save:
+            with self.assertRaises(PermissionError):
+                desk.request("a",dict(action="save",id=ticket["id"],nonce=ticket["nonce"],application="Excel"))
+            save.assert_not_called()

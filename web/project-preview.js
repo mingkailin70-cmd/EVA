@@ -1,6 +1,11 @@
 {
 'use strict';
 const $=id=>document.getElementById(id),owner=()=>localStorage.getItem('eva.activeSession');
+// storage 事件只通知其他页面，本页也要清理旧任务和待确认票据。
+function registryChanged(){
+ window.dispatchEvent(new Event('eva.projectRegistryChanged'));
+ try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){}
+}
 let ticket=null,gen=0,registrySeq=0,registryBusy=false;
 let selectedIndexKey=null,indexJob=null,indexPoll=null,indexSeq=0,indexStarting=false,indexReadRetries=0
 const activeIndex=j=>j&&['accepted','reading','indexing'].includes(j.state)
@@ -18,7 +23,7 @@ function showIndexJob(j){
   state.append(document.createElement('br'),document.createTextNode('本次登记版本核对（仅已索引来源，实际读取 SHA-256）：'+Object.keys(labels).map(k=>labels[k]+' '+c.counts[k]).join('、')+'。不代表此后原文未变。'))
   for(const f of c.files){const item=document.createElement('span');item.textContent=labels[f.state]+'：'+f.file+' · 旧 SHA-256 '+(f.oldSha256||'无')+' · 新 SHA-256 '+(f.newSha256||'无');state.append(document.createElement('br'),item)}
  }else if(j.sourceChangesUnavailable){state.append(document.createElement('br'),document.createTextNode('版本变更收据无法核对，不展示可疑元数据。'))}
- if(activeIndex(previous)&&!activeIndex(j)&&previous.job===j.job){try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){};loadRegistry()}
+ if(activeIndex(previous)&&!activeIndex(j)&&previous.job===j.job){registryChanged();loadRegistry()}
 }
 function clearIndexJob(){
  ++indexSeq;clearTimeout(indexPoll);indexJob=null;indexReadRetries=0
@@ -50,7 +55,7 @@ async function startIndexJob(){
  const s=owner(),key=selectedIndexKey;if(registryBusy||indexStarting||activeIndex(indexJob)||!s||!key||$('project-picker').value!==key)return
  if(!confirm('再次同意仅在后台重新读取当前已选择的登记项目并更新索引？关闭此页面后仍可继续，原文件不修改；取消或授权失效会在提交前停止。服务重启不自动重试，旧引用仅在提交新版本后失效。'))return
  const old=ticket;clear('已清除此前的预览。请在项目索引状态中查看进度。');if(old)post(old.s,'revoke',old.id).catch(()=>{})
- try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){}
+ registryChanged()
  indexStarting=true;const rev=++indexSeq
  $('project-refresh').disabled=true
  try{
@@ -101,7 +106,7 @@ async function registryChange(action){
  if(!s||!id||registryBusy)return;
  if(action==='refresh'&&!confirm('重新读取此已授权目录并更新索引？旧项目引用将失效。'))return;
  if(action==='remove'&&!confirm('撤回此项目目录授权并删除本机索引？原始文件不会删除。'))return;
- try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){}
+ registryChanged()
  const old=ticket;clear('正在更新项目登记…');if(old)post(old.s,'revoke',old.id).catch(()=>{});
  registryBusy=true;const rev=++registrySeq;
  for(const k of ['project-select','project-refresh','project-remove','project-read','project-review','kb-search','report-draft'])$(k).disabled=true;

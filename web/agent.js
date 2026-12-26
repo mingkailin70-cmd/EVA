@@ -535,10 +535,12 @@ for(const app of ['Word','Excel']){
     const old=active;
     active=null;
     old?.revoke?.();
+    old?.dropCopy?.();
     list.replaceChildren(); panel.replaceChildren();
     start.disabled=false; stop.hidden=true;
     status.textContent='已清空。已发出的请求无法撤回。';
   }
+  window.addEventListener('eva.projectRegistryChanged',()=>{if(active)reset();});
   stop.onclick=reset;
   question.oninput=reset;
   window.addEventListener('storage',e=>{
@@ -561,6 +563,25 @@ for(const app of ['Word','Excel']){
     if(!key){
       status.textContent='已结束。各项结果和未完成原因见上方。';
       start.disabled=false;
+      if(job.copy){
+        put(panel,'p','可选 · 仅保存下方公开摘录，不包含项目或日程。60 秒内有效。');
+        put(panel,'pre',job.copy.draft).style.whiteSpace='pre-wrap';
+        const save=button('确认另存为新 Excel 副本',async()=>{
+          if(!job.copy || active!==job || owner()!==job.owner)return;
+          const {id,nonce}=job.copy;
+          job.copy=null;
+          job.dropCopy=null;
+          save.disabled=true;
+          status.textContent='已提交另存，清空页面不能撤回已提交的文件操作。';
+          let note='结果未核实，请检查输出目录，不会自动重发。';
+          try{
+            const r=await post('/api/agent/research-desk',{action:'save',application:'Excel',id,nonce});
+            if(r.state==='saved')note='已重新打开并核对 '+r.filename+' · SHA-256 '+r.sha256;
+            else if(r.error)note=r.error;
+          }catch{}
+          if(active===job)status.textContent=note;
+        });
+      }
       return;
     }
     const row=list.children[job.index], web=key==='web.search', kb=key==='project.search_passages';
@@ -614,6 +635,12 @@ for(const app of ['Word','Excel']){
       status.textContent='正在核对 '+names[key];
       try{
         const r=await post(web||kb?api:'/api/plan-tools',payload);
+        if(web&&r.export){
+          const drop=()=>post('/api/agent/research-desk',{action:'cancel',id:r.export.id}).catch(()=>{});
+          if(!current()){drop();return;}
+          job.copy=r.export;
+          job.dropCopy=drop;
+        }
         if(!current())return;
         if(r.error)return next(r.error);
         if(web){
@@ -647,7 +674,7 @@ for(const app of ['Word','Excel']){
           if(!id||r.error||kb&&r.state!=='await_consent')return next(r.error||r.note||'未取得授权票据。');
           job.revoke=revoke;
           put(panel,'p',web?'向 Bing 发送「'+r.query+'」，仅读取 '+r.domain+' 中匹配「'+r.keyword+'」的一页。':r.note+' · '+body.question);
-          button('同意仅本次读取',()=>run(web?{action:'confirm',id}:{session:job.owner,action:'confirm',requestId:id}));
+          button('同意仅本次读取',()=>run(web?{action:'preview_export',id}:{session:job.owner,action:'confirm',requestId:id}));
           skip();
         }catch{next('范围核对失败，未执行。');}
       });
