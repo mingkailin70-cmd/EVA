@@ -431,6 +431,10 @@ for(const app of ['Word','Excel']){
       if(action==='prepare'){
         id=r.id;query.value=r.query;
         status.textContent='将发送到 Bing 的内容为「'+r.query+'」。60 秒内有效。';
+        const readers=put(out,'details','');
+        put(readers,'summary','可申请读取正文的站点（'+r.readers.length+'）');
+        put(readers,'p',r.readers.join('、'));
+        put(readers,'p','搜索后仍需选择具体原页并确认。其他站点只展示链接，域名不同也可能来自同一发布方。');
         next.textContent='确认搜索';action='search';
       }else if(action==='search'){
         for(const hit of r.hits){

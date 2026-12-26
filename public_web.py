@@ -29,6 +29,20 @@ def publisher(host):
     return next((d for d in PUBLISHERS if host==d or host.endswith("."+d)),host)
 
 
+def approved_reader_publisher(host):
+    """仅按已审核的完整主机名开放正文读取。"""
+    if host not in READERS:
+        return None
+    # 同一城市的两个站点归为一组，避免重复计数。
+    if host in ("www.fuzhou.gov.cn", "wlj.fuzhou.gov.cn"):
+        return "fuzhou.gov.cn"
+    if host == "www.fujian.gov.cn":
+        return "fujian.gov.cn"
+    if host == "www.gov.cn":
+        return "gov.cn"
+    return publisher(host)
+
+
 def readable(host):
     return host in READERS or host.endswith((".gov.cn",".edu.cn")) or publisher(host) in PUBLISHERS
 

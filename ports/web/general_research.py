@@ -11,7 +11,7 @@ import source_receipt as provenance
 from tool_run import ToolRun
 from .web_session import WebTools
 # Independently reviewed public reader hosts from prior actual evidence; never infer new host permission.
-PUBLISHERS={"docs.python.org":"python.org","developer.mozilla.org":"mozilla.org","www.w3.org":"w3.org"}
+# The exact reader list lives in public_web, shared with the established search path.
 def digest(s):return sha256(s.encode("utf8")).hexdigest()
 def clean_queries(queries):
     if type(queries) not in (list,tuple) or not 1<=len(queries)<=3:raise PermissionError("bounded_queries_required")
@@ -102,11 +102,12 @@ class GeneralBingSession:
             for h in result["hits"][:12]:
                 url=h["url"];host=urlsplit(url).hostname
                 if web.normalized(url)!=url or host!=h["host"] or not isinstance(h["title"],str):continue
-                safe=host in PUBLISHERS and url.isascii() and not urlsplit(url).query and bool(h.get("link"))
+                publisher=web.approved_reader_publisher(host)
+                safe=publisher is not None and url.isascii() and not urlsplit(url).query and bool(h.get("link"))
                 self.parsed_by_query[q].append({"url":url,"title":h["title"][:160],"host":host,"eligible":safe})
                 if any(x["url"]==url for x in self.hits.values()):continue
                 key=secrets.token_urlsafe(16)
-                self.hits[key]={"id":key,"url":url,"title":h["title"][:160],"host":host,"publisher":PUBLISHERS.get(host),"query":q,"search_sha256":r["digest"],"eligible":safe,"provider_opaque":h.get("link") if safe else None}
+                self.hits[key]={"id":key,"url":url,"title":h["title"][:160],"host":host,"publisher":publisher,"query":q,"search_sha256":r["digest"],"eligible":safe,"provider_opaque":h.get("link") if safe else None}
             self.attempts[q]="complete";self.searches[q]=deepcopy(r)
         return {"state":"discovered","query_number":self.queries.index(q)+1}
     def discovery(self):

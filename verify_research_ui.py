@@ -21,7 +21,7 @@ def run(app, tmp, save=False):
         calls.append(url)
         if url.startswith(web.ENGINES["Bing"]):
             html = "".join(f'<h2><a href="https://{host}/demo">Python reference</a></h2>'
-                           for host in ("docs.python.org", "developer.mozilla.org"))
+                           for host in ("learn.microsoft.com", "www.fujian.gov.cn", "other.gov.cn"))
         else:
             html = f"<title>Demo</title><p>Python 演示，测试数据只在本机使用。{url}</p>"
         events.append(web.provenance.event(url, html.encode(), "TLSv1.3", b"fixture", 1))
@@ -48,10 +48,15 @@ def run(app, tmp, save=False):
                 page.fill("#desk-query", "Python")
                 button.click()
                 expect(button).to_have_text("确认搜索")
+                readers=page.locator("#desk-output details")
+                readers.locator("summary").click()
+                expect(readers).to_contain_text("learn.microsoft.com")
+                expect(readers).to_contain_text("www.fujian.gov.cn")
                 button.click()
                 expect(button).to_have_text("预览原页")
                 boxes = page.locator("#desk-output input")
                 expect(boxes).to_have_count(2)
+                expect(page.locator("#desk-output label").filter(has_text="other.gov.cn")).to_contain_text("仅发现")
                 for box in boxes.all():
                     box.check()
                 page.fill("#desk-term", "Python")

@@ -49,7 +49,7 @@ class ResearchDesk:
         try:
             tool, ticket = prepare_queries(owner, [query], session=owner, task=key, current=current)
             job.update(tool=tool, ticket=ticket, current=current)
-            return dict(id=key, query=ticket["queries"][0], engine="Bing")
+            return dict(id=key, query=ticket["queries"][0], engine="Bing", readers=sorted(public_web.READERS))
         except Exception:
             with self.lock:
                 self.jobs.pop(key, None)
