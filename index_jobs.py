@@ -1,0 +1,192 @@
+"""One explicitly accepted local re-index job; durable metadata, no model or background polling."""
+from contextlib import closing,contextmanager
+from datetime import datetime,timezone
+import threading,time,secrets,sqlite3
+from project_files import Refused
+from local_projects import owner_key,project_key
+from goal_host import Denied
+
+ACTIVE=('accepted','reading','indexing')
+LIMIT_SECONDS=45
+
+def stamp():return datetime.now(timezone.utc).isoformat()
+def initialize(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS project_index_jobs(
+      owner TEXT NOT NULL,project TEXT NOT NULL,job TEXT NOT NULL,base_gen TEXT NOT NULL,target_gen TEXT NOT NULL,
+      acl_epoch INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('accepted','reading','indexing','completed','cancelled','interrupted','failed','unknown')),
+      created TEXT NOT NULL,updated TEXT NOT NULL,reason TEXT,records INTEGER,passages INTEGER,
+      PRIMARY KEY(owner,project))""")
+
+class IndexJobs:
+    def __init__(self,connect,fence,host,store):
+        self.connect,self.fence,self.host,self.store=connect,fence,host,store
+        self.execution=threading.Lock()
+    def db(self,short=False):
+        d=(self.fence if short else self.connect)();d.row_factory=sqlite3.Row;return d
+    @staticmethod
+    def epoch(db,owner):
+        r=db.execute("""SELECT coalesce((SELECT rev FROM memory_acl_epoch WHERE session=?),0)
+            WHERE EXISTS(SELECT 1 FROM memory_access WHERE session=?)""",(owner,owner)).fetchone()
+        return r[0] if r else None
+    @staticmethod
+    def public(row):
+        if not row:return {"state":"none"}
+        return {k:row[k] for k in ('job','state','created','updated','reason','records','passages')}
+    def row(self,db,owner,key):
+        return db.execute("SELECT * FROM project_index_jobs WHERE owner=? AND project=?",(owner,key)).fetchone()
+    def registration(self,owner,key):
+        # Metadata only; do not read or touch any file during status/recovery.
+        with self.store.lock,closing(self.store.connect(True)) as d:
+            r=d.execute("""SELECT p.gen,p.record_count,k.passages FROM projects p
+                LEFT JOIN project_kb_meta k ON k.project=p.id AND k.gen=p.gen
+                WHERE p.owner=? AND p.id=?""",(owner,key)).fetchone()
+            return tuple(r) if r else None
+    def status(self,owner,key):
+        owner_key(owner);project_key(key)
+        with self.host.lock,self.store.lock,closing(self.db(True)) as db:
+            if owner in self.host.access_pending or self.epoch(db,owner) is None or self.store.selected(owner)!=key:raise Denied()
+            r=self.row(db,owner,key)
+            if r and r["state"] in ACTIVE and not self.execution.locked():
+                self.reconcile(dict(r),interrupted=True,interrupted_reason="execution_not_active")
+                r=self.row(db,owner,key)
+            response=self.public(r)
+            if r and r["state"]=="completed":
+                reg=self.registration(owner,key)
+                response["resultCurrent"]=bool(reg and reg[0]==r["target_gen"])
+            return response
+    @contextmanager
+    def exclusive(self):
+        # Old synchronous entry point shares the same resource exclusion.
+        if not self.execution.acquire(False):raise Refused("index_job_busy")
+        try:yield
+        finally:self.execution.release()
+    def start(self,owner,key):
+        owner_key(owner);project_key(key)
+        if not self.execution.acquire(False):raise Refused("index_job_busy")
+        try:
+            with self.host.lock,self.store.lock,closing(self.db(True)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                epoch=self.epoch(db,owner)
+                if owner in self.host.access_pending or epoch is None or self.store.selected(owner)!=key:raise Denied()
+                reg=self.registration(owner,key)
+                if not reg:raise Denied()
+                if db.execute("SELECT 1 FROM project_index_jobs WHERE state IN ('accepted','reading','indexing') LIMIT 1").fetchone():raise Refused("index_job_busy")
+                job=dict(owner=owner,project=key,job=secrets.token_hex(16),base_gen=reg[0],target_gen=secrets.token_hex(16),acl_epoch=epoch)
+                now=stamp()
+                db.execute("""INSERT INTO project_index_jobs VALUES(?,?,?,?,?,?,'accepted',?,?,NULL,NULL,NULL)
+                    ON CONFLICT(owner,project) DO UPDATE SET job=excluded.job,base_gen=excluded.base_gen,target_gen=excluded.target_gen,
+                    acl_epoch=excluded.acl_epoch,state='accepted',created=excluded.created,updated=excluded.updated,reason=NULL,records=NULL,passages=NULL""",
+                    (owner,key,job['job'],job['base_gen'],job['target_gen'],epoch,now,now))
+                return job,self.public(self.row(db,owner,key))
+        except BaseException:
+            self.execution.release();raise
+    def active(self,db,j):
+        r=self.row(db,j['owner'],j['project'])
+        if not r or r['job']!=j['job'] or r['state'] not in ACTIVE:raise Denied()
+        return r
+    def guard(self,j,deadline):
+        if time.monotonic()>=deadline:raise Refused("index_deadline")
+        with self.host.lock,self.store.lock,closing(self.db(True)) as db:
+            self.active(db,j)
+            if j['owner'] in self.host.access_pending or self.epoch(db,j['owner'])!=j['acl_epoch'] or not self.store.current(j['owner'],j['project'],j['base_gen']):raise Denied()
+    def stage(self,j,state):
+        # Only idempotent metadata transition; no host/project lock while waiting briefly.
+        with closing(self.db()) as db,db:
+            db.execute("PRAGMA busy_timeout=500")
+            db.execute("BEGIN IMMEDIATE");self.active(db,j)
+            db.execute("UPDATE project_index_jobs SET state=?,updated=? WHERE owner=? AND project=? AND job=?", (state,stamp(),j['owner'],j['project'],j['job']))
+    def cancel(self,owner,key,job):
+        owner_key(owner);project_key(key)
+        if type(job) is not str or len(job)!=32:raise ValueError()
+        with closing(self.db(True)) as db,db:
+            db.execute("BEGIN IMMEDIATE");r=self.row(db,owner,key)
+            if not r or r['job']!=job:raise Denied()
+            if r['state'] not in ACTIVE:return self.public(r),409
+            db.execute("UPDATE project_index_jobs SET state='cancelled',reason='user_cancelled',updated=? WHERE owner=? AND project=? AND job=?",(stamp(),owner,key,job))
+            return self.public(self.row(db,owner,key)),200
+    def select(self,owner,key):
+        # Validate the requested project before invalidating a live task; lock host->store->main.
+        with self.host.lock,self.store.lock:
+            with closing(self.store.connect(True)) as pr:self.store._row(pr,owner,key)
+            with closing(self.db(True)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""UPDATE project_index_jobs SET state='cancelled',reason='selection_changed',updated=?
+                    WHERE owner=? AND project<>? AND state IN ('accepted','reading','indexing')""",(stamp(),owner,key))
+            self.store.select(owner,key)
+    def remove(self,owner,key):
+        with self.host.lock,self.store.lock:
+            # Prevent a precommit worker from using a removed project; no metadata survives explicit removal.
+            # Keep cancellation durable before the existing project removal transaction.
+            with closing(self.store.connect(True)) as pr:self.store._row(pr,owner,key)
+            with closing(self.db(True)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("UPDATE project_index_jobs SET state='cancelled',reason='registration_removed',updated=? WHERE owner=? AND project=? AND state IN ('accepted','reading','indexing')",(stamp(),owner,key))
+            self.store.remove(owner,key)
+            with closing(self.db(True)) as db,db:
+                db.execute("BEGIN IMMEDIATE");db.execute("DELETE FROM project_index_jobs WHERE owner=? AND project=?",(owner,key))
+    def reconcile(self,j,interrupted=False,reason="read_unavailable",interrupted_reason="restart_no_commit"):
+        # Resolve the cross-DB crash window solely from the exact preassigned target generation.
+        # Never retry a source read or overwrite a terminal cancellation.
+        with self.host.lock,self.store.lock,closing(self.db(True)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            r=self.row(db,j['owner'],j['project'])
+            if not r or r['job']!=j['job'] or r['state'] not in ACTIVE:return
+            reg=self.registration(j['owner'],j['project'])
+            if reg and reg[0]==j['target_gen']:
+                state,reason,records,passages='completed',None,reg[1],reg[2]
+            elif reg and reg[0]==j['base_gen']:
+                state='interrupted' if interrupted else 'failed';records=passages=None
+                if interrupted:reason=interrupted_reason
+            else:
+                state,reason,records,passages='unknown','registration_changed',None,None
+            db.execute("""UPDATE project_index_jobs SET state=?,reason=?,records=?,passages=?,updated=?
+                WHERE owner=? AND project=? AND job=?""",(state,reason,records,passages,stamp(),j['owner'],j['project'],j['job']))
+    def recover(self):
+        with closing(self.db()) as db:
+            all_active=[dict(r) for r in db.execute("SELECT * FROM project_index_jobs WHERE state IN ('accepted','reading','indexing')")]
+        for j in all_active:self.reconcile(j,interrupted=True)
+    @contextmanager
+    def commit_fence(self,deadline):
+        # A routine scheduler write may briefly own SQLite. Retry acquisition only,
+        # before any index work; never repeat a transaction that has entered the body.
+        until=min(deadline,time.monotonic()+.5)
+        while True:
+            with self.host.lock,self.store.lock,closing(self.db(True)) as db:
+                try:db.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as exc:
+                    if not any(word in str(exc).lower() for word in ("locked","busy")) or time.monotonic()>=until:raise
+                else:
+                    try:
+                        yield db
+                        db.commit()
+                    except BaseException:
+                        db.rollback();raise
+                    return
+            time.sleep(min(.025,max(0,until-time.monotonic())))
+
+    def run(self,j):
+        # Called only by the HTTP thread that admitted this one global operation.
+        # The browser may leave; acceptance still binds the selected project and ACL.
+        deadline=time.monotonic()+LIMIT_SECONDS;pin=None
+        try:
+            self.guard(j,deadline);self.stage(j,'reading')
+            pin,prepared=self.store.prepare_refresh(j['owner'],j['project'],j['base_gen'],j['target_gen'],lambda:self.guard(j,deadline))
+            self.guard(j,deadline);self.stage(j,'indexing')
+            # No scan, model call, socket send or unbounded waiting inside this fence.
+            with self.commit_fence(deadline) as db:
+                self.active(db,j)
+                if time.monotonic()>=deadline or j['owner'] in self.host.access_pending or self.epoch(db,j['owner'])!=j['acl_epoch'] or not self.store.current(j['owner'],j['project'],j['base_gen']) or not pin.current():raise Denied()
+                # Commit index first; if process dies before metadata commit, recover() compares generation.
+                self.store.commit_refresh(j['owner'],j['project'],j['base_gen'],j['target_gen'],pin,prepared)
+                db.execute("""UPDATE project_index_jobs SET state='completed',updated=?,reason=NULL,records=?,passages=?
+                    WHERE owner=? AND project=? AND job=?""",(stamp(),len(prepared[0]),len(prepared[2]),j['owner'],j['project'],j['job']))
+            self.host.bind_project(j['owner'],None)
+        except Exception as exc:
+            reason='authorization_or_selection_changed' if isinstance(exc,Denied) else ('source_requires_review' if isinstance(exc,Refused) else ('local_store_busy' if isinstance(exc,sqlite3.OperationalError) and any(w in str(exc).lower() for w in ('locked','busy')) else 'read_unavailable'))
+            # Never persist exception text: it may contain a path.
+            try:self.reconcile(j,reason=reason)
+            except (sqlite3.Error,OSError):pass  # active state remains for explicit restart recovery
+        finally:
+            try:
+                if pin:pin.close()
+            finally:self.execution.release()

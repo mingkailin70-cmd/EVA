@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from threading import Lock
 from goal_conflicts import conflicts
 from life import BJ
+import goal_watch
 
 _pending = {}
 _lock = Lock()
@@ -21,6 +22,7 @@ def initialize(db):
             goal_id INTEGER NOT NULL, entry_id INTEGER UNIQUE NOT NULL);
         CREATE INDEX IF NOT EXISTS goal_parent ON goal_steps(goal_id);
     """)
+    goal_watch.initialize(db)
 
 
 def overview(db):
@@ -34,6 +36,7 @@ def overview(db):
         if eid is not None:
             g["items"].append(dict(id=eid,title=content,due=due,done=bool(done)))
             g["done"] += int(done)
+    for gid,g in goals.items():g["watch"]=goal_watch.view(db,gid)
     return {"goals":list(goals.values())}
 
 
@@ -91,6 +94,7 @@ def schedule(db, p, now):
 
 def change(db, p, now):
     # Caller owns BEGIN IMMEDIATE. Recheck dates and conflicts before committing all steps.
+    if p.get("action") in ("watch_start","watch_cancel"):return goal_watch.change(db,p,now)
     if p.get('action')=='preview':
         items,_=schedule(db,p,now)
         token=secrets.token_urlsafe(24)
@@ -121,6 +125,7 @@ def change(db, p, now):
     if p.get('action')=='stop' and set(p)=={'action','id'} and type(p['id']) is int:
         if not db.execute('UPDATE goals SET stopped=1,signature=NULL WHERE id=? AND stopped=0',(p['id'],)).rowcount:
             raise ValueError("目标已停止或不存在。")
+        goal_watch.stop_goal(db,p["id"])
         # Keep IDs reserved so an old task action cannot hit a newly created entry.
         removed=db.execute("""UPDATE entries SET kind='cancelled',content='',due=NULL WHERE kind='task' AND done=0 AND id IN
                          (SELECT entry_id FROM goal_steps WHERE goal_id=?)""",(p['id'],)).rowcount

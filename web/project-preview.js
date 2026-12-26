@@ -1,0 +1,401 @@
+{
+'use strict';
+const $=id=>document.getElementById(id),owner=()=>localStorage.getItem('eva.activeSession');
+let ticket=null,gen=0,registrySeq=0,registryBusy=false;
+let selectedIndexKey=null,indexJob=null,indexPoll=null,indexSeq=0,indexStarting=false,indexReadRetries=0
+const activeIndex=j=>j&&['accepted','reading','indexing'].includes(j.state)
+function showIndexJob(j){
+ const previous=indexJob;indexJob=j
+ const state=$('index-job-status'),cancel=$('index-job-cancel'),start=$('project-refresh')
+ cancel.hidden=!activeIndex(j);cancel.disabled=indexStarting
+ start.disabled=registryBusy||indexStarting||activeIndex(j)||!selectedIndexKey||$('project-picker').value!==selectedIndexKey
+ if(!j||j.state==='none'){state.textContent='仅明确选择项目并确认后，可以后台重新索引。';return}
+ const labels={accepted:'已受理，准备读取',reading:'正在有界读取登记文件',indexing:'正在核对并原子更新索引',completed:'已完成，索引版本已更新',cancelled:'已取消，未提交新索引',interrupted:'上次任务未提交，已中断；不会自动重放',failed:'未完成，原索引保持',unknown:'无法确认上次版本，请核对登记并重新明确授权'}
+ const reasons={source_requires_review:'来源变化或不可读；图片/PDF变化须重新授权原范围。',authorization_or_selection_changed:'会话许可或项目选择已变化。',read_unavailable:'本机读取暂不可用。',local_store_busy:'本机记录暂忙，未自动重试索引。',restart_no_commit:'旧授权不会跨重启复用。',execution_not_active:'任务已结束，未提交索引，需重新确认。',registration_changed:'原登记代次已发生变化。',selection_changed:'已切换项目。',user_cancelled:'用户已取消。'}
+ state.textContent=(labels[j.state]||'状态未知')+'。'+(reasons[j.reason]||'')+(j.state==='completed'?' 结构记录 '+j.records+' 条，知识索引 '+j.passages+' 段。'+(j.resultCurrent===false?' 当前登记版本已另行改变，此处是历史任务回执。':''):'')+(j.updated?' · '+new Date(j.updated).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'')
+ if(activeIndex(previous)&&!activeIndex(j)&&previous.job===j.job){try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){};loadRegistry()}
+}
+function clearIndexJob(){
+ ++indexSeq;clearTimeout(indexPoll);indexJob=null;indexReadRetries=0
+ $('index-job-status').textContent='请先选择本会话已登记项目。';$('index-job-cancel').hidden=true
+}
+async function indexRequest(s,action,key,job){
+ const r=await fetch('/api/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:s,action,projectId:key,...(job?{job}:{})})})
+ const x=await r.json();if(!r.ok&&!(action==='index_cancel'&&x.job)){const err=Error(x.error||'重索引状态暂不可用');err.status=r.status;throw err}
+ return x.job
+}
+async function loadIndexJob(){
+ clearTimeout(indexPoll)
+ const s=owner(),key=selectedIndexKey,rev=++indexSeq
+ if(!s||!key||$('project-picker').value!==key){clearIndexJob();return}
+ try{
+  const j=await indexRequest(s,'index_status',key)
+  if(rev!==indexSeq||s!==owner()||key!==selectedIndexKey)return
+  indexReadRetries=0;showIndexJob(j)
+  if(activeIndex(j))indexPoll=setTimeout(loadIndexJob,1000)
+ }catch(e){
+   if(rev===indexSeq){
+     if((e.status===503||!e.status)&&activeIndex(indexJob)&&indexReadRetries<3){
+       indexReadRetries++;$('index-job-status').textContent='任务状态暂未核实，正在重新读取（不会重试索引）。';indexPoll=setTimeout(loadIndexJob,800)
+     }else{indexJob=null;$('index-job-status').textContent=e.message+' 请刷新核对实际任务。';$('index-job-cancel').hidden=true}
+   }
+ }
+}
+async function startIndexJob(){
+ const s=owner(),key=selectedIndexKey;if(registryBusy||indexStarting||activeIndex(indexJob)||!s||!key||$('project-picker').value!==key)return
+ if(!confirm('再次同意仅在后台重新读取当前已选择的登记项目并更新索引？关闭此页面后仍可继续，原文件不修改；取消或授权失效会在提交前停止。服务重启不自动重试，旧引用仅在提交新版本后失效。'))return
+ const old=ticket;clear('正在受理后台重索引…');if(old)post(old.s,'revoke',old.id).catch(()=>{})
+ try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){}
+ indexStarting=true;const rev=++indexSeq
+ $('project-refresh').disabled=true
+ try{
+   const j=await indexRequest(s,'index_start',key)
+   if(rev!==indexSeq||s!==owner()||key!==selectedIndexKey)return
+   indexStarting=false;showIndexJob(j)
+   indexPoll=setTimeout(loadIndexJob,500)
+ }catch(e){if(rev===indexSeq)$('index-job-status').textContent=e.message+' 请刷新核对。'}
+ finally{indexStarting=false;if(rev===indexSeq&&!activeIndex(indexJob))$('project-refresh').disabled=false}
+}
+$('index-job-cancel').onclick=async()=>{
+ const s=owner(),key=selectedIndexKey,j=indexJob;if(!activeIndex(j)||!s||!key)return
+ $('index-job-cancel').disabled=true;clearTimeout(indexPoll)
+ try{
+  const actual=await indexRequest(s,'index_cancel',key,j.job)
+  if(s===owner()&&key===selectedIndexKey)showIndexJob(actual)
+ }catch(e){$('index-job-status').textContent=e.message+' 尚无法确认取消结果。';loadIndexJob()}
+ finally{$('index-job-cancel').disabled=false}
+}
+$('project-picker').onchange=()=>{clearIndexJob();$('project-refresh').disabled=$('project-picker').value!==selectedIndexKey;if($('project-picker').value===selectedIndexKey)loadIndexJob()}
+
+const registryStatus=text=>{$('project-registry-status').textContent=text};
+async function projectAction(session,action,id){
+ const r=await fetch('/api/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,action,...(id?{projectId:id}:{})})});
+ const x=await r.json();if(!r.ok)throw Error(x.error||'项目登记暂不可用');return x;
+}
+function unsupportedLabel(reason){return ({subdirectory_not_read:'子目录不遍历',pdf_parser_unavailable:'PDF未单独授权或不支持安全OCR',pdf_ocr_not_approved:'PDF未单独授权指定页',active_document_refused:'旧版或主动文档不读',image_ocr_not_approved:'图片OCR未单独授权',unsupported_format:'不支持格式'})[reason]||reason}
+function displayRegistry(data){
+ const picker=$('project-picker');picker.replaceChildren();
+ for(const p of data.projects){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+' · '+p.records+' 条结构记录'+(p.kbIndexed?' · '+p.passages+' 段知识索引':' · 知识库待重索引');picker.append(o)}
+ if(data.selected)picker.value=data.selected;
+ const selected=data.projects.find(x=>x.id===data.selected);
+ if(selectedIndexKey!==(selected?.id||null)){clearIndexJob();selectedIndexKey=selected?.id||null}
+ registryStatus(selected?'当前已选择：'+selected.name+'；结构记录未纳入 '+selected.omitted+' 行，未解析 '+selected.unsupported+' 个文件/目录。'+
+  (selected.kbIndexed?' 知识库 '+selected.passages+' 段。'+(selected.unsupportedFiles||[]).map(x=>x.file+'（'+unsupportedLabel(x.reason)+'）').join('；'):' 知识库需要明确重新索引。'):
+  (data.projects.length?'请选择已登记项目。':'暂无本会话已登记项目。'));
+ for(const id of ['project-select','project-remove'])$(id).disabled=registryBusy||!picker.options.length;
+ $('project-refresh').disabled=registryBusy||!selectedIndexKey||activeIndex(indexJob);loadIndexJob();
+}
+async function loadRegistry(){
+ const s=owner(),rev=++registrySeq;
+ if(!s){displayRegistry({projects:[]});return}
+ try{const x=await projectAction(s,'list');if(rev===registrySeq&&s===owner())displayRegistry(x)}
+ catch(e){if(rev===registrySeq&&s===owner())registryStatus(e.message)}
+}
+async function registryChange(action){
+ const s=owner(),id=$('project-picker').value;
+ if(!s||!id||registryBusy)return;
+ if(action==='refresh'&&!confirm('重新读取此已授权目录并更新索引？旧项目引用将失效。'))return;
+ if(action==='remove'&&!confirm('撤回此项目目录授权并删除本机索引？原始文件不会删除。'))return;
+ try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){}
+ const old=ticket;clear('正在更新项目登记…');if(old)post(old.s,'revoke',old.id).catch(()=>{});
+ registryBusy=true;const rev=++registrySeq;
+ for(const k of ['project-select','project-refresh','project-remove','project-read','project-review','kb-search','report-draft'])$(k).disabled=true;
+ try{const x=await projectAction(s,action,id);if(rev===registrySeq&&s===owner()){registryBusy=false;displayRegistry(x);$('project-status').textContent=action==='remove'?'项目索引已移除，源文件保留。':'登记已更新，请重新预览。'}}
+ catch(e){if(rev===registrySeq&&s===owner())registryStatus(e.message)}
+ finally{registryBusy=false;$('project-read').disabled=$('project-review').disabled=$('kb-search').disabled=$('report-draft').disabled=false;loadRegistry()}
+}
+$('project-select').onclick=()=>registryChange('select');
+$('project-refresh').onclick=startIndexJob;
+$('project-remove').onclick=()=>registryChange('remove');
+
+function showOwner(){
+ const id=owner();$('project-registration-code').textContent=id||'尚未选择';let label='已选对话';
+ try{const sessions=JSON.parse(localStorage.getItem('eva.sessions'));label=sessions?.find(x=>x.id===id)?.label||label}catch(_){}
+ $('project-owner').textContent=id?'本次只读范围：'+label+' · 项目名称将在授权确认时显示。':'尚未选择对话，请从主页选择并授权。';
+}
+showOwner();loadRegistry();
+if(location.hash==='#today-review'&&!$('project-review-question').value.trim()){
+ $('project-review-question').value='结合当前已选择登记项目与今天剩余待办，核对需要确认的事项。'
+ $('project-review-scope').value='今天';$('project-review-memory').checked=false;$('project-review-experience').checked=false
+ $('review-launch-panel').hidden=false;$('review-launch-status').textContent='来自今日关注，仅填写只读复盘目标。请核对当前项目选择，尚未读取原文；必须独立预览并确认。'
+}
+
+// A local, one-navigation hint from the suggestion card. Never a permission or evidence grant.
+let launchHint=null,launchSeq=0;
+function clearLaunch(message=''){
+ launchHint=null;++launchSeq;
+ $('review-launch-panel').hidden=!message;$('review-launch-status').textContent=message;
+ $('review-launch-sources').replaceChildren()
+}
+async function checkLaunch(hint,initial=false){
+ const rev=++launchSeq;
+ if(!hint||hint.owner!==owner()||!/^[a-f0-9]{64}$/.test(hint.signature||'')){
+  clearLaunch('建议导航线索已失效，请自行填写目标。');return false
+ }
+ try{
+  const res=await fetch('/api/proactive',{cache:'no-store'}),d=await res.json();
+  if(rev!==launchSeq)return false;
+  if(hint.owner!==owner()){clearLaunch();return false}
+  const card=res.ok&&d.enabled&&!d.quiet&&d.cards.find(c=>c.kind==='conflict'&&c.signature===hint.signature);
+  if(!card){clearLaunch('原主动建议已变化、已读或已暂停。请核对待办，或另行填写新目标。');return false}
+  launchHint=hint;const panel=$('review-launch-panel'),list=$('review-launch-sources');
+  panel.hidden=false;list.replaceChildren();
+  $('review-launch-status').textContent='来自刚核对的本地主动冲突建议。此处仅作导航线索，非本次复盘证据；结果以独立确认后重新读取为准。尚未读取项目原文或长期记忆。';
+  for(const source of card.sources)put(list,'li',source.id+'号待办 · '+source.title+' · '+new Date(Date.parse(source.due)+8*3600000).toISOString().slice(0,16).replace('T',' ')+' 北京时间');
+  if(initial&&!$('project-review-question').value.trim()&&!ticket){
+   $('project-review-question').value='结合我的项目分歧偏好与所选日程，核对登记项目和提醒冲突，给出下一步只读建议。';
+   $('project-review-scope').value='未来7天';
+   $('project-review-memory').checked=false;$('project-review-experience').checked=false
+  }
+  return true
+ }catch(_){if(rev===launchSeq)clearLaunch('无法核对原建议，请自行检查待办。');return false}
+}
+try{
+ const raw=sessionStorage.getItem('eva.reviewLaunch');sessionStorage.removeItem('eva.reviewLaunch');
+ if(raw&&location.hash==='#project-title')checkLaunch(JSON.parse(raw),true)
+}catch(_){clearLaunch()}
+
+function put(parent,tag,text){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
+let reportTicket=null;
+async function reportPost(s,action,token){
+ const res=await fetch('/api/agent/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:s,action,token})});
+ return res.json()
+}
+function discardReport(){const t=reportTicket;reportTicket=null;if(t)reportPost(t.s,'cancel',t.token).catch(()=>{})}
+function clear(message=''){discardReport();$('project-results').replaceChildren();$('project-status').textContent=message;$('project-confirm').hidden=$('project-cancel').hidden=true;$('project-read').disabled=$('project-review').disabled=$('kb-search').disabled=$('report-draft').disabled=false;ticket=null;++gen}
+async function post(session,action,id,extra={}){const r=await fetch('/api/agent/project-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,action,...(id?{requestId:id}:{}),...extra})});return r.json()}
+async function prepare(action,extra={}){
+ if(registryBusy)return;
+ clear();const rev=gen,s=owner();
+ if(!s){clear('请先在主页选择会话并授权。');return}
+ $('project-read').disabled=$('project-review').disabled=$('kb-search').disabled=$('report-draft').disabled=true;$('project-status').textContent='正在核对本会话的项目登记与授权…';
+ try{const x=await post(s,action,null,extra);if(rev!==gen||s!==owner())return;
+ if(x.state!=='await_consent'){clear(x.note||'未授权');return}
+ ticket={s,id:x.requestId};$('project-status').textContent=x.note;
+ $('project-confirm').textContent=action==='prepare_report'?'同意读取项目来源及待办并预览周报（不保存）':action==='prepare_kb'?'同意仅本次检索登记项目关键词':action==='prepare_personal_review'?'同意仅本次读取相关确认记忆、项目及所选日程':(action==='prepare_review'?'同意仅本次读取项目及所选日程':'同意仅本次读取原记录');
+ $('project-confirm').hidden=$('project-cancel').hidden=false;
+ }catch(_){if(rev===gen)clear('未收到授权。')}
+}
+$('project-read').onclick=()=>{clearLaunch();prepare('prepare_project')};
+$('report-draft').onclick=()=>{clearLaunch();prepare('prepare_report')};
+$('kb-search').onclick=()=>{
+ const question=$('kb-query').value.trim();
+ if(!question){clear('请输入要检索的本地关键词。');return}
+ clearLaunch();prepare('prepare_kb',{question})
+}
+$('kb-query').oninput=()=>{
+ const old=ticket;if(old){clear('关键词已变化，请重新预览确认。');post(old.s,'revoke',old.id).catch(()=>{})}
+};
+$('project-review').onclick=async()=>{
+ if(launchHint){$('project-review').disabled=true;const ok=await checkLaunch(launchHint);$('project-review').disabled=false;if(!ok){clear('原建议已失效，不自动提交复盘。请重新输入目标。');$('project-review-question').value='';return}}
+ const question=$('project-review-question').value.trim(),scope=$('project-review-scope').value;
+ if(!question){clear('请填写本次具体目标。');return}
+ prepare($('project-review-memory').checked?'prepare_personal_review':'prepare_review',
+         {question,scope,...($('project-review-experience').checked?{useExperience:true}:{})})
+}
+$('project-review-question').oninput=$('project-review-scope').onchange=$('project-review-memory').onchange=$('project-review-experience').onchange=()=>{
+ const t=ticket;if(!t)return;clear('目标、日程或记忆授权范围已变化，请重新预览确认。');post(t.s,'revoke',t.id).catch(()=>{})
+};
+$('project-confirm').onclick=async()=>{
+ const t=ticket,rev=gen;if(!t||t.s!==owner())return;
+ if(launchHint){$('project-confirm').disabled=true;const ok=await checkLaunch(launchHint);$('project-confirm').disabled=false;if(!ok){
+  clear('原建议已失效，本次复盘确认已取消。');post(t.s,'revoke',t.id).catch(()=>{});return
+ }}
+ if(rev!==gen||t!==ticket||t.s!==owner())return;
+ $('project-confirm').hidden=true;$('project-status').textContent='正在核对登记原文和内容版本…';
+ try{
+  const x=await post(t.s,'confirm',t.id);if(rev!==gen||t.s!==owner())return;clear(x.note||'本次只读结果（已登记原文）');$('project-review-experience').checked=false;
+  if(x.completion==='registered_project_weekly_report'&&x.report){
+   const box=$('project-results'),d=x.report;
+   const canSave=d.saveAvailable===true&&typeof d.token==='string'&&d.token.length>=12&&typeof d.outputDirectory==='string';
+   reportTicket=canSave?{s:t.s,token:d.token}:null;
+   put(box,'h3','周报草稿（待人工核对，尚未写文件）');
+   put(box,'p','登记来源 '+d.sourceCount+' 条；待办 '+d.taskCount+' 项；待核冲突 '+d.conflictCount+' 项。'+(canSave?' 保存目录 '+d.outputDirectory:' 未配置获准保存目录，仅可预览。'));
+   const preview=put(box,'pre',d.text);preview.style.whiteSpace='pre-wrap';preview.id='report-text';
+   const save=put(box,'button','确认保存新UTF-8周报');save.type='button';save.id='report-save';
+   const cancel=put(box,'button','取消草稿');cancel.type='button';cancel.id='report-discard';
+   const status=put(box,'p','');status.setAttribute('role','status');status.id='report-save-status';
+   cancel.onclick=()=>{discardReport();clear('已取消周报草稿，未写入文件。')};
+   if(!canSave){save.disabled=true;status.textContent='保存不可用：未配置获准目录。此预览未写文件。';return}
+   save.onclick=async()=>{
+    const draft=reportTicket;if(!draft||draft.s!==owner())return;
+    reportTicket=null;save.disabled=cancel.disabled=true;
+    try{const result=await reportPost(draft.s,'save',draft.token);
+     if(result.state!=='saved'){status.textContent=result.note||'保存未确认；不自动重试。';return}
+     status.textContent='已保存并读回 '+result.filename+' · SHA-256 '+result.sha256;
+     const dl=put(box,'button','下载已保存的周报');dl.type='button';dl.id='report-download';
+     dl.onclick=()=>{const u=URL.createObjectURL(new Blob([new TextEncoder().encode(result.text)],{type:result.format}));
+      const a=document.createElement('a');a.href=u;a.download=result.filename;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+    }catch(_){status.textContent='保存回执未确认，请核查指定目录；不会自动重试。'}
+   };
+   return
+  }
+  if(x.completion==='registered_project_kb_search'){
+   const d=x.observations.find(o=>o.tool==='project.search_passages').data,box=$('project-results');
+   put(box,'h3','本次关键词检索 · 已登记原文');
+   put(box,'p','词法 AND 匹配：'+d.matchedFiles+' 个文件、'+d.matchedPassages+' 段，展示 '+d.items.length+' 段；索引 '+d.indexedPassages+' 段。'+(d.truncated?' 结果有界，未展示全部。':''));
+   put(box,'p','出处是本次实际读取的文件快照，不代表文档内容已经核实。若原文变更或删除，须重新索引和检索；这里不启动Office或打开外链。');
+   if(!d.items.length)put(box,'p','没有同时包含所有关键词的段落。');
+   const hits=put(box,'ol',''),detail=put(box,'ol','');
+   for(const item of d.items){
+    const where=item.file+' · '+(item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number+
+     ' · 字符 '+item.start+'–'+item.end;
+    const row=put(hits,'li',where+' '),link=put(row,'a','查看对应原文快照');link.href='#kb-source-'+item.ref;
+    const source=put(detail,'li',where);source.id='kb-source-'+item.ref;
+    put(source,'small','文件 '+item.file_id+' · 内容版本 SHA-256 '+item.content_sha256+' · 来源 '+item.ref);
+    const quote=put(source,'blockquote',item.quote);quote.className='kb-quote';
+    if(item.ocr){
+     const o=item.ocr;if(item.locator==='pdf_ocr_line')put(source,'p','PDF 第 '+item.page+' 页（PDF页面 '+o.pageWidth+'×'+o.pageHeight+' DIP；实际渲染SHA-256 '+o.render_sha256+'）。');put(source,'p','OCR机器识别，未经人工核对；引擎未提供置信度。实际栅格 '+o.width+'×'+o.height+' 像素；该行框(x,y,w,h)：'+o.box.join(', '));
+     const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+o.width+' '+o.height);svg.setAttribute('width','240');svg.setAttribute('role','img');svg.setAttribute('aria-label','原图尺寸与OCR定位示意，不是截图');
+     const rect=document.createElementNS(ns,'rect');rect.setAttribute('x',o.box[0]);rect.setAttribute('y',o.box[1]);rect.setAttribute('width',o.box[2]);rect.setAttribute('height',o.box[3]);rect.setAttribute('fill','none');rect.setAttribute('stroke','red');rect.setAttribute('stroke-width','4');svg.appendChild(rect);source.appendChild(svg);
+    }
+
+   }
+   if(d.unsupported.length)put(box,'p','未解析：'+d.unsupported.map(z=>z.file+'（'+unsupportedLabel(z.reason)+'）').join('；'));
+   return
+  }
+  if(!['registered_project_preview','registered_project_agenda_review','registered_personal_project_review'].includes(x.completion))return;
+  const d=x.observations.find(o=>o.tool==='project.preview_records').data,box=$('project-results'),by=new Map(d.records.map(x=>[x.ref,x]));
+  function link(parent,key,text){const a=put(parent,'a',text);a.href='#source-'+key}
+  if(x.completion==='registered_personal_project_review'){
+   put(box,'h3','本次相关的已确认记忆');
+   const memory=x.observations.find(o=>o.tool==='memory.recall').data,ul=put(box,'ul','');
+   for(const item of memory.items){const n=put(ul,'li',item.text);n.id='memory-source-'+item.id;put(n,'small',item.source)}
+   if(!memory.items.length)put(ul,'li','没有匹配且有确认来源的记忆，不推断偏好。');
+   if(memory.omitted)put(box,'p','未使用的旧来源不明或超出范围记录：'+memory.omitted+' 条。');
+   const a=put(box,'a','返回主页查看、纠正或删除长期记忆');a.href='/#memory-heading';
+  }
+  put(box,'h3','摘要 · 登记原文');
+  const summaries=put(box,'ul','');
+  for(const key of d.summaries){const n=put(summaries,'li',by.get(key).quote+' ');link(n,key,'查看原记录')}
+  if(!d.summaries.length)put(summaries,'li','没有登记的摘要。');
+  put(box,'h3','时间线 · 事件、决策及出处');
+  const records=put(box,'ol','');
+  for(const r of d.records){const n=put(records,'li',r.file+' 第'+r.line+'行：'+r.quote);n.id='source-'+r.ref;put(n,'small','记录 '+r.ref+' · 文件 '+r.file_id+' · 内容版本 '+r.content_sha256)}
+  put(box,'h3','待核对的冲突');
+  const conflicts=put(box,'ul','');
+  for(const c of d.conflicts){const n=put(conflicts,'li','未解决，请核对：');for(const key of c.refs)link(n,key,by.get(key).quote+' ')}
+  if(!d.conflicts.length)put(conflicts,'li','当前登记记录无待核对冲突。');
+  put(box,'p','未纳入的未确认记录：'+d.excluded+' 条')
+  if(x.completion==='registered_project_agenda_review'||x.completion==='registered_personal_project_review'){
+   put(box,'h3','本次实际日程观察');
+   function taskSource(ul,t){
+    const n=put(ul,'li',t.id+'号待办 · '+t.title+' · '+new Date(Date.parse(t.due)+8*3600000).toISOString().slice(0,16).replace('T',' ')+' 北京时间 ');
+    const a=put(n,'a','去主页核对当前待办');a.href='/#task-'+t.id
+   }
+   for(const ob of x.observations){
+    if(ob.tool==='tasks.list'){
+     const ul=put(box,'ul','');if(!ob.data.items.length)put(ul,'li','所选范围无已登记未到期提醒。');
+     for(const t of ob.data.items)taskSource(ul,t);
+    }
+    if(ob.tool==='tasks.conflicts'){
+     put(box,'p',ob.data.text);
+     if(ob.data.sources?.length){
+      const ul=put(box,'ul','');for(const t of ob.data.sources)taskSource(ul,t);
+      if(ob.data.sourceCount>ob.data.sources.length)put(box,'p','同组仅展示前 '+ob.data.sources.length+' 项。')
+     }
+    }
+   }
+   put(box,'p','本次复盘未联网，未使用外部搜索结果，可信外部引用 0 条。');
+   put(box,'h3','有限复盘建议');
+   for(const n of x.reviewNotes||[]){const p=put(box,'p',n.text+' ');for(const key of n.refs||[])link(p,key,'查看对应记录 ');for(const id of n.memoryRefs||[]){const a=put(p,'a','查看确认记忆 ');a.href='#memory-source-'+id}}
+   if(x.experience){
+    put(box,'h3','本次流程经验参考');
+    put(box,'p',x.experience.note);
+    if(x.experience.state==='considered')put(box,'p','经验 #'+x.experience.id+' · '+x.experience.label+
+      ' · '+(x.experience.match==='exact'?'相同目标':'相似目标主题')+' · 来源任务 '+x.experience.sourceRequest+' · '+x.experience.sourceTime)
+   }
+   put(box,'p','实际工具顺序：'+x.observedTools.join(' → '));
+   for(const e of x.toolErrors||[])put(box,'p','本次 '+e.tool+' 未取得完整证据，已尝试其他只读工具；不补造结果。');
+   if(x.feedbackToken)feedbackForm(box,t.s,x)
+
+  }
+ }catch(_){if(rev===gen)clear('未收到只读结果。')}
+}
+// Only an actual completed host response provides a signed, short-lived feedback receipt.
+const experienceLabels={'tasks.list':'优先查看所选日程待办列表','tasks.conflicts':'优先核对所选日程同分钟冲突'};
+let experienceSeq=0;
+async function expAction(s,action,extra={}){
+ const response=await fetch('/api/experiences',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({session:s,action,...extra})});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'反馈操作未完成');return data;
+}
+function ratingSelect(parent,value=''){
+ const select=put(parent,'select','');select.setAttribute('aria-label','用户评价');
+ for(const [key,label] of [['','请选择评价'],['correct','正确'],['incorrect','不正确']]){
+  const o=put(select,'option',label);o.value=key
+ }
+ select.value=value;return select
+}
+function reasonInput(parent,value=''){
+ const input=put(parent,'textarea','');input.maxLength=160;input.rows=2;
+ input.placeholder='说明原因（1–160字）';input.setAttribute('aria-label','反馈原因');input.value=value;return input
+}
+function feedbackForm(box,s,result){
+ const form=put(box,'section','');form.id='experience-feedback';
+ put(form,'h3','评价本次结果');
+ put(form,'p','系统已交付只读结果。实际成功观察：'+result.observedTools.join(' → ')+'；未取得：'+
+  ((result.toolErrors||[]).map(e=>e.tool).join('、')||'无记录')+'。以下是你的评价，不改变既有结果。');
+ const rating=ratingSelect(form),reason=reasonInput(form),save=put(form,'button','保存本人反馈'),status=put(form,'p','');
+ status.setAttribute('role','status');
+ save.onclick=async()=>{
+  if(s!==owner()||!rating.value||!reason.value.trim()){status.textContent='请选择评价并填写原因。';return}
+  save.disabled=true;
+  try{
+   await expAction(s,'save',{token:result.feedbackToken,rating:rating.value,reason:reason.value});
+   if(s!==owner())return;
+   status.textContent='已保存反馈，尚未启用任何经验。可在下方单独确认。';
+   rating.disabled=reason.disabled=true;
+   $('experience-manager').open=true;loadExperience();
+  }catch(e){if(s===owner()){save.disabled=false;status.textContent=e.message}}
+ }
+}
+async function loadExperience(){
+ const s=owner(),rev=++experienceSeq,list=$('experience-list'),status=$('experience-status');
+ list.replaceChildren();if(!s){status.textContent='请先选择会话。';return}
+ try{
+  const data=await expAction(s,'list');if(rev!==experienceSeq||s!==owner())return;
+  status.textContent=data.items.length?'反馈与流程经验 · '+data.items.length+' 条':'尚无本人反馈。';
+  for(const item of data.items){
+   const row=put(list,'section','');row.className='experience-row';row.id='experience-'+item.id;
+   put(row,'h4','反馈 #'+item.id+' · '+(item.rating==='correct'?'本人认为正确':'本人认为不正确'));
+   put(row,'p','来源任务 '+item.request_id+' · '+item.completed_at+' · '+item.scope+
+       ' · 系统状态：'+(item.result_state==='read_only_completed'?'实际交付只读结果':item.result_state));
+   put(row,'p','成功观察：'+item.tools.join(' → ')+'；未取得：'+(item.tool_errors.map(e=>e.tool+' '+e.state).join('、')||'无记录'));
+   put(row,'p','本人反馈原因：'+item.reason);
+   put(row,'p',(item.active?'经验已启用：'+experienceLabels[item.preferred_tool]:'经验未启用或已撤销')+
+      (item.eligible?'':'（当前会话未授权或项目登记来源已改变，本次不可使用）'));
+   const choice=put(row,'select','');choice.setAttribute('aria-label','选择只读经验');
+   for(const [key,label] of Object.entries(experienceLabels)){const o=put(choice,'option',label);o.value=key}
+   if(item.preferred_tool)choice.value=item.preferred_tool;
+   const apply=put(row,'button','确认启用所选流程经验'),stop=put(row,'button','撤回经验');
+   stop.className='quiet';stop.disabled=!item.active;apply.disabled=!item.eligible;
+   const rating=ratingSelect(row,item.rating),reason=reasonInput(row,item.reason);
+   const amend=put(row,'button','更正反馈（停用旧经验）'),remove=put(row,'button','删除反馈与经验');
+   remove.className='quiet';amend.className='quiet';
+   async function change(action,extra={}){
+    if(s!==owner())return;for(const control of row.querySelectorAll('button,textarea,select'))control.disabled=true;
+    try{
+     await expAction(s,action,{id:item.id,version:item.version,...extra});
+     if(s===owner())loadExperience()
+    }catch(e){if(s===owner()){await loadExperience();status.textContent=e.message}}
+   }
+   apply.onclick=()=>change('activate',{tool:choice.value});
+   stop.onclick=()=>change('revoke');
+   amend.onclick=()=>change('correct',{rating:rating.value,reason:reason.value});
+   remove.onclick=()=>{if(confirm('删除这条反馈与经验？原任务结果不改变。'))change('delete')};
+  }
+ }catch(e){if(rev===experienceSeq&&s===owner())status.textContent=e.message}
+}
+$('experience-refresh').onclick=loadExperience;loadExperience();
+$('project-cancel').onclick=()=>{const t=ticket;clear('已取消本次展示。');$('project-review-experience').checked=false;if(t)post(t.s,'revoke',t.id).catch(()=>{})}
+window.addEventListener('storage',e=>{if(e.key==='eva.activeSession'||e.key===null){$('project-cancel').click();$('project-review-memory').checked=false;$('project-review-experience').checked=false;clearLaunch();showOwner();loadRegistry();
+if(location.hash==='#today-review'&&!$('project-review-question').value.trim()){
+ $('project-review-question').value='结合当前已选择登记项目与今天剩余待办，核对需要确认的事项。'
+ $('project-review-scope').value='今天';$('project-review-memory').checked=false;$('project-review-experience').checked=false
+ $('review-launch-panel').hidden=false;$('review-launch-status').textContent='来自今日关注，仅填写只读复盘目标。请核对当前项目选择，尚未读取原文；必须独立预览并确认。'
+}
+loadExperience()}});
+
+
+}

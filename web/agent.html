@@ -1,8 +1,60 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>本机 Agent · EVA</title><link rel="stylesheet" href="/style.css"><script src="/agent.js" defer></script></head>
+<title>本机 Agent · EVA</title><link rel="stylesheet" href="/style.css"><script src="/agent.js" defer></script><script src="/project-preview.js" defer></script></head>
 <body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
+<section class="panel" aria-labelledby="flow-title">
+<h2 id="flow-title">跨工具任务 · PolyStrata</h2>
+<label for="flow-mode">任务范围</label>
+<select id="flow-mode">
+<option value="weekend">核对发布和硬件，安排周末测试</option>
+<option value="compare">仅比较版本与硬件</option>
+<option value="release">仅查询最新发布</option>
+<option value="hardware">仅查看本机配置</option>
+</select>
+<p id="flow-scope"></p>
+<button id="flow-run">确认范围并运行</button>
+<button id="flow-cancel" class="quiet" hidden>取消任务</button>
+<p role="status" id="flow-state"></p>
+<div id="flow-output"></div>
+<button id="flow-save" hidden>确认创建一条提醒</button>
+</section>
+<section class="panel" aria-labelledby="project-title">
+<h2 id="project-title">项目复盘 · 只读</h2>
+<p>需先在主页选择已授权、由宿主登记的项目。摘要来自登记原文，冲突需人工核对；不修改记录。</p>
+<p id="project-owner" class="muted"></p><a href="/#assistant">返回主页选择对话与授权</a>
+<p class="muted">项目目录由本机可信登记入口明确授权；此处只选择已登记项目，不接受任意路径。出处锚点仅定位本次已读快照。</p>
+<label for="project-picker">已登记项目</label><select id="project-picker"></select>
+<button id="project-select" type="button">选择项目</button>
+<button id="project-refresh" type="button">后台重索引</button>
+<button id="project-remove" class="quiet" type="button">撤回授权并删除索引</button>
+<p id="index-job-status" role="status">请先选择本会话已登记项目。</p><button id="index-job-cancel" type="button" class="quiet" hidden>取消后台重索引</button>
+<p id="project-registry-status" role="status"></p><details><summary>本机目录登记（仅可信宿主操作）</summary><p>登记会话码：<code id="project-registration-code"></code>。在本机使用登记程序明确确认目录，再返回此页刷新选择。此操作不由模型调用。</p></details>
+<button id="project-read">预览登记项目</button>
+<div class="panel"><h3>登记项目知识库 · 关键词检索</h3>
+<p>仅本机顶层已登记 UTF8 TXT/Markdown 行与静态 DOCX 正文段落。关键词同段全部匹配，非向量/混合检索；不读PDF、旧Word或含宏文档，不打开外部链接。旧登记需显式重新索引。</p>
+<p>单张明确授权的非敏感 PNG 可由本机 Windows OCR 读取；查看机器识别原文和像素定位，不等同人工确认，不自动读取其他图片。</p>
+<p>单个明确授权的静态PDF可选有限页（最多3页）离线渲染并OCR，展示真实页码/像素坐标和未经人工确认的文字；未知或交互型PDF不自动处理。</p>
+<label for="kb-query">关键词（1–6词，空格分隔）</label><input id="kb-query" maxlength="80" placeholder="例如：预算 复盘">
+<button id="kb-search" type="button">预览本次本地检索</button></div>
+<div class="panel" id="today-review"><h3>结合项目与日程 · 动态复盘</h3>
+<div id="review-launch-panel" hidden><p id="review-launch-status" role="status"></p><ul id="review-launch-sources"></ul></div>
+<label for="project-review-question">本次具体目标</label><textarea id="project-review-question" maxlength="360" rows="2" placeholder="结合项目当前问题与所选日程，给我下一步建议"></textarea>
+<label for="project-review-scope">只读日程范围</label><select id="project-review-scope"><option>今天</option><option>明天</option><option value="未来7天">未来7个自然日（含今天）</option></select>
+<p class="muted">模型按实际观察选择登记摘要、原记录、待办或冲突工具；至少核对项目与日程两类证据，不联网、不创建或改期。</p>
+<label><input type="checkbox" id="project-review-memory"> 本次同时使用与目标相关、已由本人确认的长期记忆（另行确认，最多3条）</label>
+<p class="muted">默认不读取记忆。开启后仅使用当前有效的确认记录，不使用未确认推测；结果保留来源，可到主页纠正或删除。</p>
+<label><input type="checkbox" id="project-review-experience"> 本次参考同项目、同类目标的本人已确认流程经验（最多一条）</label>
+<p class="muted">经验只是只读工具的优先建议，不能替代本次证据、扩大权限或自动执行。</p>
+<button id="report-draft" type="button">预览项目周报草稿（未来7天）</button>
+<p class="muted">周报仅依据已登记原记录及待办。无需保存目录也可只读预览；实际保存须由宿主配置获准专用目录后另行确认。</p>
+<button id="project-review" type="button">预览本次动态复盘范围</button></div>
+<button id="project-confirm" hidden>同意仅本次读取原记录</button> <button id="project-cancel" hidden>取消</button>
+<p id="project-status" role="status"></p><div id="project-results"></div>
+<details id="experience-manager"><summary>任务反馈与本人确认的流程经验</summary>
+<p>反馈是你对本次结果的评价，不是系统完成证明。只有你另行确认启用的流程经验才可在同一项目、同类目标与时间范围内参考。</p>
+<button id="experience-refresh" class="quiet" type="button">刷新反馈与经验</button><p id="experience-status" role="status"></p><div id="experience-list"></div></details>
+</section>
 <section class="panel" aria-labelledby="web-title">
 <h2 id="web-title">联网查资料</h2>
 <label for="engine">搜索站点</label>

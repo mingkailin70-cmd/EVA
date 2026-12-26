@@ -10,6 +10,12 @@ def initialize(db):
       session TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS context_expiry(
       session TEXT PRIMARY KEY, expires TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS memory_acl_epoch(session TEXT PRIMARY KEY,rev INTEGER NOT NULL);
+ INSERT OR IGNORE INTO memory_acl_epoch SELECT session,1 FROM memory_access;
+ CREATE TRIGGER IF NOT EXISTS memory_acl_added AFTER INSERT ON memory_access
+ BEGIN INSERT INTO memory_acl_epoch VALUES(NEW.session,1) ON CONFLICT(session) DO UPDATE SET rev=rev+1; END;
+ CREATE TRIGGER IF NOT EXISTS memory_acl_removed AFTER DELETE ON memory_access
+ BEGIN INSERT INTO memory_acl_epoch VALUES(OLD.session,1) ON CONFLICT(session) DO UPDATE SET rev=rev+1; END;
     CREATE TRIGGER IF NOT EXISTS forget_context AFTER DELETE ON memory_access BEGIN
       INSERT OR REPLACE INTO history_floor SELECT OLD.session,coalesce(max(id),0)
         FROM messages WHERE session=OLD.session;
@@ -92,8 +98,9 @@ def epoch(db, session):
       EXISTS(SELECT 1 FROM memory_access WHERE session=?),
       (SELECT expires FROM working_notes WHERE session=?),
       (SELECT body FROM working_notes WHERE session=?),
-      (SELECT last_id FROM history_floor WHERE session=?)""",
-            (session, session, session, session),
+      (SELECT last_id FROM history_floor WHERE session=?),
+      coalesce((SELECT rev FROM memory_acl_epoch WHERE session=?),0)""",
+            (session, session, session, session, session),
         ).fetchone()
     )
 

@@ -1,6 +1,5 @@
 """公开检索只展示发现链接，原文核对单列。"""
 import base64
-import hashlib
 import http.client
 import re
 import ssl
@@ -9,6 +8,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
 from research import network
+import source_receipt as provenance
 
 ENGINES = {
     "百度": "https://www.baidu.com/s?wd=",
@@ -53,12 +53,17 @@ def fetch(url,route,guard,events):
         raise ValueError("不支持该站点")
     start=time.monotonic()
     guard()
-    c=http.client.HTTPSConnection("127.0.0.1",route[0],timeout=7,context=ssl.create_default_context())
+    ctx=ssl.create_default_context()
+    if not ctx.check_hostname or ctx.verify_mode!=ssl.CERT_REQUIRED:
+        raise OSError("TLS validation unavailable")
+    c=http.client.HTTPSConnection("127.0.0.1",route[0],timeout=7,context=ctx)
     c.set_tunnel(u.netloc,443)
     try:
         c.connect()
         guard()
         tls=c.sock.version()
+        cert=c.sock.getpeercert(binary_form=True)
+        if not cert:raise OSError("missing TLS peer certificate")
         target=urlunsplit(("","",u.path or "/",u.query,""))
         c.request("GET",target,headers={"User-Agent":"EVA-local/1.8","Accept-Encoding":"identity"})
         res=c.getresponse()
@@ -70,8 +75,9 @@ def fetch(url,route,guard,events):
         guard()
         if len(raw)>3500000:
             raise OSError("页面超过读取上限")
-        events.append(dict(host=u.netloc,tls=tls,ms=round((time.monotonic()-start)*1000),
-                           digest=hashlib.sha256(raw).hexdigest()))
+        ev=provenance.event(url,raw,tls,cert,round((time.monotonic()-start)*1000))
+        ev["host"]=u.netloc
+        events.append(ev)
         charset=res.headers.get_content_charset() or "utf-8"
         return raw.decode(charset if charset in ("utf-8","gbk","gb2312","gb18030") else "utf-8","replace")
     finally:
@@ -161,12 +167,19 @@ class Article(HTMLParser):
 
 def find(query, engine, route, guard, events):
     page=SearchPage()
-    html=fetch(ENGINES[engine]+quote(query,safe=""),route,guard,events)
+    expected=ENGINES[engine]+quote(query,safe="")
+    before=len(events)
+    html=fetch(expected,route,guard,events)
+    if len(events)==before+1:
+        events[-1]["phase"]="search"
+    observed=events[-1] if len(events)==before+1 and provenance.valid(events[-1],expected,"search") else None
     if engine=="百度" and re.search(r"<title[^>]*>[^<]*(安全验证|验证码)",html):
         raise ValueError("百度要求验证，已停止百度请求")
     page.feed(html)
     return [dict(id=i,title=title,url=url,host=urlsplit(url).hostname,
-                 readable=readable(urlsplit(url).hostname) and urlsplit(url).hostname!="www.baidu.com" and url.isascii() and not urlsplit(url).query)
+                 search_event=before if observed else None,
+                 search_sha256=observed["digest"] if observed else None,
+                 readable=bool(observed) and readable(urlsplit(url).hostname) and urlsplit(url).hostname!="www.baidu.com" and url.isascii() and not urlsplit(url).query)
             for i,(url,title) in enumerate(page.hits.items(),1)]
 
 
@@ -174,7 +187,14 @@ def inspect_hit(hit, query, route, guard, events, views=None):
     if not hit["readable"]:
         return None
     article=Article()
+    before=len(events)
     html=fetch(hit["url"],route,guard,events)
+    if len(events)!=before+1:
+        return None
+    events[-1]["phase"]="article"
+    if not provenance.valid(events[-1],hit["url"],"article"):
+        return None
+    events[-1]["source_id"]=hit["id"]
     article.feed(html)
     title=next((line[:180] for tag,line in article.blocks if tag=="title"),"")
     if not title or any(x in title.casefold() for x in ("captcha","access denied","人机验证","just a moment","安全验证","百度验证","登录","sign in")):
@@ -182,7 +202,6 @@ def inspect_hit(hit, query, route, guard, events, views=None):
     if views is not None:
         views.append((hit,html))
     events[-1]["page_title"]=title
-    events[-1]["url"]=hit["url"]
     # 只回传原文中同时含全部主题词的连续文字，不把检索摘要当正文。
     terms = re.findall(r"\w+",query.casefold())
     excerpts=[]
@@ -197,14 +216,4 @@ def inspect_hit(hit, query, route, guard, events, views=None):
                 break
         if len(excerpts)==4:
             break
-    if excerpts and terms and all(t in title.casefold() for t in terms):
-        # 标题匹配时附开篇定义，仍保留包含检索词的正文段。
-        intro=[]
-        for tag,line in article.blocks:
-            if tag in ("h1","p") and len(line)<=440:
-                intro.append(line)
-                if sum(map(len,intro))>=160:
-                    break
-        if intro:
-            excerpts.insert(1,"\n".join(intro)[:480])
     return excerpts

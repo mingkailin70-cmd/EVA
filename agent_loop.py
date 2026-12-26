@@ -12,7 +12,11 @@ from datetime import datetime
 from types import MappingProxyType
 
 from date_scope import clarification
-from tool_policy import permitted, TOOLS
+from tool_policy import permitted, TOOLS, PROJECT_TOOLS, KB_TOOLS
+import project_port as pp
+import life
+import experience
+import project_documents as documents
 from eva_queue import Busy
 from task_loop import BJ, UTC, TaskLoop, inspect, inspect_rows, pending_rows
 
@@ -125,8 +129,16 @@ class ToolRegistry:
         # 两份只读结果来自一条有界 SQL。同一时点，不在模型等待期间持有连接。
         with closing(self._connect()) as db:
             rows = pending_rows(db, scope, self._now(), 501)
-        return {"tasks.list": self._list_view(rows),
-                "tasks.conflicts": self._conflict_view(*inspect_rows(rows, scope))}
+        view, move = inspect_rows(rows, scope)
+        model, display = self._conflict_view(view, move)
+        # Only the separately authorized project-review display gets the actual earliest group.
+        # Use the same bounded SQL rows and same minute comparison as inspect_rows.
+        marker=next((row["due"][:16] for row in rows if row["id"]==view.get("taskId")),None)
+        if marker is not None:
+            group=[row for row in rows if row["due"][:16]==marker]
+            display["sourceCount"]=len(group)
+            display["sources"]=[{"id":row["id"],"title":row["content"],"due":row["due"]} for row in group[:3]]
+        return {"tasks.list": self._list_view(rows),"tasks.conflicts": (model,display)}
 
     def _preview(self, session, scope):
         # P1 事务实现仍负责过期、重新算空位、条件更新、一次性 token 及提交后读回。
@@ -135,7 +147,9 @@ class ToolRegistry:
 
 
 class AgentLoop:
-    def __init__(self, connect, planner, *, clock=time.monotonic, now=lambda: datetime.now(UTC)):
+    def __init__(self, connect, planner, *, clock=time.monotonic, now=lambda: datetime.now(UTC), goal_grant=None):
+        self._goal_grant=goal_grant
+        self._connect=connect
         self._clock, self._planner = clock, planner
         self._tasks = TaskLoop(connect, clock=clock, now=now)
         self._tools = ToolRegistry(self._tasks, connect, now)
@@ -168,11 +182,24 @@ class AgentLoop:
 
     def run(self, session, request_id, question, mode, scope, goal="planner"):
         self._check_identity(session, request_id)
+        personal=goal==pp.PERSONAL_REVIEW_GOAL
+        report=goal==pp.REPORT_GOAL
+        review=goal in pp.REVIEW_GOALS
+        kb=goal==pp.KB_GOAL
+        project=goal in (pp.GOAL,pp.KB_GOAL)+pp.REVIEW_GOALS
+        if kb:
+            try:documents.terms(question)
+            except documents.ParseRefused:return {"state":"rejected","observations":[],"writes":0},422
+        if project and not (self._goal_grant and mode=="inspect" and
+                            ((review and scope in SCOPES and type(question) is str and 1<=len(question.strip())<=360)
+                             or (kb and scope==pp.SCOPE)
+                             or (not review and not kb and scope==pp.SCOPE and question==pp.QUESTION))):
+            return {"state":"not_authorized","observations":[],"writes":0},403
         if (type(question) is not str or not 1 <= len(question.strip()) <= 360
-                or mode not in MODES or scope not in SCOPES or goal not in GOALS
+                or mode not in MODES or (not project and (scope not in SCOPES or goal not in GOALS))
                 or (goal == "agenda-read" and mode != "inspect")):
             raise ValueError("request")
-        issue = clarification(question, scope)
+        issue = None if project and not review else clarification(question, scope)
         if issue:
             reason, note = issue
             return {"state": "clarification_required", "reason": reason, "note": note,
@@ -198,22 +225,102 @@ class AgentLoop:
         catalog = self._tools.catalog(mode)
         if required:
             catalog = {name: catalog[name] for name in required}
+        if project:
+            required=(pp.KB_SEARCH,) if kb else (pp.SUMMARY,pp.PREVIEW) if not review else ()
+            project_catalog={k:[] for k in permitted("project_kb" if kb else "project",memory=True,
+                                                     catalog=KB_TOOLS if kb else PROJECT_TOOLS)}
+            catalog=project_catalog.copy()
+            if review:
+                agenda={}
+                catalog.update({k:v for k,v in self._tools.catalog("inspect").items() if k in AGENDA_READ})
+                if personal and "memory.recall" in permitted("workspace",memory=True):catalog["memory.recall"]=[]
         retry = True
+        tool_errors=[]
+        selected=set()
+        repeat_feedback=None
+        experience_hint,experience_display=None,None
+        steps=6 if personal else (5 if review else MAX_STEPS)
 
         def active():
             if stop.is_set() or self._clock() >= deadline:
                 raise Ended()
 
         def finish(status, code=200, **kv):
-            return {"state": status, "observations": trail, "writes": 0, **kv}, code
+            return {"state": status, "observations": [] if project and status!="read_only" else trail, "writes": 0, **kv}, code
+
+        def review_ready():
+            return pp.SUMMARY in observations and pp.PREVIEW in observations and ("tasks.list" in observations if report else any(k in observations for k in AGENDA_READ)) and (not personal or "memory.recall" in observations)
+
+        def review_result():
+            # No model-written fact or reminder. Notes cite actual observations and retain gaps.
+            pdata=next(x["data"] for x in trail if x["tool"]==pp.PREVIEW)
+            notes=[]
+            if personal:
+                md=next(x["data"] for x in trail if x["tool"]=="memory.recall")
+                if md["items"]:
+                    notes.append({"text":"参考本次检索到的本人已确认相关记忆；它是偏好或约束，不代替项目和日程证据。",
+                                  "memoryRefs":[x["id"] for x in md["items"]]})
+                else:notes.append({"text":"本次没有匹配且有确认来源的记忆；以下建议不推断偏好。","memoryRefs":[]})
+            if pdata["conflicts"]:
+                notes.append({"text":"先核对尚未解决的项目分歧；不要把任一说法当成结论。",
+                              "refs":list(dict.fromkeys(ref for c in pdata["conflicts"] for ref in c["refs"]))})
+            else:notes.append({"text":"复查已登记事件和决策；未登记事项不作结论。","refs":pdata["summaries"]})
+            if "tasks.list" in observations:
+                notes.append({"text":"以所选日期范围内已登记提醒为依据安排复盘；未核实真实空闲。","tool":"tasks.list"})
+            if "tasks.conflicts" in observations:
+                notes.append({"text":"先核对已登记提醒的同一分钟冲突；不能据此证明实际时间不重叠。","tool":"tasks.conflicts"})
+            return finish("read_only",completion=("registered_project_weekly_report" if report else "registered_personal_project_review" if personal else "registered_project_agenda_review"),
+                          **({"experience":experience_display or {"state":"none","note":"无匹配的已确认流程经验。"}}
+                             if binding.use_experience else {}),
+                          observedTools=[x["tool"] for x in trail],toolErrors=tool_errors.copy(),reviewNotes=notes,
+                          note="按实际观察形成只读复盘建议；未核实真实空闲，未修改记录。")
 
         try:
+            port=None
+            if project:
+                guard=self._goal_grant(session,request_id)
+                with guard() as binding:
+                    active()
+                    if not isinstance(binding,pp.Binding) or (binding.goal,binding.question,binding.scope)!=(goal,question.strip(),scope):
+                        raise PermissionError()
+                port=pp.ProjectPort(binding,guard)
+                if review and binding.use_experience:
+                    with closing(self._connect()) as db:
+                        db.execute("PRAGMA query_only=ON")
+                        db.execute("BEGIN")
+                        experience_hint,experience_display=experience.recall(db,session,binding)
+                    with guard():active()
             result = None
-            for _ in range(MAX_STEPS):
+            for _ in range(steps):
                 active()
-                raw = self._planner({"question": question.strip(), "scope": scope, "mode": mode,
-                                      "tools": catalog, "requiredObservations": list(required), "stepsLeft": MAX_STEPS - _,
-                                      "observations": observations.copy(), "correctJson": not retry}, stop)
+                if project:
+                    with guard():active()
+                frame={"question":question.strip(),"scope":scope,"mode":mode,
+                       "tools":{k:v for k,v in catalog.items() if k not in selected} if review else catalog.copy(),
+                       "requiredObservations":list(required),"stepsLeft":steps-_,
+                       "observations":observations.copy(),"correctJson":not retry}
+                if review:
+                    frame["reviewConstraints"]={"need":(["memory.recall"] if personal else [])+[pp.SUMMARY,pp.PREVIEW],"oneOf":list(AGENDA_READ),
+                                                "dependency":{pp.PREVIEW:[pp.SUMMARY]},
+                                                "toolErrors":tool_errors.copy(),"noWrites":True}
+                    if report:
+                        frame["reviewConstraints"]["need"].append("tasks.list")
+                        frame["reviewConstraints"]["oneOf"]=["tasks.list"]
+                    needed=frame["reviewConstraints"]["need"]
+                    frame["reviewProgress"]={
+                        "completed":list(observations),
+                        "failed":[e["tool"] for e in tool_errors],
+                        "remaining":list(frame["tools"]),
+                        "missingRequired":[k for k in needed if k not in observations],
+                        "missingOneOf":not any(k in observations for k in AGENDA_READ),
+                        "canFinish":review_ready(),
+                        "finishResponse":{"finish":True} if review_ready() else None,
+                    }
+                    if repeat_feedback is not None:
+                        frame["reviewProgress"]["correction"]=repeat_feedback.copy()
+                if experience_hint and experience_hint["preferredTool"] in frame["tools"]:
+                    frame["experienceHint"]=experience_hint
+                raw=self._planner(frame,stop)
                 active()
                 try:
                     call = parse_step(raw)
@@ -223,6 +330,9 @@ class AgentLoop:
                         continue
                     raise Rejected("invalid_planner_output") from None
                 if call is None:
+                    if review:
+                        if not review_ready():raise Rejected("review_evidence_missing")
+                        result=review_result();break
                     if required and not all(name in observations for name in required):
                         raise Rejected("required_observations_missing")
                     if not any(name.startswith("tasks.") for name in observations):
@@ -232,6 +342,66 @@ class AgentLoop:
                 name, args = call
                 if name not in catalog:
                     raise Rejected("tool_not_allowed")
+                if review:
+                    if name in selected:
+                        # Validate the exact same authorized argument contract even for a
+                        # duplicate: never silently discard altered scope or extra fields.
+                        if set(args)!=set(catalog[name]) or ("scope" in args and args["scope"]!=scope):
+                            raise Rejected("arguments_outside_user_scope")
+                        if name not in observations or not review_ready() or repeat_feedback is not None:
+                            raise Rejected("repeated_tool_call")
+                        # One bounded correction within the existing step/time budget.
+                        # No second dispatch, fabricated result, or automatic finish.
+                        repeat_feedback={"code":"already_completed","tool":name,"executedAgain":False,
+                                         "expected":{"finish":True}}
+                        continue
+                    selected.add(name)
+                    with guard():active()
+                    if personal and name=="memory.recall":
+                        if args:raise Rejected("memory_scope")
+                        with closing(self._connect()) as db:
+                            db.execute("PRAGMA query_only=ON")
+                            db.execute("BEGIN")
+                            ob,display=life.confirmed_recall(db,session,question)
+                    elif name in project_catalog:
+                        if args or (name==pp.PREVIEW and pp.SUMMARY not in observations):raise Rejected("project_contract")
+                        try:ob,display=port.call(name,args)
+                        except ValueError:raise Rejected("project_source_or_order") from None
+                    else:
+                        try:ob,display=self._tools.call(session,"inspect",scope,name,args,observations,agenda)
+                        except (sqlite3.OperationalError,OSError):
+                            # One read-only alternative; no hidden replay and no raw exception sent to model.
+                            if tool_errors or any(k in observations for k in AGENDA_READ):raise
+                            tool_errors.append({"tool":name,"state":"read_unavailable"})
+                            catalog.pop(name)
+                            with guard():active()
+                            continue
+                        if ob.get("truncated") is True or ob.get("coverageComplete") is False:
+                            if tool_errors or any(k in observations for k in AGENDA_READ):raise Rejected("agenda_coverage_incomplete")
+                            tool_errors.append({"tool":name,"state":"coverage_incomplete"});catalog.pop(name)
+                            with guard():active()
+                            continue
+                    with guard():active()
+                    observations[name]=ob;trail.append({"tool":name,"data":display})
+                    if review_ready() and (_==steps-1 or set(catalog)<=selected):
+                        result=review_result();break
+                    continue
+                if project:
+                    if name!=required[len(observations)] or args:raise Rejected("project_contract")
+                    with guard():active()
+                    try:ob,display=port.call(name,args)
+                    except ValueError:raise Rejected("project_source_or_order") from None
+                    with guard():active()
+                    observations[name]=ob
+                    trail.append({"tool":name,"data":display})
+                    if name==pp.KB_SEARCH:
+                        result=finish("read_only",completion="registered_project_kb_search",
+                                      note="仅返回本次登记版本的词法匹配段落，不将文件陈述当成事实。")
+                        break
+                    if name==pp.PREVIEW:
+                        result=finish("read_only",completion="registered_project_preview",note="按原记录展示，未解决的分歧不作结论。")
+                        break
+                    continue
                 ob, display = self._tools.call(session, mode, scope, name, args, observations, agenda)
                 observations[name] = ob
                 if name == "tasks.preview_reschedule":
@@ -255,6 +425,10 @@ class AgentLoop:
             # 与停止请求串行：成功交付后，停止不会谎称没发出预览。
             with self._lock:
                 active()
+                if project:
+                    with guard():
+                        port.check_rows()
+                        active()
                 self._active.pop(key)
                 self._remember(key)
             return result
@@ -264,12 +438,17 @@ class AgentLoop:
             late = self._clock() >= deadline
             return finish("deadline" if late else "cancelled", 408 if late else 200, note="规划结束，未修改本机记录。")
         except Rejected as exc:
-            return finish("rejected", 422, reason=str(exc), note="超出允许范围，已停止；未写入。")
-        except (sqlite3.Error, OSError, Busy, RuntimeError, ValueError):
+            note="项目来源已变化或不符合登记范围，请核对并重新索引。" if project and str(exc)=="project_source_or_order" else "超出允许范围，已停止；未写入。"
+            return finish("rejected", 422, reason=str(exc), note=note)
+        except (sqlite3.Error, OSError, Busy, RuntimeError, ValueError) as exc:
+            if project and isinstance(exc,PermissionError):
+                return finish("not_delivered",409,note="项目授权或版本已变化，未展示。")
             # 取消后，底层单模型协议可能报告空输出或已中断，不把已取消误报成故障。
             if stop.is_set() or self._clock() >= deadline:
                 late = self._clock() >= deadline
                 return finish("deadline" if late else "cancelled", 408 if late else 200, note="规划结束，未修改本机记录。")
+            if review and tool_errors:
+                return finish("unavailable",503,note="日程读取未取得完整组合证据，已停止；没有补造结果或写入。",toolErrors=tool_errors.copy())
             return finish("unavailable", 503, note="本机推理或读取失败，已停止；没有自动重试或写入。")
         finally:
             timer.cancel()

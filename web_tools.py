@@ -7,6 +7,8 @@ import time
 
 import note_window
 import public_web as web
+import source_receipt as provenance
+from urllib.parse import quote
 
 _lock=threading.Lock()
 _jobs={}
@@ -149,6 +151,7 @@ def _research(ticket,route,guard,infer,vision,owner):
     import subprocess
     query=ticket["query"]
     events,trace,hits,views,evidence,notices=[],[],[],[],[],[]
+    selected_engine=None
     for engine in ticket["engine"].split(" + "):
         guard()
         trace.append("web.search")
@@ -158,6 +161,7 @@ def _research(ticket,route,guard,infer,vision,owner):
             guard()
             notices.append(str(exc) if isinstance(exc,ValueError) else engine+" 暂不可用")
         if hits:
+            selected_engine=engine
             break
     choices=[h for h in hits if h["readable"]]
     if choices:
@@ -186,6 +190,7 @@ def _research(ticket,route,guard,infer,vision,owner):
         seen.add(org)
         guard()
         trace.append("web.read")
+        before=len(events)
         try:
             parts=web.inspect_hit(hit,query,route,guard,events,views)
         except (OSError,web.http.client.HTTPException):
@@ -194,14 +199,29 @@ def _research(ticket,route,guard,infer,vision,owner):
         trace.append("source.check")
         if parts:
             text="\n".join(parts[:2])
-            if not any(e["text"]==text for e in evidence):
+            idx=hit.get("search_event")
+            receipt=None
+            if (type(idx) is int and 0<=idx<before and len(events)==before+1
+                    and events[idx].get("digest")==hit.get("search_sha256")
+                    and events[-1].get("source_id")==hit["id"]
+                    and selected_engine in web.ENGINES
+                    and web.normalized(hit["url"])==hit["url"]):
+                receipt=provenance.receipt(ticket["id"],hit["id"],hit["url"],text,events[idx],events[-1],
+                    expected_search=web.ENGINES[selected_engine]+quote(query,safe=""),
+                    expected_article=hit["url"])
+            if receipt and not any(e["text"]==text for e in evidence):
                 evidence.append(dict(id=hit["id"],host=hit["host"],url=hit["url"],text=text,
-                                     sha256=events[-1]["digest"],tls=events[-1]["tls"]))
+                                     sha256=receipt["body_sha256"],tls=receipt["tls"],
+                                     title=events[-1]["page_title"],receipt=receipt))
                 trace.append("source.quote")
+            elif not receipt:
+                notices.append("正文与本次候选的证据链不足；未列入引用。")
         if len(seen)>=4 or len(evidence)==2:
             break
     guard()
     comparison=_compare(infer,query,evidence)
+    if comparison:
+        comparison["trust"]="unverified_comparison"
     if len(evidence)==2:
         trace.append("source.compare")
     observation=None
@@ -215,11 +235,16 @@ def _research(ticket,route,guard,infer,vision,owner):
     lines=[query] if hits else []
     if evidence:
         for e in evidence:
-            lines.extend(["原文摘录",e["text"][:450],e["url"]])
+            rec=e["receipt"]
+            lines.extend([f"候选 {e['id']} · 匹配正文（代理上游未独立核验；非可信引用）",
+                          "正文节选："+e["text"][:450],e["url"],
+                          "响应SHA256 "+rec["body_sha256"],
+                          "节选SHA256 "+provenance.digest(e["text"][:450].encode("utf-8"))])
     elif hits:
-        lines.append("搜索候选，未核实正文")
+        lines.append("搜索候选，未核实正文及代理上游；非可信引用")
         for h in hits[:3]:
             lines.extend([h["title"],h["url"]])
     draft="\n".join(lines)
     return dict(hits=hits,evidence=evidence,events=events,trace=trace,comparison=comparison,
+                sources=[],sourceTrust="unverified_proxy",requestId=ticket.get("id"),
                 observation=observation,notices=notices,draft=draft if len(draft)<1800 else "")

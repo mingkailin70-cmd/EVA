@@ -124,11 +124,11 @@ $('send-web').onclick=async()=>{
     if(rev!==generation)return;
     $('cancel-web').hidden=true;
     $('prepare').disabled=false;
-    $('web-state').textContent=r.evidence.length?'找到匹配原文。核对范围为 HTTPS 站点及原文片段，代理上游地址未独立验证。':
+    $('web-state').textContent=r.evidence.length?'找到匹配正文，均为未核验来源。HTTPS 及响应摘要可追溯，代理上游未独立验证，可信引用 0 条。':
       r.hits.length?'找到搜索结果，缺少支持完整问题的正文依据。':'未取得可用结果，请更换搜索站点。';
     for(const msg of r.notices)put($('evidence'),'p',msg);
     if(r.comparison){
-      put($('evidence'),'p','资料对照 · '+r.comparison.relation+'（来源独立性未核实） · '+r.comparison.fact);
+      put($('evidence'),'p','资料对照建议 · '+r.comparison.relation+'（非已验证事实） · '+r.comparison.fact);
       for(const q of r.comparison.quotes)put($('evidence'),'blockquote',q);
     }else if(r.evidence.length)put($('evidence'),'p',r.evidence.length===1?'仅一份原文':'未证实共同结论');
     if(r.observation)put($('evidence'),'p','本地读图（仅供参考） · '+r.observation.text+' · '+r.observation.url);
@@ -136,14 +136,13 @@ $('send-web').onclick=async()=>{
       const a=put(put($('links'),'li',''),'a',h.title+' · '+h.host);
       a.href=h.url;a.rel='noopener noreferrer';a.target='_blank';
     }
-    const origin=r.events.at(-1);
-    if(origin?.page_title){
-      put($('evidence'),'p','已读取：'+origin.page_title+' · '+origin.host+' · '+origin.tls);
-      put($('evidence'),'small','页面摘要 SHA-256 · '+origin.digest.slice(0,16)+'… · 代理上游地址未独立验证');
-    }
     for(const item of r.evidence){
+      const proof=item.receipt;
+      put($('evidence'),'p','候选 '+item.id+' · '+item.title+' · '+proof.tls+'（未核验）');
+      put($('evidence'),'small','响应版本 SHA-256 '+proof.body_sha256+' · '+proof.observed_at);
+      put($('evidence'),'small','搜索摘要 '+proof.search_sha256+' · 摘录摘要 '+proof.excerpt_sha256);
       put($('evidence'),'blockquote',item.text);
-      const a=put($('evidence'),'a','查看原文 · '+item.host);
+      const a=put($('evidence'),'a','打开未核验原文 · '+item.host);
       a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
     }
     $('draft').textContent=r.draft;
@@ -172,5 +171,72 @@ for(const app of ['Word','Excel']){
       const r=await invokeWeb({action:app,id:webTicket?.id,keep});
       $('note-state').textContent=app+(r.state==='opened'?' 已读回，文档保留。':' 已读回并关闭，未保存。');
     }catch(e){$('note-state').textContent=e.message;}
+  };
+}
+
+{
+  const mode=$('flow-mode'),run=$('flow-run'),cancel=$('flow-cancel'),save=$('flow-save');
+  const state=$('flow-state'),out=$('flow-output');
+  let rev=0,ticket,preview;
+  async function call(body){
+    const data=await post('/api/agent/workflow',body);
+    if(data.error)throw Error(data.error);
+    return data;
+  }
+  function reset(message=''){
+    rev++;
+    if(ticket)call({...ticket,action:'cancel'}).catch(()=>{});
+    ticket=preview=null;
+    save.hidden=cancel.hidden=true;
+    mode.disabled=run.disabled=false;
+    out.replaceChildren();state.textContent=message;
+    $('flow-scope').textContent=[
+      mode.value==='hardware'?'':'通过当前代理访问 GitHub 公开仓库 simplexai-labs/PolyStrata 最新发布。',
+      mode.value==='release'?'':'仅读本机 CPU、内存、NVIDIA 显卡和构建版本，硬件信息不外发。',
+      mode.value==='weekend'?'查看周末待办占用，预览后另行确认写入。':'',
+      '不安装升级。'
+    ].join('');
+  }
+  mode.onchange=()=>reset();
+  cancel.onclick=()=>reset('已取消，已发出的请求无法撤回。');
+  reset();
+  run.onclick=async()=>{
+    reset();
+    const seq=rev;
+    mode.disabled=run.disabled=true;cancel.hidden=false;
+    state.textContent='本地模型正在规划和执行…';
+    try{
+      const t=await call({action:'prepare',mode:mode.value});
+      if(seq!==rev){await call({...t,action:'cancel'});return;}
+      ticket=t;
+      const data=await call({...t,action:'confirm'});
+      if(seq!==rev)return;
+      const r=data.results,s=r['release.latest'],h=r['device.summary'];
+      state.textContent=(data.planner==='model'?'模型规划':'按已确认范围使用默认顺序')+' · '+data.trace.join(' → ');
+      if(s){
+        const a=put(out,'a',s.tag+' · GitHub 发布记录');
+        a.href=s.url;a.target='_blank';a.rel='noopener noreferrer';
+        put(out,'p',s.excerpt);
+        put(out,'small',s.updated+' · '+s.tls+' · 单源，代理上游 IP 未独立核验');
+      }
+      if(h)put(out,'p',[h.cpu,h.ramGiB+' GiB',h.gpu,h.vram,'驱动 '+h.driver,'本机版本 '+h.installed].join(' · '));
+      if(r['release.compare'])put(out,'p',r['release.compare']);
+      preview=r['weekend.preview'];
+      if(preview){
+        put(out,'strong',preview.title+' · '+preview.local+' 北京时间');
+        put(out,'p','按待办时间前后各留一小时。五分钟内可确认，尚未写入。');
+        save.hidden=false;
+      }else{ticket=null;cancel.hidden=true;}
+      mode.disabled=run.disabled=false;
+    }catch(e){if(seq===rev)reset(e.message);}
+  };
+  save.onclick=async()=>{
+    save.hidden=cancel.hidden=true;
+    mode.disabled=run.disabled=true;
+    try{
+      const r=await call({...ticket,action:'commit',preview});
+      state.textContent='已创建并读回提醒 #'+r.entry;
+    }catch(e){state.textContent=e.message+' 请先核对待办。';}
+    finally{ticket=null;mode.disabled=run.disabled=false;}
   };
 }

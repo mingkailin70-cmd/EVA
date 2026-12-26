@@ -44,6 +44,8 @@ def initialize(db):
         CREATE TRIGGER IF NOT EXISTS life_removed AFTER DELETE ON entries
         WHEN OLD.kind='task' BEGIN DELETE FROM task_finished WHERE entry_id=OLD.id; END;
     """)
+    import memory_origin
+    memory_origin.initialize(db)
     profile_local.initialize(db)
 
 
@@ -58,7 +60,7 @@ def allowed(db, session):
     return bool(db.execute("SELECT 1 FROM memory_access WHERE session=?", (session,)).fetchone())
 
 
-def recall(db, session, question):
+def recall(db, session, question, *, topic_filter=None):
     # This gate is checked after queueing, immediately before building model input.
     if not allowed(db,session):
         return []
@@ -67,6 +69,11 @@ def recall(db, session, question):
         terms.update(chunk[i:i+2] for i in range(len(chunk)-1))
     terms -= {'我的','什么','喜欢','今天','明天','一个','可以','帮我','一下','怎么','推荐','还是','告诉','最近','适合','我想','知道','记得'}
     themes=[]
+    requested_labels=set()
+    if re.search("偏好|爱好|口味",question):requested_labels.add("个人偏好")
+    if re.search("约束|预算|限制条件|时间限制|饮食限制",question):requested_labels.add("限制条件")
+    if re.search("个人目标|阶段目标|学习目标|健身目标|求职目标",question):requested_labels.add("当前目标")
+    generic=bool(re.search("查看.*长期记忆|我的长期记忆|有哪些长期记忆",question))
     for group in [('早餐','晚饭','晚餐','午餐','午饭','口味','吃什么','吃点','吃麻辣','火锅','做菜','菜谱','食谱','饮食','忌口','辣','甜食','吃饭'),
                   ('饮料','饮品','喝什么','咖啡','茶','气泡水'),
                   ('健身','锻炼','运动','减脂','增肌','训练','跑步'),
@@ -76,7 +83,7 @@ def recall(db, session, question):
     rows=db.execute("SELECT id,content FROM entries WHERE kind='memory' AND (review_at IS NULL OR review_at>?) ORDER BY id DESC",
                     (datetime.now(UTC).isoformat(),)).fetchall()
     active = profile_local.active_ids(db,session)
-    rows = [row for row in rows if row["id"] in active]
+    rows = [row for row in rows if row["id"] in active and (topic_filter is None or topic_filter(row["content"]))]
     vectors=semantic_local.scores(question,rows)
     ranked=[]
     for row in rows:
@@ -84,11 +91,68 @@ def recall(db, session, question):
         similarity=vectors.get(row['id'],0)
         literal=sum(t in text for t in terms)
         theme=any(any(t in text for t in group) for group in themes)
-        if not literal and not theme and similarity<0.48:
+        category=profile_local._entry_label(db,row["id"],row["content"]) in requested_labels
+        if not literal and not theme and not category and not generic and similarity<0.48:
             continue
-        score=similarity+min(literal,3)*0.12+0.19*theme
+        score=similarity+min(literal,3)*0.12+0.19*theme+0.24*category
         ranked.append((score,row['id'],row['content']))
     return [x[2] for x in sorted(ranked,reverse=True)[:3]]
+
+
+# Split before forming Chinese bigrams: "我习" and "惯的" should never
+# turn unrelated confirmed habits into topical evidence. Keep original text
+# untouched for display, including negative preferences and constraints.
+_TOPIC_WORDS=re.compile(r"按照|根据|结合|参考|请|本人|自己|我的|你的|我们|你们|我|你|平时|一直|通常|习惯|偏好|喜欢|爱好|倾向|需要|希望|想要|项目|日程|复盘|建议|本次|所选|查看|确认|长期|记忆|给出|下一步|目标|约束|当前|实际|工具|具体|有关|哪些|事项|以及|格式|方式|核对|整理|记录|收纳|安排|登记|准备|选择|使用|采用|清单|原始|文件|数据|复查|清点|分类|按照|计划")
+def _topic_fragments(text):
+    """Keep contiguous topical phrases; strip only existing filler and grammatical operators."""
+    text=_TOPIC_WORDS.sub(" ",text.lower())
+    pieces=[]
+    for raw in re.findall(r"[\u3400-\u9fff]+|[a-z0-9]{2,}",text):
+        # Treat two substantive phrases joined by a conjunction as distinct
+        # topics. No business-specific nouns or synonyms are added.
+        for chunk in re.split(r"(?<=[\u3400-\u9fff]{2})[和与及或](?=[\u3400-\u9fff]{2})",raw):
+            chunk=re.sub(r"^(?:不能吃|不能喝|不吃|不喝|只能吃|只能喝)","",chunk)
+            chunk=re.sub(r"^(?:关于|对于|至于|的|把|将|按)","",chunk).rstrip("的")
+            chunk=re.sub(r"(?:是什么|有哪些|有何|多少|怎么|如何|什么|吗|相关|有关|方面|两项|两种|各项)+$","",chunk)
+            if len(chunk)>=2:pieces.append(chunk)
+    # A repeated short fragment contained in a stronger phrase of the same
+    # utterance adds no separate evidence (e.g. 摄影作品编号 and 编号).
+    pieces=[x for x in pieces if len(x)!=2 or not any(len(y)>2 and x in y for y in pieces)]
+    return pieces
+
+def _topic_match(question_parts, memory_parts):
+    # A common 2-character suffix inside two longer phrases (e.g. 编号)
+    # is not sufficient. Require a contiguous >=3-character Chinese phrase
+    # or an entire short fragment aligned to a phrase boundary. English tokens
+    # remain exact rather than accepting overlapping substrings.
+    for q in question_parts:
+        for m in memory_parts:
+            if q.isascii() or m.isascii():
+                if q==m:return True
+                continue
+            if min(len(q),len(m))>=3 and any(m.find(q[i:i+3])>=0 for i in range(len(q)-2)):return True
+            if len(m)==2 and (q.startswith(m) or q.endswith(m)):return True
+            if len(q)==2 and (m.startswith(q) or m.endswith(q)):return True
+    return False
+
+def confirmed_recall(db,owner,question):
+    """Bounded topical confirmed memory; a shared generic bigram alone is not evidence."""
+    import memory_origin
+    terms=_topic_fragments(question)
+    def relevant(text):return _topic_match(terms,_topic_fragments(text))
+    # Filter topical candidates before the existing top-three ranking, so generic
+    # distractors cannot evict a relevant confirmed row. Existing ACL stays first.
+    values=recall(db,owner,question,topic_filter=relevant)
+    ids=profile_local.active_ids(db,owner)
+    rows={row[1]:row[0] for row in db.execute("SELECT id,content FROM entries WHERE kind='memory' ORDER BY id") if row[0] in ids}
+    items=[];omitted=0
+    for text in values:
+        eid=rows.get(text)
+        meta=memory_origin.get(db,eid) if eid is not None else None
+        if not relevant(text) or not meta or meta["origin"] not in ("user_message","manual","corrected") or len(text)>100:
+            omitted+=1;continue
+        items.append({"id":eid,"text":text,"kind":meta["kind"],"source":memory_origin.describe(db,eid)})
+    return {"count":len(items),"confirmed":[{"kind":x["kind"],"text":x["text"]} for x in items],"omitted":omitted}, {"items":items,"omitted":omitted}
 
 
 def goals(db,session):

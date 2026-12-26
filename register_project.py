@@ -1,0 +1,52 @@
+"""可信本机登记入口。仅在用户明确批准具体目录时运行；不由 Agent/model 调用。"""
+from pathlib import Path
+import argparse,sys,re
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from local_projects import LocalProjects
+from project_files import Refused
+def main():
+ p=argparse.ArgumentParser(description='EVA 本机项目目录登记（只读有界 UTF8 TXT/MD 与静态 DOCX 正文）')
+ p.add_argument('--index',required=True,help='明确指定本机项目索引SQLite，不使用其他数据库')
+ p.add_argument('--session',required=True,help='从当前对话工作台取得的登记会话码')
+ p.add_argument('--name',required=True)
+ p.add_argument('--ocr-image',help='单张明确批准的非敏感PNG文件名（不自动扫描其他图片）')
+ p.add_argument('--ocr-pdf',help='单个明确授权的非敏感静态PDF文件名')
+ p.add_argument('--pdf-pages',help='明确授权页范围，例如 2 或 1-3；最多3页')
+ g=p.add_mutually_exclusive_group(required=True);g.add_argument('--directory');g.add_argument('--choose',action='store_true')
+ args=p.parse_args()
+ pdf_grant=None
+ if bool(args.ocr_pdf)!=bool(args.pdf_pages):p.error('PDF文件和页范围必须同时明确提供')
+ if args.ocr_pdf:
+  match=re.fullmatch(r'([1-9][0-9]?)(?:-([1-9][0-9]?))?',args.pdf_pages)
+  if not match:p.error('PDF页范围格式错误')
+  first=int(match[1]);last=int(match[2] or match[1])
+  pdf_grant={'name':args.ocr_pdf,'first':first,'last':last}
+  from pdf_ocr import grant_ok
+  if not grant_ok(pdf_grant):p.error('单个PDF文件名、最多3页且连续1-32页')
+
+ directory=args.directory
+ if args.choose:
+  import tkinter as tk
+  from tkinter import filedialog
+  app=tk.Tk();app.withdraw()
+  try:directory=filedialog.askdirectory(title='EVA：选择明确授权读取的项目目录',mustexist=True)
+  finally:app.destroy()
+  if not directory:return
+ expected=str(Path(directory).absolute())
+ print('只读登记指定顶层目录；不递归、不联网、不改原文件。')
+ print(expected)
+ if input('再次输入上方完整路径确认登记：').strip()!=expected:
+  print('已取消，未登记。');return
+ if args.ocr_image:
+  print('仅处理这张明确授权、非敏感的 PNG；OCR可能误识别、没有置信度，不会被视为事实。图片变更须重新登记。')
+  if input('再次输入文件名确认本张图片OCR：').strip()!=args.ocr_image:print('未批准图片，取消登记。');return
+ if pdf_grant:
+  confirm=pdf_grant['name']+':'+str(pdf_grant['first'])+'-'+str(pdf_grant['last'])
+  print('仅渲染明确授权静态PDF指定页，识别可能有误、不提供置信度，不执行PDF脚本/链接/附件。')
+  if input('再次输入文件名及页范围 '+confirm+' 确认：').strip()!=confirm:print('未批准PDF页，取消登记。');return
+ try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant)
+ except Refused as e:
+  print('登记拒绝，未建立该项目索引：'+str(e));raise SystemExit(2) from None
+ print('已登记项目：'+key+'。返回工作台刷新已登记项目。')
+if __name__=='__main__':main()
+

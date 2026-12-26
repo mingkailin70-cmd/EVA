@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import life
 import profile_local
+import goal_watch
 
 
 def _short(text, limit=60):
@@ -45,31 +46,39 @@ def _build(db, session, now):
     tools = ["今日简报", "提醒时间核对"]
     end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     slots = defaultdict(list)
-    rows = db.execute("""SELECT due, content FROM entries WHERE kind='task' AND done=0
+    refs = defaultdict(list)
+    rows = db.execute("""SELECT id,due, content FROM entries WHERE kind='task' AND done=0
                          AND due>=? AND due<? ORDER BY due,id""",
                       (now.astimezone(life.UTC).isoformat(), end.astimezone(life.UTC).isoformat()))
     for row in rows:
         due = datetime.fromisoformat(row["due"]).astimezone(life.BJ)
-        slots[due.replace(second=0, microsecond=0)].append(_short(row["content"], 32))
+        rounded=due.replace(second=0,microsecond=0)
+        slots[rounded].append(_short(row["content"],32))
+        refs[rounded].append({"kind":"task","id":row["id"]})
     for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
         for _, delivery in life.occurrences(rule, now):
             if now <= delivery < end:
                 slots[delivery].append("周期 · " + _short(rule["label"], 32))
+                refs[delivery].append({"kind":"rule","id":rule["id"]})
 
     points = sorted(slots)
     conflicts = [t for t in points if len(slots[t]) > 1]
     steps = []
+    ranked=[]
 
     def add(title, reason):
         steps.append({"title": title, "reason": reason})
 
     def describe(t):
         labels = slots[t]
+        near=t<=now+timedelta(hours=1)
         if len(labels) > 1:
             suffix = f" 等 {len(labels)} 项" if len(labels) > 2 else ""
             add(f"核对 {t:%H:%M} 的提醒", "、".join(labels[:2]) + suffix + " 在同一分钟。请核实是否需要改期。")
+            ranked.append((0 if near else 3,t.isoformat(),{**steps[-1],"kind":"conflict","refs":refs[t][:3],"sourceCount":len(refs[t])}))
         else:
             add(f"{t:%H:%M} · {labels[0]}", "这是今天接下来的首条提醒，可以先确认准备事项。")
+            ranked.append((1 if near else 4,t.isoformat(),{**steps[-1],"kind":"next","refs":refs[t][:1],"sourceCount":1}))
 
     first = points[0] if points else None
     urgent = first and first <= now + timedelta(hours=1)
@@ -77,6 +86,8 @@ def _build(db, session, now):
         describe(first)
     if brief["late"]:
         add("核对最早逾期的待办", _short(brief["late"][0]) + "。已做完可标记完成，否则考虑重新安排。")
+        late=db.execute("SELECT id,due FROM entries WHERE kind='task' AND done=0 AND due IS NOT NULL AND due<? ORDER BY due,id LIMIT 1",(now.astimezone(life.UTC).isoformat(),)).fetchone()
+        if late:ranked.append((2,late["due"],{**steps[-1],"kind":"overdue","refs":[{"kind":"task","id":late["id"]}],"sourceCount":1}))
     if first and not urgent:
         describe(first)
     if conflicts and conflicts[0] != first:
@@ -104,4 +115,51 @@ def _build(db, session, now):
         add("今天暂时不用排新任务", "没有待处理的逾期事项或今日剩余提醒。")
     summary = (f"今日剩余 {len(brief['today'])} 项定时待办，逾期 {len(brief['late'])} 项。"
                f"含周期提醒在内，今天接下来有 {len(conflicts)} 个重叠时间点。仅供参考，未修改日程。")
-    return {"summary": summary, "steps": steps, "tools": tools}
+    # The full existing plan deliberately describes only the first conflict.
+    # Focus can still surface another actual same-minute group if it outranks a routine item.
+    known_conflicts={r[1] for r in ranked if r[2]["kind"]=="conflict"}
+    for t in conflicts[:3]:
+        if t.isoformat() in known_conflicts:continue
+        labels=slots[t];suffix=f" 等 {len(labels)} 项" if len(labels)>2 else ""
+        ranked.append((0 if t<=now+timedelta(hours=1) else 3,t.isoformat(),{
+            "kind":"conflict","title":f"核对 {t:%H:%M} 的提醒",
+            "reason":"、".join(labels[:2])+suffix+" 在同一分钟。请核实是否需要改期。",
+            "refs":refs[t][:3],"sourceCount":len(refs[t])}))
+    watch=_watch_focus(db,now)
+    if watch:
+        ranked.append(watch)
+    focus=[x[2] for x in sorted(ranked,key=lambda x:(x[0],x[1]))[:3]]
+    if not focus:
+        focus=[{"kind":"none","title":"暂无需要立即关注的登记提醒或目标复查","reason":"可以继续查看下方日常建议；未核对外部日历。","refs":[],"sourceCount":0}]
+    return {"summary": summary, "steps": steps, "tools": tools,"focus":focus}
+
+
+def _watch_focus(db,now):
+    # At most eight explicit active watches; one attention card from actual current rows.
+    # An old check is a dated snapshot, not the current state.
+    active=db.execute("""SELECT g.id,g.title,w.state,w.checked,w.next_due,w.summary
+        FROM goal_watches w JOIN goals g ON g.id=w.goal_id WHERE w.state='active'
+        ORDER BY w.next_due,g.id LIMIT 8""").fetchall()
+    if not active:return None
+    cards=[]
+    for r in active:
+        state,current=goal_watch.snapshot(db,r["id"],now.astimezone(life.UTC))
+        previous=goal_watch.view(db,r["id"])
+        if current is None:
+            reason="目标原记录缺失或已停止，后台复查将停止；请回原目标核对。";rank=2.5;record_ids=[]
+        else:
+            reason=f"当前登记完成 {current['done']}/{current['total']}、逾期 {current['overdue']}、未定 {current['undated']}。"
+            record_ids=current["sourceIds"]
+            old=previous["summary"]
+            changed=old is not None and (old["sourceDigest"]!=current["sourceDigest"] or old["overdue"]!=current["overdue"])
+            if old:
+                stamp=datetime.fromisoformat(previous["checked"]).astimezone(life.BJ)
+                reason+=f"上次后台检查 {stamp:%m-%d %H:%M}：完成 {old['done']}/{old['total']}。"
+                if changed:reason+="记录或逾期状态已变化，以本次当前登记为准。"
+            else:reason+="后台首次检查尚未完成。"
+            if state=="completed":reason+="实际已全部完成，后台将自动结束。"
+            rank=2.5 if current["overdue"] or state=="completed" or changed else 5
+        title="目标复查 · "+_short(r["title"])
+        card={"kind":"watch","title":title,"reason":reason,"refs":[{"kind":"goal","id":r["id"]}]+[{"kind":"task","id":i} for i in record_ids[:3]],"sourceCount":len(record_ids),"sourceIds":record_ids}
+        cards.append((rank,r["next_due"] or "",card))
+    return min(cards,key=lambda x:(x[0],x[1])) if cards else None

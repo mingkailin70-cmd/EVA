@@ -1,5 +1,6 @@
 """Read-only views of confirmed memories. No model calls or persistent text copies."""
 import re
+import memory_origin
 from datetime import datetime, timezone
 
 # Only unambiguous single-value phrases compete. Other preferences may coexist.
@@ -8,6 +9,7 @@ _SLOTS = {
     "我的饮食偏好是": "diet", "我最喜欢的运动是": "sport",
     "我的健身目标是": "fitness", "我的学习目标是": "study",
     "我的求职目标是": "career", "我的目标是": "goal",
+    "我的预算是":"budget", "我的时间限制是":"time-limit", "我的饮食限制是":"diet-limit",
 }
 _LABELS = ("当前目标", "个人偏好", "习惯", "限制条件", "其他资料")
 _GOAL = re.compile(r"^(?:我(?:的)?(?:健身|学习|求职|当前|近期|阶段|本月|本周)?目标|我(?:近期|最近)?(?:打算|计划|准备)|(?:健身|学习|求职)?目标[：:])")
@@ -33,6 +35,9 @@ def initialize(db):
         INSERT OR IGNORE INTO profile_current(slot,entry_id)
         SELECT {slot}, MAX(id) FROM entries
         WHERE kind='memory' AND ({slot}) IS NOT NULL GROUP BY 1;
+        DROP TRIGGER IF EXISTS profile_insert;
+        DROP TRIGGER IF EXISTS profile_edit;
+        DROP TRIGGER IF EXISTS profile_delete;
         CREATE TRIGGER IF NOT EXISTS profile_insert AFTER INSERT ON entries
         WHEN NEW.kind='memory'
         BEGIN
@@ -63,9 +68,24 @@ def _label(text):
         return "个人偏好"
     if text.startswith(("我习惯", "我的习惯", "我每天", "我每周", "习惯：")):
         return "习惯"
-    if text.startswith(("我只能", "我不能", "我不吃", "我不喝", "我的预算", "预算", "限制：", "忌口")):
+    if text.startswith(("我只能", "我不能", "我不吃", "我不喝", "我的预算", "我的时间限制", "我的饮食限制", "预算", "限制：", "忌口")):
         return "限制条件"
     return "其他资料"
+
+
+def slot_of(text):
+    return next((slot for prefix,slot in _SLOTS.items() if text.strip().startswith(prefix) and len(text.strip())>len(prefix)),None)
+
+
+def kind_of(text):
+    return {"当前目标":"goal","个人偏好":"preference","习惯":"preference","限制条件":"constraint"}.get(_label(text.strip()),"other")
+
+
+def _entry_label(db,eid,text):
+    meta=memory_origin.get(db,eid)
+    if meta:
+        return {"goal":"当前目标","constraint":"限制条件","preference":"个人偏好"}.get(meta["kind"],_label(text.strip()))
+    return _label(text.strip())
 
 
 def _active(db, session):
@@ -104,14 +124,14 @@ def learning_goal(db, session):
 
 
 def active_goals(db, session):
-    return [text for _, text in _active(db, session)[1] if _label(text.strip()) == "当前目标"][:2]
+    return [text for eid, text in _active(db, session)[1] if _entry_label(db,eid,text) == "当前目标"][:2]
 
 
 def profile(db, session):
     allowed, rows = _active(db, session)
     groups = {label: [] for label in _LABELS}
     for eid, text in rows:
-        groups[_label(text.strip())].append({"id": eid, "text": text})
+        groups[_entry_label(db,eid,text)].append({"id": eid, "text": text, "origin": memory_origin.get(db,eid)})
     return {"allowed": allowed, "groups": [
         {"label": label, "items": items} for label, items in groups.items() if items
     ]}

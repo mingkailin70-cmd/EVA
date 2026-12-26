@@ -80,3 +80,30 @@
 #draft{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 #links,#evidence{overflow-wrap:anywhere}
 #evidence blockquote{margin:1em 0;border-left:3px solid currentColor;padding-left:1em}
+
+#proactive-cards .proactive-body{display:grid;gap:.3rem;min-width:0;overflow-wrap:anywhere}
+#proactive-cards li{align-items:flex-start;gap:.6rem} #proactive-cards button{flex-shrink:0;white-space:nowrap}
+#evidence small,#wiki-result small{display:block;overflow-wrap:anywhere;margin:.35rem 0}
+
+.proactive-actions{display:grid;gap:.35rem;flex-shrink:0} #review-launch-panel{margin:.6rem 0;border-left:2px solid currentColor;padding-left:.65rem}
+
+#project-results li,#review-launch-sources li{display:block;overflow-wrap:anywhere} #project-results li small{display:block;margin:.25rem 0} #project-results a{overflow-wrap:anywhere}
+
+.experience-row,#experience-feedback{margin:.6rem 0;padding:.7rem;border:1px solid currentColor;border-radius:7px;overflow-wrap:anywhere} .experience-row textarea,#experience-feedback textarea{width:100%;box-sizing:border-box} .experience-row button,#experience-feedback button{margin:.25rem .25rem .25rem 0}
+
+.kb-quote{white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid currentColor;padding-left:.7rem;margin:.6rem 0}
+
+/* Today attention: use bounded stacked cards, not the generic horizontally distributed task rows. */
+#today-focus{list-style:none;padding:0;margin:.75rem 0 1rem;display:grid;gap:.55rem}
+#today-focus>li{display:grid;align-items:start;justify-content:stretch;gap:.45rem;border:1px solid #344438;background:#151f18;border-radius:9px;padding:.7rem .85rem;min-width:0}
+#today-focus>li>strong{font-size:1rem}
+#today-focus>li>span{color:#d0e0d2;min-width:0}
+.focus-source-links{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
+.focus-source-links:empty{display:none}
+.focus-source-links a,#today-project-review{display:inline-block;border-radius:6px;color:#b6e4bf;text-decoration:none}
+.focus-source-links a:hover,#today-project-review:hover{text-decoration:underline}
+.focus-source-links small{color:#a9baac}
+.today-project-card{padding:.8rem .9rem;margin:.7rem 0;border:1px solid #344438;border-radius:9px;background:#151f18}
+.today-project-card h3{font-size:1rem;margin:0 0 .35rem}
+.today-project-card p{margin:.5rem 0}
+#today-project-review{border:1px solid #527861;padding:.4rem .6rem;font-size:.9rem}

@@ -11,6 +11,7 @@ import day_plan
 import goal_progress
 import life
 import profile_local
+import memory_origin
 import session_memory
 import task_loop
 from agent_loop import parse_step
@@ -27,7 +28,7 @@ def suggested_tools(question):
         ("today.plan", "先做|今天.*安排|今日行动|今天.*做什么|今天.*冲突"),
         ("session.note", "临时信息|临时记忆"),
         ("memory.goals", "个人目标|学习目标|健身目标"),
-        ("memory.recall", "长期记忆|偏好|口味"),
+        ("memory.recall", "长期记忆|偏好|口味|约束|预算|限制条件"),
     ]
     return [name for name, pattern in hints if re.search(pattern, question)]
 
@@ -61,6 +62,12 @@ def planner_guide(pending, remaining):
             + json.dumps(remaining, ensure_ascii=False)
         )
     return guide
+
+
+def delivery_valid(db,owner,proof):
+    if proof is None:return True
+    return session_memory.epoch(db,owner)==proof["epoch"] and (
+        proof["until"] is None or proof["until"]>datetime.now(UTC).isoformat())
 
 
 def run(connect, owner, q, planner=None, now=None, stop=None):
@@ -109,7 +116,7 @@ def run(connect, owner, q, planner=None, now=None, stop=None):
         if scope != "今天":
             for k in ("today.plan", "today.brief"):
                 allowed.pop(k)
-        if not access and re.search("长期记忆|偏好|口味|个人目标|学习目标|健身目标", q):
+        if not access and re.search("长期记忆|偏好|口味|个人目标|学习目标|健身目标|约束|预算|限制条件", q):
             return result("当前会话未授权读取长期记忆。")
         if not now.utcoffset() == timedelta(0):
             raise ValueError("UTC only")
@@ -167,12 +174,14 @@ def run(connect, owner, q, planner=None, now=None, stop=None):
                 else ""
             )
 
+        def provenance(values):
+            ids=profile_local.active_ids(db,owner)
+            found={row[1]:row[0] for row in db.execute("SELECT id,content FROM entries WHERE kind='memory' ORDER BY id") if row[0] in ids}
+            return "\n".join(v+"（"+memory_origin.describe(db,found[v])+"；"+
+                               ("复核时间 "+end if (end:=session_memory.expires(db,[v])) else "长期有效")+"）"
+                               for v in values if v in found)
         def recall():
-            values = life.recall(db, owner, q)
-            return "\n".join(
-                v + "（本人确认，" + ("复核时间 " + end if (end := session_memory.expires(db, [v])) else "长期有效") + "）"
-                for v in values
-            )
+            return provenance(life.recall(db,owner,q))
 
         functions = {
             "clock.today": lambda: now.astimezone(life.BJ).date().isoformat(),
@@ -182,7 +191,7 @@ def run(connect, owner, q, planner=None, now=None, stop=None):
             "today.brief": lambda: life.summary(life.briefing(db, now)),
             "today.plan": lambda: life.plan_text(day_plan.plan(db, owner, now)),
             "session.note": note,
-            "memory.goals": lambda: "\n".join(profile_local.active_goals(db, owner)),
+            "memory.goals": lambda: provenance(profile_local.active_goals(db,owner)),
             "memory.recall": recall,
         }
         try:
@@ -271,4 +280,13 @@ def run(connect, owner, q, planner=None, now=None, stop=None):
         db.rollback()
         if not fresh():
             return result("权限或记忆发生变化，请重新查询。")
-        return result("\n\n".join(blocks), "read_only")
+        out=result("\n\n".join(blocks),"read_only")
+        # Internal only. Private tool output must still be current when its first
+        # content byte is delivered by the Handler; never expose the epoch to UI.
+        if any(k.startswith("memory.") or k in ("session.note","today.plan") for k in trace):
+            limits=[version[2]] if version[2] else []
+            if access:
+                due=db.execute("SELECT min(review_at) FROM entries WHERE kind='memory' AND review_at>?",(now.isoformat(),)).fetchone()[0]
+                if due:limits.append(due)
+            out["_delivery"]={"epoch":version,"until":min(limits) if limits else None}
+        return out

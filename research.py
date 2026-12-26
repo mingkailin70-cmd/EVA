@@ -9,6 +9,8 @@ import urllib.request
 from urllib.parse import urlsplit
 
 import wiki_read
+import source_receipt as provenance
+from urllib.parse import urlencode
 
 _lock = threading.Lock()
 _jobs = {}
@@ -70,13 +72,17 @@ def run(p, owner):
     def get(path, phase, _deadline):
         guard()
         start = time.monotonic()
-        c = http.client.HTTPSConnection("127.0.0.1", j["route"][0], timeout=6,
-                                        context=ssl.create_default_context())
+        ctx=ssl.create_default_context()
+        if not ctx.check_hostname or ctx.verify_mode!=ssl.CERT_REQUIRED:
+            raise OSError("TLS validation unavailable")
+        c = http.client.HTTPSConnection("127.0.0.1", j["route"][0], timeout=6,context=ctx)
         c.set_tunnel(host, 443)
         try:
             c.connect()
             guard()
             tls = c.sock.version()
+            cert=c.sock.getpeercert(binary_form=True)
+            if not cert:raise OSError("missing TLS peer certificate")
             c.request("GET", path, headers={"User-Agent":"EVA-local/1.5","Accept-Encoding":"identity"})
             res = c.getresponse()
             if res.status != 200:
@@ -85,7 +91,8 @@ def run(p, owner):
             guard()
             if len(body) > 4500000:
                 raise OSError("body too large")
-            events.append(dict(phase=phase, tls=tls, status=res.status, ms=round(1000*(time.monotonic()-start))))
+            events.append(provenance.event("https://"+host+path,body,tls,cert,
+                         round(1000*(time.monotonic()-start)), "article" if phase=="article_parse" else phase))
             return body, res.getheader("Content-Type","")
         finally:
             c.close()
@@ -94,6 +101,18 @@ def run(p, owner):
         info = {}
         result = wiki_read.observe(j["ticket"]["query"],host,get,guard,info)
         guard()
+        if result.get("status")=="unverified_body":
+            search="https://"+host+"/w/api.php?"+urlencode(dict(action="query",generator="search",
+                gsrsearch=j["ticket"]["query"],gsrnamespace=0,gsrlimit=5,prop="info",formatversion=2,format="json"))
+            article="https://"+host+"/w/api.php?"+urlencode(dict(action="parse",pageid=result["pageid"],
+                prop="text|revid",formatversion=2,format="json"))
+            permanent=f"https://{host}/w/index.php?oldid={result['revid']}"
+            receipt=provenance.receipt(key,result["pageid"],permanent,result["body"],events[0],events[1],
+                expected_search=search,expected_article=article,revision=result["revid"]) if len(events)==2 and result["url"]==permanent else None
+            if not receipt:
+                result={"status":"source_binding_missing"}
+            else:
+                result["receipt"]=receipt
         with _lock:
             if _jobs.pop(key,None) is not j or time.monotonic() >= deadline:
                 raise OSError()

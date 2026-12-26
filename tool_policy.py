@@ -10,6 +10,10 @@ class Spec:
     memory: bool = False
 
 TOOLS=MappingProxyType({
+    "release.latest":Spec("workflow","查询 PolyStrata 最新正式发布"),
+    "device.summary":Spec("workflow","本机硬件和构建版本"),
+    "release.compare":Spec("workflow","对照版本与架构"),
+    "weekend.preview":Spec("workflow","周末冲突检查与提醒预览","preview"),
     "clock.today":Spec("agenda","当前日期"),
     "tasks.list":Spec("agenda","待办查询"),
     "tasks.conflicts":Spec("agenda","提醒冲突"),
@@ -24,7 +28,14 @@ TOOLS=MappingProxyType({
     }.items()}
 })
 
-def permitted(family, *, memory=False, propose=False):
-    return {key:spec.label for key,spec in TOOLS.items()
+PROJECT_TOOLS=MappingProxyType({
+    "project.summary_counts":Spec("project","当前项目摘要",memory=True),
+    "project.preview_records":Spec("project","核对原记录与冲突",memory=True),
+})
+
+KB_TOOLS=MappingProxyType({"project.search_passages":Spec("project_kb","登记文档关键词检索",memory=True)})
+
+def permitted(family, *, memory=False, propose=False, catalog=TOOLS):
+    return {key:spec.label for key,spec in catalog.items()
             if spec.family==family and (not spec.memory or memory is True)
             and (spec.action=="read" or (spec.action=="preview" and propose is True))}

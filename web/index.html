@@ -9,10 +9,22 @@
 <div id="counts"></div>
 <div id="priority" aria-live="polite"></div>
 <details><summary>查看日程和晚间回顾</summary><div id="brief-details"></div></details>
+<div><button type="button" id="morning-preview" class="quiet">预览晨报</button>
+<button type="button" id="evening-preview" class="quiet">预览晚报</button></div>
+<p id="brief-preview" role="status" style="white-space:pre-line"></p>
 <section id="daily-plan" aria-labelledby="plan-title">
 <div class="heading"><h2 id="plan-title">今日行动建议</h2><button type="button" class="quiet" id="personal-refresh">刷新建议与画像</button></div>
 <p id="plan-summary"></p>
-<ol id="plan-steps"></ol>
+<h3 id="today-focus-title">今天先关注</h3>
+<ol id="today-focus" aria-labelledby="today-focus-title"></ol>
+<div class="today-project-card" id="today-project-panel">
+  <h3>所选项目与知识库</h3>
+  <p class="muted">此处不会自动读取项目原文。明确点击后，仅显示本会话已选项目的既有登记索引状态，不代表原件仍未改变。</p>
+  <button type="button" id="today-project-check" class="quiet" disabled>查看所选项目登记状态</button>
+  <p id="today-project-status" role="status"></p>
+  <a id="today-project-review" href="/agent#today-review" hidden>进入今日项目复盘（需另行确认）</a>
+</div>
+<details><summary>查看完整今日行动建议</summary><ol id="plan-steps"></ol></details>
 <p id="personal-status" class="muted" role="status">正在读取建议…</p>
 </section>
 </section><div class="columns"><div class="primary"><section class="panel">
@@ -21,7 +33,7 @@
 <button id="wiki-prepare">预览</button> <button id="wiki-go" hidden>确认发送</button>
 <button class="quiet" id="wiki-stop" hidden>取消</button>
 <div role="status" id="wiki-result"></div></section><section class="panel" aria-labelledby="assistant"><div class="heading"><h2 id="assistant">和 EVA 聊聊</h2><select id="effort" aria-label="思考强度"><option value="auto">自动思考</option><option value="off">关闭思考</option><option value="low">低强度思考</option><option value="high">高强度思考</option></select></div><div class="conversation-controls"><label for="session-picker">对话记录</label><select id="session-picker"></select><button type="button" class="quiet" id="new-session">新对话</button></div><label class="opt"><input type="checkbox" id="access" disabled>允许本次对话读取长期记忆</label>
-<p class="muted" id="access-info">按对话保存授权。关闭后不再为后续回答读取记忆，已存在的对话历史会保留。</p>
+<p class="muted" id="access-info" role="status">按对话保存授权。关闭后不再为后续回答读取记忆，已存在的对话历史会保留。</p>
 <div id="chat" aria-label="对话记录"></div>
 <div class="examples"><button type="button" class="example">助理：列出明天的待办并检查同一时段冲突</button><button type="button" class="example">助理：结合目标进度和今日简报，今天先做什么？</button><button type="button" class="example">临时记住：</button><button type="button" class="example">查看临时记忆</button><button type="button" class="example">清空临时记忆</button><button type="button" class="example">今天先做什么</button><button type="button" class="example">查看明天的待办，找出同一时段的冲突；只查看，不改期。</button><button type="button" class="example">今日简报</button><button type="button" class="example">晚间回顾</button><button type="button" class="example">晚饭做红烧肉，怎么准备？</button><button type="button" class="example">怎么安排一小时的学习？</button></div>
 <form id="ask"><label for="query" class="sr">输入问题</label><textarea id="query" maxlength="1000" rows="2" placeholder="问点什么…"></textarea><button id="stop" type="button" hidden>停止</button><button id="send">发送</button></form><p class="muted">授权后可自动提出偏好和目标建议，确认后才会保存。请以我的记忆列表及确认结果为准。</p><p id="metric" class="muted" role="status"></p><section id="auto-memory" aria-live="polite" hidden></section><details id="used-memory" hidden><summary>本轮提供给模型的记忆</summary><ul></ul></details><section id="task-plan" aria-label="错开提醒建议" aria-live="polite" hidden></section></section>
@@ -70,7 +82,12 @@
 <button id="save-rule">添加计划</button>
 </form><p class="muted" id="rule-status" role="status"></p><ul id="rules"></ul>
 </section></div><aside><section class="panel"><div class="heading"><h2 id="todos">我的待办</h2><span id="count" class="muted"></span></div><button id="inspect-tasks" class="quiet" type="button">检查未来 7 天的提醒冲突</button><form id="task"><label for="tasktext" class="sr">待办内容</label><input id="tasktext" placeholder="加一件要做的事" maxlength="400" required><label class="muted" for="due">提醒时间（北京时间，可选）</label><input id="due" type="datetime-local"><button>添加待办</button></form><ul id="tasks"></ul><p class="muted">到期提醒由本机服务记录，关闭网页不影响入箱。可在收件箱开启 Windows 提醒。</p></section>
-<section class="panel"><h2 id="inbox-heading">提醒收件箱</h2><label class="opt"><input type="checkbox" id="desktop" disabled>Windows 桌面提醒</label><p class="muted">仅提示开启后到期的新消息，不显示私人内容。22:00 至 07:00 静默。需 EVA 在后台运行，系统可能隐藏横幅。</p><p id="desktop-state" class="muted" role="status"></p><ul id="reminders" aria-live="polite"></ul></section>
+<section class="panel"><h2 id="inbox-heading">提醒收件箱</h2><label class="opt"><input type="checkbox" id="desktop" disabled>Windows 桌面提醒</label><p class="muted">仅提示开启后到期的新消息，不显示私人内容。22:00 至 07:00 静默。需 EVA 在后台运行，系统可能隐藏横幅。</p><p id="desktop-state" class="muted" role="status"></p><ul id="reminders" aria-live="polite"></ul>
+<h3>主动待办建议</h3>
+<label class="opt"><input type="checkbox" id="proactive" disabled>允许后台检查登记待办</label>
+<p class="muted">只在本机工作台显示建议，不发桌面通知，不修改日程。北京时间 22:00 至次日 07:00 暂停建议。</p>
+<p id="proactive-status" role="status" class="muted"></p>
+<ul id="proactive-cards" aria-live="polite"></ul></section>
 <section class="panel" aria-labelledby="profile-title">
 <div class="heading"><h2 id="profile-title">个人画像</h2><a href="#memory-heading">管理记忆</a></div>
 <p id="profile-info" class="muted"></p><div id="profile-groups"></div>

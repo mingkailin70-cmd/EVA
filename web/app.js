@@ -50,10 +50,13 @@ el('suggest-memory').onclick=async()=>{
       const row=document.createElement('div'),label=document.createElement('p')
       const kind={preference:'偏好',goal:'阶段目标',constraint:'当前约束',hypothesis:'推测，仅展示'}[item.kind]
       label.textContent=kind+'：'+item.text+(item.days?'（30 天后停用，待复核）':'')
-      row.append(label);panel.append(row)
+      row.append(label)
+      if(item.sourceMessage)lifeNode(row,'small','来源：已保存用户消息 #'+item.sourceMessage+'，原话：'+item.evidence)
+      if(item.previous)lifeNode(row,'p','同类旧记忆：'+item.previous+'；确认后替换，不保留为当前事实。')
+      panel.append(row)
       if(!item.token)continue
       const yes=document.createElement('button'),no=document.createElement('button')
-      yes.textContent='确认记住';no.textContent='不保存'
+      yes.textContent=item.previous?'确认替换':'确认记住';no.textContent='不保存'
       no.className='quiet';yes.type=no.type='button';row.append(yes,no)
       async function decide(action){
         if(owner!==session||streaming||switching||taskBusy)return
@@ -140,7 +143,7 @@ function sessionControls(){
   picker.value=session
 }
 function sessionBusy(value){
-  for(const id of ['personal-refresh','session-picker','new-session','send','inspect-tasks','suggest-memory','access'])el(id).disabled=value
+  for(const id of ['personal-refresh','session-picker','new-session','send','inspect-tasks','suggest-memory','access'])el(id).disabled=value||(id==='access'&&el(id).indeterminate)
 }
 async function switchSession(next){
   if(streaming||switching||taskBusy||next===session)return
@@ -208,6 +211,14 @@ el('forget-confirm').onclick=async()=>{
   finally{forgetBusy=false;el('forget-confirm').disabled=el('forget-cancel').disabled=false}
 }
 
+function memoryOriginText(x){
+  if(!x)return '既有保存条目 · 原始来源未记录'
+  const title={user_message:'用户确认原话',manual:'用户手动登记',corrected:'用户手动纠正'}[x.origin]||'本机确认'
+  const sessionLabel=sessions.find(s=>s.id===x.source_session)?.label||'已保存对话'
+  const evidence=x.source_message?' · '+sessionLabel+' 用户消息 #'+x.source_message+' · '+(x.source_created?beijing(x.source_created.replace(' ','T')+'Z').slice(0,16)+' 北京时间':'') :''
+  return title+evidence+' · 确认 '+beijing(x.confirmed_at).slice(0,16)+' 北京时间'
+}
+let followedTaskHash=''
 function render(){
   let active=0
   for(const [kind,id] of [['task','tasks'],['memory','memories']]){
@@ -215,8 +226,13 @@ function render(){
     const keyword=kind==='memory'?el('memory-filter').value.trim().toLowerCase():'';
     for(const row of entries.filter(e=>e.kind===kind&&(!keyword||e.content.toLowerCase().includes(keyword)))){
       const li=document.createElement('li'),label=document.createElement('span'),button=document.createElement('button')
-      if(kind==='task'&&!row.done)active++
+      if(kind==='task'){li.id='task-'+row.id;if(!row.done)active++}
       label.className=row.done?'done':'';label.textContent=row.content
+      if(kind==='memory'){
+        const origin=memoryOriginText(row.origin)
+        const meta=document.createElement('small');meta.className='muted';meta.textContent=origin+(row.superseded?' · 已被替换，不参与检索':'')
+        label.append(meta)
+      }
       if(row.review_at){
         const small=document.createElement('small')
         small.className='muted'
@@ -244,20 +260,75 @@ function render(){
     if(!list.children.length){const li=document.createElement('li');li.className='muted';li.textContent=kind==='task'?'暂无待办':keyword?'没有匹配的记忆':'暂无已保存记忆';list.append(li)}
   }
   el('count').textContent=active+' 件未完成'
+  if(/^#task-\d+$/.test(location.hash)){
+    const target=el(location.hash.slice(1))
+    if(target&&followedTaskHash!==location.hash){followedTaskHash=location.hash;target.scrollIntoView({block:'center'})}
+  }
 }
 // 切换会话、撤权或修改记录时立即清除旧建议，废弃在途响应。
 let personalSeq=0,accessPending=false,stateSeq=0
+let todayProjectSeq=0,todayProjectTimer=null
+function clearTodayProject(message='点击后查看当前登记索引状态。'){
+  todayProjectSeq++;clearTimeout(todayProjectTimer)
+  el('today-project-status').textContent=message
+  el('today-project-review').hidden=true
+  el('today-project-check').disabled=true
+}
+function renderTodayFocus(focus){
+  const list=el('today-focus');list.replaceChildren()
+  for(const item of (focus||[]).slice(0,3)){
+    const row=lifeNode(list,'li','')
+    lifeNode(row,'strong',item.title)
+    lifeNode(row,'span',item.reason)
+    const sources=lifeNode(row,'div','');sources.className='focus-source-links'
+    for(const ref of item.refs||[]){
+      if(!Number.isInteger(ref.id)||ref.id<=0)continue
+      const a=lifeNode(sources,'a',ref.kind==='task'?'待办 #'+ref.id:ref.kind==='goal'?'目标 #'+ref.id:'周期提醒 #'+ref.id)
+      a.href=ref.kind==='task'?'#task-'+ref.id:ref.kind==='goal'?'#goal-'+ref.id:'#rule-'+ref.id
+      a.className='quiet'
+    }
+    if(item.kind==='watch'&&item.sourceIds?.length)
+      lifeNode(sources,'small','共 '+item.sourceIds.length+' 项登记待办') 
+  }
+}
+window.addEventListener('storage',e=>{
+  if(['eva.projectRegistryChanged','eva.accessChanged','eva.activeSession'].includes(e.key)){
+    clearTodayProject('登记或授权状态有变化，请重新刷新核对。')
+    if(e.key==='eva.projectRegistryChanged')el('today-project-check').disabled=!el('access').checked||el('access').indeterminate
+  }
+})
+el('today-project-check').onclick=async()=>{
+  if(accessPending||el('access').indeterminate||!el('access').checked||switching)return
+  const owner=session
+  clearTodayProject('正在核对本会话所选项目登记状态…')
+  const seq=todayProjectSeq
+  try{
+    const result=await req('/api/projects',{session:owner,action:'today_status'})
+    if(seq!==todayProjectSeq||owner!==session||accessPending||!el('access').checked||el('access').indeterminate)return
+    if(result.state==='indexed_metadata'){
+      el('today-project-status').textContent=result.name+' · 上次登记索引 '+result.records+' 条结构记录、'+(result.kbIndexed?result.passages+' 段知识索引':'知识库待重索引')+'；未纳入 '+result.omitted+' 行。未读取原文、未核对是否已改变，也不判断项目和日程之间存在关联。'
+      const states={accepted:' 后台重索引已受理。',reading:' 后台正读取已登记资料，当前仍是上次提交索引。',indexing:' 后台正核对索引提交，当前为已提交版本。',interrupted:' 上次索引任务中断，未自动重放。',failed:' 上次索引任务未完成，需核对后明确重试。',cancelled:' 上次索引任务已取消。',unknown:' 上次索引任务结果无法确认，需明确核对。',completed:result.refreshResultCurrent?' 后台索引任务已完成，当前为其已提交登记版本。':' 历史索引任务已完成，当前登记后来已变化。'}
+      el('today-project-status').textContent+=states[result.refreshState]||''
+      el('today-project-review').hidden=false
+    }else el('today-project-status').textContent='当前会话没有已选登记项目。请先到项目工作台选择。'
+    todayProjectTimer=setTimeout(()=>{if(seq===todayProjectSeq){clearTodayProject('登记状态预览已过期，请重新点击核对。');el('today-project-check').disabled=!el('access').checked||el('access').indeterminate}},30000)
+  }catch(e){
+    if(seq===todayProjectSeq&&owner===session){clearTodayProject(e.message+' 未展示预览。')}
+  }finally{if(owner===session&&(seq===todayProjectSeq||seq+1===todayProjectSeq))el('today-project-check').disabled=!el('access').checked||el('access').indeterminate||accessPending}
+}
+
 function clearPersonal(message='正在读取建议…'){
   personalSeq++
-  for(const id of ['plan-summary','plan-steps','profile-info','profile-groups'])el(id).replaceChildren()
+  for(const id of ['plan-summary','plan-steps','today-focus','profile-info','profile-groups'])el(id).replaceChildren()
+  clearTodayProject()
   el('personal-status').textContent=message
 }
 async function refreshPersonal(){
-  if(accessPending)return
+  if(accessPending||el('access').indeterminate)return
   const owner=session,seq=++personalSeq
   try{
     const {profile,plan}=await req('/api/personal?session='+encodeURIComponent(owner))
-    if(owner!==session||seq!==personalSeq)return
+    if(owner!==session||seq!==personalSeq||el('access').indeterminate)return
     if(profile.allowed!==el('access').checked)throw Error('access changed')
     const steps=document.createDocumentFragment(),groups=document.createDocumentFragment()
     for(const item of plan.steps){
@@ -270,7 +341,7 @@ async function refreshPersonal(){
         if(!group.items.length)continue
         lifeNode(groups,'h3',group.label)
         const list=lifeNode(groups,'ul','')
-        for(const item of group.items)lifeNode(list,'li',item.text)
+        for(const item of group.items){const row=lifeNode(list,'li',item.text);lifeNode(row,'small',memoryOriginText(item.origin))}
       }
     }
     el('profile-info').textContent=profile.allowed
@@ -279,6 +350,8 @@ async function refreshPersonal(){
     el('profile-groups').replaceChildren(groups)
     el('plan-summary').textContent=plan.summary
     el('plan-steps').replaceChildren(steps)
+    renderTodayFocus(plan.focus)
+    el('today-project-check').disabled=!profile.allowed||accessPending
     el('personal-status').textContent=beijing().slice(11,16)+' 已更新 · 仅供参考，未修改日程'
   }catch(_){
     if(owner===session&&seq===personalSeq)clearPersonal('建议与画像读取失败，请刷新重试。')
@@ -297,8 +370,17 @@ async function refresh(chat){
   if(requested!==session)return
   if(seq!==stateSeq&&!chat)return
   entries=d.entries;render()
-  if(seq===stateSeq&&!accessPending)el('access').checked=d.memoryAccess===true
-  el('access').disabled=streaming||switching||taskBusy
+  if(seq===stateSeq&&!accessPending){
+    const wasUnknown=el('access').indeterminate
+    if(d.memoryAccessPending){
+      pendingAccessView()
+    }else{
+      setAccessState(d.memoryAccess)
+      accessInfo()
+      if(wasUnknown)el('metric').textContent=el('access-info').textContent
+    }
+  }
+  el('access').disabled=streaming||switching||taskBusy||el('access').indeterminate
   refreshBrief()
   if(seq===stateSeq){refreshPersonal();refreshGoals()}
   lastUserText=[...d.messages].reverse().find(m=>m.role==='user')?.content||''
@@ -471,21 +553,109 @@ async function refreshReminders(){
     list.textContent='暂时无法加载提醒';
   }
 }
+// Separate suggestion inbox: no OS banner and no calendar mutation.
+let proactiveSeq=0, proactiveBusy=false
+async function refreshProactive(){
+  if(proactiveBusy)return
+  const seq=++proactiveSeq,node=el('proactive'),list=el('proactive-cards')
+  try{
+    const d=await req('/api/proactive')
+    if(seq!==proactiveSeq)return
+    node.checked=d.enabled;node.indeterminate=false;node.disabled=false
+    el('proactive-status').textContent=!d.enabled?'已关闭主动建议。':d.quiet?'免打扰时段，建议暂停。':
+      d.cards.length?'当前有 '+d.cards.length+' 条本地建议。':'已开启，暂无新的建议。'
+    list.replaceChildren()
+    for(const card of d.cards){
+      const row=lifeNode(list,'li',''),body=lifeNode(row,'span','');body.className='proactive-body'
+      lifeNode(body,'strong',card.title+' · '+card.count+' 项')
+      for(const source of card.sources)lifeNode(body,'small',source.id+'号待办 · '+source.title+(source.due?' · '+beijing(source.due).slice(0,16):''))
+      lifeNode(body,'small',card.reason+(card.count>card.sources.length?'（仅展示前 '+card.sources.length+' 项）':''))
+      const actions=lifeNode(row,'div','');actions.className='proactive-actions'
+      if(card.kind==='conflict'){
+        const review=lifeNode(actions,'button','复盘');review.className='quiet'
+        review.onclick=()=>{
+          // Navigation hint only. No task body, no consent, no model or network action.
+          try{sessionStorage.setItem('eva.reviewLaunch',JSON.stringify({owner:session,signature:card.signature}))}
+          catch(_){notify('无法保留跳转线索，请从工作台自行打开项目复盘。');return}
+          location.assign('/agent#project-title')
+        }
+      }else{
+        const link=lifeNode(actions,'a','查看待办');link.href='#todos'
+      }
+      const ack=lifeNode(actions,'button','已读');ack.className='quiet'
+      ack.onclick=async()=>{
+        ack.disabled=true
+        try{await req('/api/proactive',{kind:card.kind,signature:card.signature})}
+        catch(e){notify(e.message)}
+        finally{await refreshProactive()}
+      }
+    }
+  }catch(e){if(seq===proactiveSeq){node.disabled=true;node.indeterminate=true;list.replaceChildren()
+    el('proactive-status').textContent='状态暂未核实，等待重新读取。'}}
+}
+el('proactive').onchange=async()=>{
+  const node=el('proactive'),enabled=node.checked
+  proactiveBusy=true;proactiveSeq++;node.disabled=true;node.indeterminate=true
+  el('proactive-cards').replaceChildren();el('proactive-status').textContent='正在更新授权…'
+  try{await req('/api/proactive',{enabled})}
+  catch(e){notify('建议开关未确认更新，请核对读回状态。')}
+  finally{proactiveBusy=false;await refreshProactive()}
+}
+let previewSeq=0
+for(const [button,kind] of [['morning-preview','brief'],['evening-preview','evening']]){
+  el(button).onclick=async()=>{
+    const seq=++previewSeq;el('brief-preview').textContent='正在读取当前登记待办…'
+    try{const data=await req('/api/proactive/'+kind);if(seq===previewSeq)el('brief-preview').textContent=data.text}
+    catch(e){if(seq===previewSeq)el('brief-preview').textContent='预览失败，请重试。'}
+  }
+}
+function setAccessState(value){
+  if(typeof value!=='boolean')throw Error('未收到有效授权状态。')
+  const input=el('access')
+  input.checked=value;input.indeterminate=false
+}
+function accessInfo(message){
+  el('access-info').textContent=message||(el('access').checked
+    ?'当前已允许本对话读取相关记忆。'
+    :'当前已关闭后续记忆读取，历史消息仍会保留。')
+}
+function pendingAccessView(){
+  el('access').indeterminate=true
+  accessInfo('另一页面正在更新授权，尚未确认结果。请稍后点击刷新建议与画像核对。')
+  el('metric').textContent=el('access-info').textContent
+  clearPersonal('授权更新中，旧建议已清除。')
+  resetSuggestions()
+}
 el('access').onchange=async()=>{
   clearWeek()
-  const input=el('access'),enabled=input.checked
-  accessPending=true;stateSeq++;clearPersonal()
-  if(!enabled)resetSuggestions()
+  try{localStorage.setItem('eva.accessChanged',String(Date.now()))}catch(_){}
+  const input=el('access'),enabled=input.checked,owner=session
+  accessPending=true;stateSeq++;clearPersonal();resetSuggestions()
+  // 请求未完成时显示待定，不把用户点击当作已提交的授权。
+  input.checked=!enabled;input.indeterminate=true
+  accessInfo('正在更新授权，等待本机确认…')
+  el('metric').textContent='正在更新授权…'
   taskBusy=true;sessionBusy(true)
   try{
-    const data=await req('/api/memory/access',{session,enabled})
-    input.checked=data.memoryAccess
-    if(!input.checked)resetSuggestions()
-    el('metric').textContent=input.checked?'已允许本对话读取相关记忆。':'已关闭后续记忆读取，历史消息仍会保留。'
+    const data=await req('/api/memory/access',{session:owner,enabled})
+    setAccessState(data.memoryAccess)
+    accessInfo()
+    el('metric').textContent=el('access-info').textContent
   }catch(e){
-    input.checked=!enabled
-    clearPersonal('授权状态未确认，请刷新重试。')
-    notify(e.message)
+    // POST 失败并不等于旧状态仍然有效；用同一会话 GET 读回，不自动重试写入。
+    let message='权限未能更新，当前状态暂未核实。请刷新建议与画像后再操作。'
+    try{
+      const state=await req('/api/state?session='+encodeURIComponent(owner))
+      if(state.memoryAccessPending){
+        pendingAccessView()
+        return
+      }
+      setAccessState(state.memoryAccess)
+      message='权限未能更新。读回：当前'+(input.checked?'仍允许读取记忆':'已关闭记忆读取')+'。如需变更，请重新点击授权开关。'
+    }catch(_){input.indeterminate=true}
+    accessInfo(message)
+    el('metric').textContent=message
+    clearPersonal('本次未更新授权，旧建议已清除。')
     return
   }finally{accessPending=false;taskBusy=false;sessionBusy(false)}
   refreshPersonal()
@@ -550,6 +720,7 @@ async function refreshBrief(){
     if(!body.childElementCount)lifeNode(body,'p','暂无定时日程或今日完成记录。')
     for(const rule of d.rules){
       const row=lifeNode(rules,'li',''),info=lifeNode(row,'span',rule.label)
+      row.id='rule-'+rule.id
       const name=Array.from(cadence.options).find(x=>x.value===rule.cadence).text
       lifeNode(info,'small',name+' '+rule.clock+(rule.quiet?' · 免打扰':'')+' · 下次 '+(rule.next?beijing(rule.next).slice(5,16):'待定'))
       const del=lifeNode(row,'button','停止');del.className='quiet'
@@ -679,6 +850,54 @@ async function previewMove(g,box){
   }catch(err){panel.textContent=err.message}
   finally{lockGoals(false)}
 }
+function renderGoalWatch(box,g){
+  let panel=box.querySelector('[data-watch-panel]')
+  if(!panel){panel=lifeNode(box,'div','');panel.dataset.watchPanel=String(g.id);panel.setAttribute('role','status')}
+  panel.replaceChildren()
+  const w=g.watch,states={active:'跟踪中',cancelled:'已取消复查',completed:'目标已完成，复查结束',stopped:'目标已停止，复查结束',expired:'跟踪期已结束',source_changed:'原记录缺失，复查已停止'}
+  panel.dataset.watchActive=w?.state==='active'?'1':'0'
+  const fmt=t=>t?beijing(t).slice(0,16):'—'
+  if(w){
+    lifeNode(panel,'p','后台进度复查：'+(states[w.state]||'状态未知')+' · '+w.checks+'/7 次').className='muted'
+    if(w.summary){
+      const a=w.summary
+      lifeNode(panel,'p','上次复查 '+fmt(w.checked)+'：完成 '+a.done+'/'+a.total+'、逾期 '+a.overdue+'、未定时间 '+a.undated+'。'+(a.sincePreviousDone===null?'':(' 较上次完成数 '+(a.sincePreviousDone>=0?'+':'')+a.sincePreviousDone+'。'))).className='muted'
+      lifeNode(panel,'p','依据本目标已登记待办 ID：'+a.sourceIds.join('、')+'。仅为检查时快照。').className='muted'
+    }
+    else if(w.state==='active')lifeNode(panel,'p','等待首次后台检查。').className='muted'
+    if(w.state==='active')lifeNode(panel,'p','下次复查 '+fmt(w.nextDue)+'；最长跟踪至 '+fmt(w.expires)+'（北京时间）').className='muted'
+  }
+  if(w?.state==='active'){
+    const b=lifeNode(panel,'button','取消后台复查');b.type='button';b.className='quiet';b.disabled=goalBusy
+    b.onclick=()=>watchAction(g,'watch_cancel')
+  }else if(!g.stopped&&g.done<g.total&&g.items.length===g.total){
+    const b=lifeNode(panel,'button','跟踪目标进度（7天）');b.type='button';b.className='quiet';b.disabled=goalBusy
+    b.onclick=()=>{if(window.confirm('开启本地后台复查：首次符合免打扰时段时检查，此后每天北京时间09:00，最多7次或7天。仅检查已登记任务，不自动提醒、改期或通知。随时可单独取消。'))watchAction(g,'watch_start')}
+  }
+}
+async function watchAction(g,action){
+  if(goalBusy)return
+  lockGoals(true);goalSeq++
+  try{
+    await req('/api/goals',{action,id:g.id,revision:g.watch?.revision||null})
+    goalStatus.textContent=action==='watch_start'?'已开启目标后台复查；不会发送系统通知。':'已取消后台复查，原目标计划保持不变。'
+  }catch(e){goalStatus.textContent=e.message+' 请刷新核对实际状态。'}
+  finally{lockGoals(false);await refreshGoals()}
+}
+let watchPoll=0
+async function refreshGoalWatches(){
+  if(goalBusy||document.hidden||!goalList.querySelector('[data-watch-active="1"]'))return
+  const seq=++watchPoll,rev=goalSeq
+  try{
+    const {goals}=await req('/api/goals')
+    if(goalBusy||seq!==watchPoll||rev!==goalSeq)return
+    for(const g of goals){
+      const panel=goalList.querySelector('[data-watch-panel="'+String(g.id)+'"]')
+      if(panel)renderGoalWatch(panel.parentElement,g)
+    }
+  }catch{}
+}
+
 async function refreshGoals(){
   const seq=++goalSeq
   try{
@@ -687,6 +906,7 @@ async function refreshGoals(){
     goalList.replaceChildren()
     for(const g of goals){
       const box=lifeNode(goalList,'article',''),head=lifeNode(box,'div','')
+      box.id='goal-'+g.id
       head.className='heading'
       lifeNode(head,'h3',g.title)
       lifeNode(head,'span',(g.stopped?'已停止 · ':g.done===g.total?'已完成 · ':'')+g.done+' / '+g.total).className='badge'
@@ -704,6 +924,7 @@ async function refreshGoals(){
         lifeNode(label,'span',item.title).className=item.done?'done':''
         lifeNode(row,'time',beijing(item.due).slice(0,16))
       }
+      renderGoalWatch(box,g)
       if(!g.stopped&&g.done<g.total){
         box.dataset.goalId=String(g.id)
         const card=lifeNode(box,'button','打开桌面计划卡')
@@ -727,6 +948,7 @@ setInterval(()=>{refreshBrief();if(!switching)refreshPersonal()},60000)
 window.addEventListener('pagehide',()=>{clearPersonal();clearWeek()})
 window.addEventListener('pageshow',e=>{if(e.persisted)refresh(true).catch(()=>notify('请刷新页面'))})
 refreshReminders();setInterval(refreshReminders,5000);
+refreshProactive();setInterval(refreshProactive,5000);setInterval(refreshGoalWatches,10000);
 refresh(true).catch(e=>notify(e.message));health();setInterval(health,15000)
 
 
@@ -777,6 +999,7 @@ function showContext(data,owner){
   lifeNode(box,'strong',item.previous?'更新这条长期记忆？':'要记住这句话吗？')
   if(item.previous)lifeNode(box,'p','原内容：'+item.previous)
   lifeNode(box,'p',item.text+(item.days?'（30 天后停用）':''))
+  if(item.sourceMessage)lifeNode(box,'small','来源：本会话已保存用户消息 #'+item.sourceMessage+'，原话：'+item.evidence)
   const ok=lifeNode(box,'button',item.previous?'确认替换':'确认记住')
   const no=lifeNode(box,'button','不保存')
   no.className='quiet'
@@ -829,14 +1052,15 @@ el('wiki-go').onclick=async()=>{
     wikiTicket=null
     resetWiki()
     if(r.status!=='unverified_body'){
-      box.textContent='没有找到标题和版本均匹配的可读正文。'
+      box.textContent='没有找到标题、版本及同次证据均匹配的可读正文。可信引用 0 条。'
       return
     }
     lifeNode(box,'h3',r.title)
     lifeNode(box,'p',r.body)
+    lifeNode(box,'small','候选页 '+r.receipt.source_id+' · 响应摘要 '+r.receipt.body_sha256+' · 摘录摘要 '+r.receipt.excerpt_sha256)
     const a=lifeNode(box,'a','查看对应修订 '+r.revid)
     a.href=r.url;a.target='_blank';a.rel='noopener noreferrer'
-    lifeNode(box,'p','代理读取，未独立核验上游。链接由修订号生成，点击后访问维基百科。')
+    lifeNode(box,'p','代理读取，未独立核验上游，可信引用 0 条。修订链接由返回的修订号生成，未另行访问核验。')
   }catch(e){if(version===wikiEpoch)resetWiki(e.message)}
 }
 

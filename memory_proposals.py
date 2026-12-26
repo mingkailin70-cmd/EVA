@@ -76,8 +76,12 @@ def assess(text: str, output: str, *, origin: str, opted_in: bool) -> tuple[list
             continue
         if HARD_BLOCK.search(evidence) or HARD_BLOCK.search(summary):
             continue
-        if kind != "hypothesis" and not re.search(CUE[kind], evidence):
-            continue
+        if kind != "hypothesis":
+            # First-person full clause only: a model must not crop away a qualifier or
+            # transform a third-party quote into the user's own long-term fact.
+            clauses={x.strip() for x in re.split(r"[。！？；;!?\n]+",text) if x.strip()}
+            if evidence not in clauses or not evidence.startswith("我") or _EXTRA_VETO.search(evidence) or not re.search(CUE[kind], evidence):
+                continue
         if kind == "hypothesis" and not 3 <= len(summary) <= 100:
             continue
         if evidence in seen:
