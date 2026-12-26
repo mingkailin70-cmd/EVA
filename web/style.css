@@ -107,3 +107,10 @@
 .today-project-card h3{font-size:1rem;margin:0 0 .35rem}
 .today-project-card p{margin:.5rem 0}
 #today-project-review{border:1px solid #527861;padding:.4rem .6rem;font-size:.9rem}
+
+.combined-fields{display:grid;grid-template-columns:2fr 1.2fr 1fr;gap:1rem;margin:1rem 0}
+.combined-fields label{min-width:0}
+.combined-fields input{margin-top:.4rem}
+#combined-result blockquote{margin:1rem 0 0;padding:.7rem 1rem;border-left:3px solid #85bc96;overflow-wrap:anywhere}
+#combined-result a{color:#ace3bf}
+@media(max-width:760px){.combined-fields{grid-template-columns:1fr}}

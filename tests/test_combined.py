@@ -1,0 +1,95 @@
+from unittest import TestCase
+from unittest.mock import patch
+import workbench as wb
+
+class Combined(TestCase):
+    def setUp(self):
+        self.host=wb.Workbench()
+        self.calls=[]
+        self.route=1
+        for p in (patch.object(wb.web,"network",lambda:self.route),
+                  patch.object(wb.web,"fetch",self.fetch)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.scope=dict(action="prepare",query="Python pathlib documentation",
+                        keyword="pathlib",domain="docs.python.org",desktop=False)
+        self.key=self.run_action(self.scope)["id"]
+        self.confirm=dict(action="confirm",id=self.key)
+
+    def run_action(self,body,owner="a"):
+        return self.host.request(owner,body,lambda *_:self.fail("single path"))
+
+    def fetch(self,url,route,guard,events):
+        self.calls.append(url)
+        html=('<h2><a href="https://docs.python.org/3/library/pathlib.html">Pathlib</a></h2>'
+              if len(self.calls)==1 else '<title>Pathlib</title><p>Pathlib is a module for working with file system paths.</p>')
+        events.append(wb.web.provenance.event(url,html.encode(),"TLSv1.3",b"test",1))
+        return html
+
+    def test_read(self):
+        self.assertFalse(self.calls)
+        with self.assertRaises(PermissionError):
+            self.run_action(self.confirm,"b")
+        obs=self.run_action(self.confirm)["review"]["web.excerpt"]
+        self.assertTrue(obs["passages"])
+        self.assertFalse(obs["sources"])
+        with self.assertRaises(PermissionError):
+            self.run_action(self.confirm)
+        self.assertEqual(len(self.calls),2)
+
+    def test_cancel_during_search(self):
+        def cancel(*args):
+            self.run_action(dict(action="cancel",id=self.key))
+            return self.fetch(*args)
+        with patch.object(wb.web,"fetch",cancel), self.assertRaises(PermissionError):
+            self.run_action(self.confirm)
+        self.assertEqual(len(self.calls),1)
+
+    def test_changed_route(self):
+        self.route=2
+        with self.assertRaises(PermissionError):
+            self.run_action(self.confirm)
+        self.assertFalse(self.calls)
+
+    def test_no_injected_scope(self):
+        with self.assertRaises(ValueError):
+            self.run_action(dict(self.confirm,query="other"))
+        with self.assertRaises(ValueError):
+            self.run_action(dict(self.scope,desktop=True))
+        self.assertFalse(self.calls)
+
+    def test_other_domain(self):
+        key=self.run_action(dict(self.scope,domain="www.fuzhou.gov.cn"))["id"]
+        result=self.run_action(dict(action="confirm",id=key))
+        self.assertEqual(result["review"]["web.excerpt"]["state"],"discovery_only")
+        self.assertEqual(len(self.calls),1)
+
+    def test_wrong_article(self):
+        def swapped(*args):
+            html=self.fetch(*args)
+            if len(self.calls)==2:
+                args[-1][-1]["url"]="https://docs.python.org/other"
+            return html
+        with patch.object(wb.web,"fetch",swapped), self.assertRaises(ValueError):
+            self.run_action(self.confirm)
+        self.assertEqual(len(self.calls),2)
+
+    def test_deadline(self):
+        self.host.jobs[self.key]["end"]=0
+        with self.assertRaises(PermissionError):
+            self.run_action(self.confirm)
+        self.assertFalse(self.calls)
+
+    def test_model_cannot_add_action(self):
+        from contextlib import nullcontext
+        from test_host_run import Desktop
+        self.host.desktop=lambda:nullcontext(Desktop())
+        key=self.run_action(dict(self.scope,desktop=True))["id"]
+        def planner(prompt,raw):
+            self.assertNotIn("private",raw)
+            self.assertNotIn("pathlib",raw)
+            return "desktop.confirm"
+        result=self.host.request("a",dict(action="confirm",id=key),planner)
+        self.assertFalse(result["decisions"])
+        self.assertEqual(len(result["trace"]),5)
+        self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)

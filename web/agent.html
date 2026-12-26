@@ -3,6 +3,16 @@
 <title>本机 Agent · EVA</title><link rel="stylesheet" href="/style.css"><script src="/agent.js" defer></script><script src="/project-preview.js" defer></script></head>
 <body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
+<section class="panel" aria-labelledby="combined-title">
+<h2 id="combined-title">检索与原页核对</h2>
+<div class="combined-fields"><label>公开搜索词<input id="combined-query" maxlength="100" placeholder="例如 Python pathlib documentation"></label>
+<label>只读取此域名<input id="combined-domain" value="docs.python.org" maxlength="100"></label>
+<label>原页关键词<input id="combined-keyword" placeholder="例如 pathlib" maxlength="60"></label>
+</div><label id="combined-test" hidden><input type="checkbox" id="combined-desktop">同时读取自建测试窗口并预览修改，不写入</label>
+<button id="combined-start">预览范围</button>
+<button id="combined-cancel" class="quiet" hidden>取消</button>
+<p id="combined-state" role="status">仅确认后发送公开词至 Bing。不会访问个人窗口。</p>
+<div id="combined-result"></div></section>
 <section class="panel" aria-labelledby="flow-title">
 <h2 id="flow-title">跨工具任务</h2>
 <label for="flow-mode">任务范围</label>

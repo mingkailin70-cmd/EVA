@@ -48,6 +48,8 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css"),
           "/agent": ( "agent.html", "text/html"), "/agent.js": ("agent.js", "text/javascript"),
           "/project-preview.js": ("project-preview.js", "text/javascript")}
+from workbench import Workbench
+workbench = Workbench()
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
 
@@ -403,6 +405,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"本地建议暂时无法读取。"},503)
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
+        if self.path == "/api/agent/combined":
+            return self.output({"desktopPreview": workbench.desktop is not None})
         if self.path == "/api/health":
             return self.output({"version":"1.15-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
@@ -415,7 +419,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 1 <= size <= 10000:
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
-            agent_path = self.path in ("/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
+            agent_path = self.path in ("/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
             payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/goals","/api/agent/project-preview","/api/experiences") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
@@ -636,6 +640,19 @@ class Handler(BaseHTTPRequestHandler):
                     GOAL_HOST.release_idle_managed(owner)
                     return self.output({"state":"unavailable","observations":[],"writes":0,
                                         "note":"权限读取暂不可用，请重新确认。"},503)
+
+            if self.path == "/api/agent/combined":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台操作。"},403)
+                try:
+                    owner = session_key(payload.pop("session",None))
+                    return self.output(workbench.request(owner,payload,infer_suggestion))
+                except PermissionError:
+                    return self.output({"error":"已取消、网络变化或授权过期，请重新预览。"},409)
+                except (ValueError,KeyError):
+                    return self.output({"error":"检查公开词、目标域名、原页或桌面授权。"},422)
+                except (OSError,RuntimeError,Busy):
+                    return self.output({"error":"读取未完成，未写入。"},503)
 
             if self.path == "/api/agent/workflow":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:

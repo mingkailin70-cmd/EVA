@@ -267,3 +267,62 @@ for(const app of ['Word','Excel']){
     finally{ticket=null;mode.disabled=question.disabled=run.disabled=false;}
   };
 }
+
+{
+  const endpoint='/api/agent/combined';
+  fetch(endpoint,{redirect:'error',cache:'no-store'}).then(r=>r.json()).then(cap=>{
+    $('combined-test').hidden=cap.desktopPreview!==true;
+  }).catch(()=>{});
+  const start=$('combined-start'), cancel=$('combined-cancel');
+  const status=$('combined-state'), result=$('combined-result');
+  const inputs=['query','domain','keyword','desktop'].map(k=>$('combined-'+k));
+  let id=null, generation=0;
+  function clear(message){
+    generation++;
+    id=null;
+    inputs.forEach(i=>i.disabled=false);
+    cancel.hidden=true;
+    start.disabled=false;
+    start.textContent='预览范围';
+    status.textContent=message;
+  }
+  cancel.onclick=()=>{
+    const key=id;
+    clear('已停止显示结果，已发出的请求无法撤回。');
+    if(key)post(endpoint,{action:'cancel',id:key}).catch(()=>{});
+  };
+  start.onclick=async()=>{
+    const current=++generation;
+    const [q,d,k,t]=inputs;
+    const body=id?{action:'confirm',id}:{action:'prepare',query:q.value.trim(),domain:d.value.trim(),keyword:k.value.trim(),desktop:t.checked};
+    result.replaceChildren();
+    start.disabled=true;
+    inputs.forEach(i=>i.disabled=true);
+    status.textContent=id?'正在读取…':'正在核对范围…';
+    try{
+      const r=await post(endpoint,body);
+      if(current!==generation)return;
+      if(r.error)return clear(r.error);
+      if(body.action==='prepare'){
+        id=r.id;
+        status.textContent='发送至 Bing：'+r.query+'。只读取 '+r.domain+' 的一条匹配结果，核对“'+r.keyword+'”。'+(r.desktop?'同时预览自建窗口。':'');
+        cancel.hidden=false;
+        start.disabled=false;
+        start.textContent='确认并执行';
+        return;
+      }
+      const labels={'web.search':'搜索','web.read':'检查命中','web.excerpt':'核对摘录','desktop.inspect':'读取测试控件','desktop.preview_value':'预览变更'};
+      clear(r.trace.map(n=>labels[n]||n).join(' → '));
+      const obs=r.review['web.excerpt'];
+      put(result,'p',obs.passages.length?'单页观察，代理上游未独立核验。':'没有匹配的原文，无法引用。');
+      if(obs.url){
+        const link=put(result,'a','打开原页 · '+new URL(obs.url).hostname);
+        link.href=obs.url;
+        link.rel='noopener noreferrer';
+        link.target='_blank';
+      }
+      obs.passages.forEach(v=>put(result,'blockquote',v));
+      if(r.review['desktop.preview_value'])put(result,'p','已预览自建窗口，未写入。');
+    }catch{if(current===generation)clear('连接中断，请重新核对。');}
+  };
+}
