@@ -85,3 +85,10 @@ class Routing(unittest.TestCase):
             chooser("choose",'{"available":["x"],"completed":[],"model":"muse"}')
         qwen.complete_step.assert_called_once()
         muse.complete_step.assert_called_once()
+
+    def test_research_choices_reject_extra_tokens(self):
+        frame = {"completed":["web.search"], "available":["desktop.inspect","web.read"]}
+        for invalid in (", web.read", "web.search", "web.read()", "web.read, desktop.inspect"):
+            with self.subTest(reply=invalid):
+                self.assertEqual(choose(frame, lambda _: invalid), ("desktop.inspect","fallback"))
+        self.assertEqual(choose(frame, lambda _: "web.read"), ("web.read","model"))

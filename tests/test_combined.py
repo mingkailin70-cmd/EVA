@@ -128,3 +128,23 @@ class Combined(TestCase):
         planner.assert_called_once()
         self.assertEqual([s["selectedBy"] for s in result["steps"]],["budget"]+["dependency"]*4)
         self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)
+
+    def test_model_selects_research_then_dependencies(self):
+        from contextlib import nullcontext
+        from test_host_run import Desktop
+        import json
+        self.host.desktop=lambda:nullcontext(Desktop())
+        key=self.run_action(dict(self.scope,desktop=True))["id"]
+        choices=["web.search","web.read","web.excerpt"]
+        def planner(prompt,raw):
+            frame=json.loads(raw)
+            self.assertIn("completed",prompt)
+            self.assertIn("available",prompt)
+            step=choices[len(frame["completed"])]
+            self.assertIn(step,frame["available"])
+            self.assertNotIn(step,frame["completed"])
+            return step
+        result=self.host.request("a",dict(action="confirm",id=key),planner)
+        self.assertEqual(result["decisions"],choices)
+        self.assertEqual([s["selectedBy"] for s in result["steps"]],["model"]*3+["dependency"]*2)
+        self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)

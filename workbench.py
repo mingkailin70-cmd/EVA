@@ -142,7 +142,7 @@ class Workbench:
                         actor="dependency"
                     else:
                         step,actor=choose(frame,lambda data: infer(
-                            "只从 available 中选一个工具名，不加参数或解释。",json.dumps(data)))
+                            "选择下一步。completed 中的工具已经执行，禁止重复。只能逐字输出 available 数组中的一个完整工具名，不加参数或解释。",json.dumps(data)))
                         use_plan=actor in ("fallback","budget")
                     if actor=="model":
                         decisions.append(step)
