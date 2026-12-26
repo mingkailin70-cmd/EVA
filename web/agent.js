@@ -315,7 +315,7 @@ for(const app of ['Word','Excel']){
       clear(r.trace.map(n=>labels[n]||n).join(' → '));
       const details=put(result,'details','');
       put(details,'summary','查看步骤选择和耗时');
-      const actors={dependency:'依赖顺序',model:'模型选择',fallback:'默认顺序'};
+      const actors={dependency:'依赖顺序',model:'模型选择',fallback:'默认顺序',budget:'推理超限，使用依赖顺序'};
       for(const step of r.steps){
         put(details,'p',labels[step.tool]+' · '+actors[step.selectedBy]+' · '+step.ms+' ms');
       }

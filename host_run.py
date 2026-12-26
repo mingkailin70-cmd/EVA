@@ -71,6 +71,11 @@ class HostRun:
         self._failed = False
         self._lock = Lock()
 
+    def plan(self, targets):
+        with self._lock:
+            self._frame()
+            return self._run.plan(targets)
+
     def advance(self, names):
         # 拒绝同一任务并发提交，撤权由宿主独立处理。
         if not self._lock.acquire(blocking=False):

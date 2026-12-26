@@ -9,8 +9,11 @@ class ModelInput:
     profile: str
     history: tuple[tuple[str, str], ...]
     user: str
+    max_tokens: int = 3072
 
     def __post_init__(self):
+        if type(self.max_tokens) is not int or not 1 <= self.max_tokens <= 3072:
+            raise ValueError("invalid token budget")
         if self.effort not in ("off", "low", "high"):
             raise ValueError("invalid effort")
         if not isinstance(self.profile, str) or not isinstance(self.user, str):
@@ -41,7 +44,8 @@ class ModelPort:
             if not isinstance(request, ModelInput):
                 raise ValueError("invalid model input")
             history = [{"role": role, "content": text} for role, text in request.history]
-            return self.engine.stream(request.effort, request.profile, history, request.user, image=image)
+            opts = {} if request.max_tokens == 3072 else {"max_tokens": request.max_tokens}
+            return self.engine.stream(request.effort, request.profile, history, request.user, image=image, **opts)
 
         return exclusive_stream(self.engine, self.limit, self.demand, stop, invoke)
 

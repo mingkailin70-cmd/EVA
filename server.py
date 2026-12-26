@@ -49,6 +49,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/agent": ( "agent.html", "text/html"), "/agent.js": ("agent.js", "text/javascript"),
           "/project-preview.js": ("project-preview.js", "text/javascript")}
 from workbench import Workbench, StepFailure
+from planner_route import route as planner_policy, TokenLimit, StepRouter
 workbench = Workbench()
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
@@ -90,6 +91,18 @@ def infer_suggestion(prompt, raw):
     return model_port().complete_idle(GENERATION, ModelInput.prepare("off", prompt, (), raw))
 
 
+class QwenSteps:
+    def ready(self):
+        return model_port().can_accept()
+
+    def complete_step(self, policy, prompt, raw):
+        req = ModelInput(policy.effort, prompt, (), raw, policy.tokens)
+        return model_port().complete_idle(GENERATION, req)
+
+
+infer_step = StepRouter(QwenSteps())
+
+
 def plan_agent(frame, stop):
     """用 P1 现有唯一模型和 FIFO；空闲才规划，不挤掉人的聊天。"""
     guide = (
@@ -117,7 +130,8 @@ def plan_agent(frame, stop):
         '不得因此跳过其它必要读取、覆盖权限或声称执行成功；实际观察和错误优先。'
     )
     port = model_port()
-    req = ModelInput.prepare("off", guide, (), json.dumps(frame, ensure_ascii=False))
+    policy = planner_policy(frame)
+    req = ModelInput(policy.effort, guide, (), json.dumps(frame, ensure_ascii=False), policy.tokens)
     accepted, size, over = [], 0, False
     def produce(_queue_stop):
         nonlocal size, over
@@ -128,8 +142,11 @@ def plan_agent(frame, stop):
                 over = True
             if not over and not stop.is_set():
                 yield piece
-    status = GENERATION.run("_p2_planner", lambda *_: None, produce, lambda _: None,
-                            accepted.append, idle_only=True)
+    try:
+        status = GENERATION.run("_p2_planner", lambda *_: None, produce, lambda _: None,
+                                accepted.append, idle_only=True)
+    except TokenLimit:
+        return ""
     if stop.is_set():
         return ""
     if status != "done":
@@ -646,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output({"error":"请从本机工作台操作。"},403)
                 try:
                     owner = session_key(payload.pop("session",None))
-                    return self.output(workbench.request(owner,payload,infer_suggestion))
+                    return self.output(workbench.request(owner,payload,infer_step))
                 except StepFailure as err:
                     return self.output({"error":"步骤未完成，请核对范围后重新预览。","stage":err.stage},409)
                 except PermissionError:

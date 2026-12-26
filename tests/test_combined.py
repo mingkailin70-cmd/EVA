@@ -115,3 +115,16 @@ class Combined(TestCase):
         self.assertEqual(result["decisions"],["web.search"])
         self.assertEqual(result["steps"][0]["selectedBy"],"model")
         self.assertEqual(result["steps"][-1]["selectedBy"],"dependency")
+
+    def test_budget_falls_back_once(self):
+        from contextlib import nullcontext
+        from test_host_run import Desktop
+        from planner_route import TokenLimit
+        from unittest.mock import Mock
+        self.host.desktop=lambda:nullcontext(Desktop())
+        key=self.run_action(dict(self.scope,desktop=True))["id"]
+        planner=Mock(side_effect=TokenLimit)
+        result=self.host.request("a",dict(action="confirm",id=key),planner)
+        planner.assert_called_once()
+        self.assertEqual([s["selectedBy"] for s in result["steps"]],["budget"]+["dependency"]*4)
+        self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)

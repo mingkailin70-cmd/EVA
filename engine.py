@@ -92,11 +92,14 @@ class Engine:
             raise OSError("PolyStrata protocol error")
         return line
 
-    def stream(self, effort, profile, history, user, *, image=None):
+    def stream(self, effort, profile, history, user, *, image=None, max_tokens=3072):
+        from planner_route import TokenLimit
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 3072:
+            raise ValueError("invalid token budget")
         def turn(role, body):
             return f"<|im_start|>{role}\n{body}<|im_end|>\n"
         head = turn("system", f"Reasoning effort is set to {effort}.") + turn("system", clean(profile))
-        prefix = "GEN 3072 "
+        prefix = f"GEN {max_tokens} "
         visual = ""
         if image is not None:
             vector, count = image
@@ -106,7 +109,7 @@ class Engine:
             if pad != 248056:
                 raise ValueError("模型缺少匹配的图像标记")
             visual = "<|vision_start|>" + "<|image_pad|>" * count + "<|vision_end|>"
-            prefix = f"GENI 3072 image_pad={pad} {vector} "
+            prefix = f"GENI {max_tokens} image_pad={pad} {vector} "
         tail = turn("user", visual + clean(user)) + "<|im_start|>assistant\n<think>"
         if effort == "off":
             tail += "</think>"
@@ -131,7 +134,9 @@ class Engine:
                 line = self.line()
                 if line.startswith(b"DONE"):
                     complete = True
-                    if count >= 3072 or not visible:
+                    if count >= max_tokens:
+                        raise TokenLimit()
+                    if not visible:
                         raise ValueError()
                     break
                 if not line.startswith(b"T "):

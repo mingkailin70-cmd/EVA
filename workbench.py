@@ -8,6 +8,7 @@ import time
 
 import public_web as web
 from host_run import HostRun
+from planner_route import choose
 from source_receipt import digest
 
 
@@ -124,21 +125,27 @@ class Workbench:
             stage="desktop.open" if job["desktop"] else "scope"
             with self.desktop() if job["desktop"] else nullcontext() as desktop:
                 run=HostRun(guard,research=(search,owner,key,q,terms),desktop=desktop)
+                targets=["web.excerpt"] + (["desktop.preview_value"] if desktop is not None else [])
+                required=run.plan(targets)
                 frame=run.frame()
+                use_plan=False
                 while frame["available"]:
-                    ready=frame["available"]
-                    step=ready[0]
+                    guard()
+                    frame["available"]=[n for n in frame["available"] if n in required]
+                    if not frame["available"]:
+                        raise ValueError("unexpected tool")
                     started=time.monotonic()
-                    actor="dependency"
-                    if len(ready)>1:
-                        stage="planner"
-                        actor="fallback"
-                        choice=infer("只从 available 中选一个工具名，不加参数或解释。",
-                                     json.dumps(frame)).strip().strip('"')
-                        if choice in ready:
-                            step=choice
-                            decisions.append(step)
-                            actor="model"
+                    stage="planner"
+                    # 只要模型给出无效选择或超限，后续按同一已确认的依赖图执行。
+                    if use_plan:
+                        step=next(n for n in required if n in frame["available"])
+                        actor="dependency"
+                    else:
+                        step,actor=choose(frame,lambda data: infer(
+                            "只从 available 中选一个工具名，不加参数或解释。",json.dumps(data)))
+                        use_plan=actor in ("fallback","budget")
+                    if actor=="model":
+                        decisions.append(step)
                     stage=step
                     frame=run.advance([step])
                     steps.append(dict(tool=step,selectedBy=actor,ms=round((time.monotonic()-started)*1000)))

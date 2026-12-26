@@ -24,6 +24,15 @@ class ToolRun:
         # 执行任何工具前拒绝循环，包括有独立可运行节点的图。
         self.default = list(TopologicalSorter(graph).static_order())
 
+    def plan(self, targets):
+        """从已授权的目标反推必需工具，略过已有结果和无关分支。"""
+        validate_batch(targets, self.steps)
+        needed = set(targets).difference(self.results)
+        for name in reversed(self.default):
+            if name in needed:
+                needed.update(d for d in self.steps[name][0] if d not in self.results)
+        return [name for name in self.default if name in needed]
+
     def dispatch(self, names):
         validate_batch(names,self.steps,self.results)
         ready = set(self.results)
