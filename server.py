@@ -52,7 +52,7 @@ from workbench import Workbench, StepFailure
 from planner_route import route as planner_policy, TokenLimit, StepRouter
 from research_desk import ResearchDesk
 from office_preview import PreviewUnavailable
-research_desk = ResearchDesk()
+research_desk = ResearchDesk(os.getenv("EVA_OFFICE_COPY_DIR"))
 workbench = Workbench()
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()

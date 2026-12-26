@@ -26,7 +26,8 @@ def office_draft(query, pages):
 
 
 class ResearchDesk:
-    def __init__(self):
+    def __init__(self, copy_dir=None):
+        self.copy_dir = office_preview.output_root(copy_dir) if copy_dir else None
         self.jobs = {}
         self.lock = threading.Lock()
 
@@ -59,7 +60,7 @@ class ResearchDesk:
         if action == "prepare" and set(payload)=={"action","query"}:
             return self.prepare(owner, payload["query"])
         fields = {"search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
-                  "office":{"nonce","application"}}
+                  "office":{"nonce","application"}, "save":{"nonce","application"}}
         if not isinstance(action,str) or action not in fields or set(payload) != {"action","id"} | fields[action]:
             raise ValueError()
         key = payload["id"]
@@ -69,9 +70,12 @@ class ResearchDesk:
             job = self.jobs.get(key)
             if not job or job["owner"] != owner or job["until"] <= time.monotonic():
                 raise PermissionError()
-            if action == "office":
-                if (job["state"] != "office" or payload["nonce"] != job["nonce"]
-                        or payload["application"] not in ("Word","Excel")):
+            if action in ("office", "save"):
+                app = payload["application"]
+                if job["state"] != "office" or app not in ("Word","Excel"):
+                    raise PermissionError()
+                expected = job["nonce"] if action == "office" else job["copies"].get(app)
+                if not expected or payload["nonce"] != expected:
                     raise PermissionError()
                 # 先消费再启动，超时或结果未知均不得自动重发。
                 del self.jobs[key]
@@ -86,10 +90,12 @@ class ResearchDesk:
             if job.get("scope"):
                 job["scope"].cancel()
             return dict(cancelled=True)
-        if action == "office":
+        if action in ("office", "save"):
             def before_open():
                 if public_web.network() != job["route"] or time.monotonic() >= job["until"]:
                     raise PermissionError()
+            if action == "save":
+                return office_preview.save_copy(payload["application"], job["draft"], before_open, self.copy_dir)
             return office_preview.check_draft(payload["application"], job["draft"], before_open)
         try:
             query = job["ticket"]["queries"][0]
@@ -120,6 +126,8 @@ class ResearchDesk:
                     for o in review["observations"]])
                 draft = office_draft(query, result["pages"])
                 if draft:
+                    if self.copy_dir:
+                        result["copies"] = {"Excel": secrets.token_urlsafe(24)}
                     result.update(draft=draft, nonce=secrets.token_urlsafe(24))
             scope.guard()
             with self.lock:
@@ -129,7 +137,7 @@ class ResearchDesk:
                     if draft:
                         # 不保留原始网页。桌面只收到展示过的纯文本。
                         self.jobs[key] = dict(owner=owner, state="office", draft=draft,
-                                              nonce=result["nonce"], route=scope.route,
+                                              nonce=result["nonce"], copies=result.get("copies", {}), route=scope.route,
                                               until=min(job["until"], time.monotonic()+60))
                     else:
                         del self.jobs[key]

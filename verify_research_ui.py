@@ -7,7 +7,8 @@ import threading
 from playwright.sync_api import sync_playwright, expect
 
 
-def run(app, tmp):
+def run(app, tmp, save=False):
+    os.environ["EVA_OFFICE_COPY_DIR"] = str(tmp) if save else ""
     os.environ.update(EVA_NO_MODEL="1", EVA_DB=str(tmp/"demo.db"),
                       EVA_PROJECT_DB=str(tmp/"projects.db"))
     import server
@@ -70,7 +71,22 @@ def run(app, tmp):
             page.click("#desk-output summary")
             expect(page.locator("#desk-output pre")).to_contain_text("未核验")
             assert len(calls)==4
-            if app:
+            if save:
+                import hashlib
+                with page.expect_response(lambda r:r.url.endswith("research-desk") and
+                                          r.request.post_data_json["action"]=="save",timeout=42000) as saved:
+                    page.get_by_text(f"确认另存 {app} 副本",exact=True).click()
+                receipt = saved.value.json()
+                print(receipt)
+                expect(page.locator("#desk-output details p")).to_contain_text("已重新打开")
+                target = tmp / receipt["filename"]
+                assert hashlib.sha256(target.read_bytes()).hexdigest() == receipt["sha256"]
+                request = saved.value.request
+                retry = page.request.post(request.url,data=request.post_data_json,
+                                          headers={"Origin":f"http://127.0.0.1:{server.PORT}"})
+                assert not retry.ok and list(tmp.glob("EVA-*")) == [target]
+                print("replay",retry.status)
+            elif app:
                 page.get_by_text(f"确认用 {app} 检查草稿",exact=True).click()
                 expect(page.locator("#desk-output details p")).to_contain_text("未保存",timeout=42000)
             else:
@@ -90,6 +106,9 @@ def run(app, tmp):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--app", choices=("Word","Excel"))
+    parser.add_argument("--save-copy",action="store_true")
     args=parser.parse_args()
+    if args.save_copy and args.app != "Excel":
+        parser.error("--save-copy requires --app Excel")
     with tempfile.TemporaryDirectory() as tmp:
-        run(args.app, Path(tmp))
+        run(args.app, Path(tmp), args.save_copy)

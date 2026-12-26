@@ -349,8 +349,9 @@ for(const app of ['Word','Excel']){
     put(box,'pre',result.draft);
     const msg=put(box,'p','确认后仅在所选应用的新空文档中写入、读回并关闭，不保存。若应用正在使用则停止。');
     const buttons=[];
-    for(const application of ['Word','Excel']){
-      const button=put(box,'button','确认用 '+application+' 检查草稿');
+    if(result.copies)msg.textContent='检查草稿不保存。另存会在宿主指定目录生成一个新文件，关闭后重新打开核对。只能选择一次。';
+    for(const [application,save] of [['Word',false],['Excel',false],...Object.keys(result.copies||{}).map(app=>[app,true])]){
+      const button=put(box,'button',save?'确认另存 '+application+' 副本':'确认用 '+application+' 检查草稿');
       buttons.push(button);
       button.onclick=async()=>{
         if(button.disabled || !box.isConnected)return;
@@ -359,8 +360,10 @@ for(const app of ['Word','Excel']){
         query.disabled=next.disabled=true;
         msg.textContent='正在检查独立文档…';
         try{
-          const reply=await send({id:key,action:'office',nonce:result.nonce,application});
-          msg.textContent=reply.state==='checked' && reply.application===application
+          const reply=await send({id:key,action:save?'save':'office',nonce:save?result.copies[application]:result.nonce,application});
+          msg.textContent=save && reply.state==='saved' && reply.application===application
+            ? '已重新打开并核对副本 '+reply.filename
+            : reply.state==='checked' && reply.application===application
             ? application+' 已读回一致的文本，临时文档已关闭，未保存。'
             : reply.error || '未核实执行结果。';
         }catch{msg.textContent='未收到应用回执，请核对应用状态，不会自动重发。';}

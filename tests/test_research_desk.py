@@ -129,3 +129,31 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(len(self.calls),1)
         self.calls.clear()
         self.assertEqual(len(self.draft()["pages"]),2)
+
+    def test_save_requires_separate_consent_and_no_retry(self):
+        import tempfile
+        from office_preview import PreviewUnavailable
+        self.desk.copy_dir = self.enterContext(tempfile.TemporaryDirectory())
+        data = self.draft()
+        nonce = data["copies"]["Excel"]
+        with patch("office_preview.save_copy", side_effect=PreviewUnavailable) as save:
+            for app, token in [("Word",nonce), ("Excel",data["nonce"])]:
+                with self.assertRaises(PermissionError):
+                    self.call("save",application=app,nonce=token)
+            with self.assertRaises(ValueError):
+                self.call("save",application="Excel",nonce=nonce,path="other.xlsx")
+            with self.assertRaises(PreviewUnavailable):
+                self.call("save",application="Excel",nonce=nonce)
+            with self.assertRaises(PermissionError):
+                self.call("save",application="Excel",nonce=nonce)
+            save.assert_called_once()
+
+    def test_cancel_blocks_save(self):
+        import tempfile
+        self.desk.copy_dir = self.enterContext(tempfile.TemporaryDirectory())
+        nonce = self.draft()["copies"]["Excel"]
+        self.call("cancel")
+        with patch("office_preview.save_copy") as save:
+            with self.assertRaises(PermissionError):
+                self.call("save",application="Excel",nonce=nonce)
+            save.assert_not_called()
