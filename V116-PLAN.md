@@ -75,3 +75,13 @@
 工作台 /api/agent/native-preview 接受 confirm、status、cancel，按会话和任务隔离。默认 native_previews=None 不显示入口。可信本机入口登记 PreviewRegistry(picker)，picker.offer(task, callback) 仅保存本地回调，picker.discard(task) 释放；在用户从本机选择宿主自有草稿窗口、控件及拟预览值后，前台仍匹配才可调用 callback(hwnd, install_pin, control_id, proposal)。安装摘要由可信主机预配，禁止由网页或模型选择。60 秒过期，仅一次尝试，失焦不自动重试。网页仅显示状态和有无差异。此入口不提交写入。
 
 原生依赖 DesktopBridge.exe 不入库；安装须与 selected_host.py 的两项 SHA 一致，desktop_port.py 保留 Dot 原字节及文件末空行。此轮未启动桥接程序。真实 Edge 159 与本机 HTTP 使用替身选择器和控件，确认、回传、取消通过。开发目录和无桥接程序的源码快照分别运行同一组 230 项回归。尚缺可信前台选择器实际注册及真人前景操作，不能算第三方窗口真验。
+
+## 12 月 27 日 · c8be990 单模型分段联验
+
+用已预热的 Qwen4 IQ4_XS 32K、独立 Edge 159 和临时库测试。浏览器子进程总耗时 8.123 秒，含启动退出，不含模型加载及正式恢复。Web 与自建窗口组合用时 6.020 秒，含确认前取消后重新预览。模型依次选择 web.search、web.read、web.excerpt，步骤耗时 3326、1063、732 毫秒，未回退。宿主按依赖执行 desktop.inspect、desktop.preview_value，分别 145、3 毫秒。存档网页经摘要比对，仅展示未核摘录，可信引用为空。
+
+同一浏览器独立确认知识库检索，156 毫秒读到合成预算表 A1 和合同。单独点击计划复盘，265 毫秒返回合成目标 0/2。两项均为单工具直接执行。目标、条目未变，原服务数据库检查一致，已恢复 1.15-local。记录在 verification/v116-bench/joint8.log、joint8-candidate.json、joint8-timing.json。仍待一句请求下的跨域编排、真人前景选择、可信来源与真实切网。未测在途公网取消。
+
+### 可选的原生预览
+
+在 Windows 仓库根目录执行 `python -I -B install_desktop_bridge.py "D:\已审核目录\DesktopBridge.exe"`，替换为真实本地文件路径。脚本只安装摘要匹配的离线文件，已存在不同文件时拒绝覆盖。缺件、错误来源、首次安装、重复安装、目标冲突五项已在临时目录验证。安装不启用功能。仅交互式候选进程设置 `EVA_NATIVE_PICKER=1` 才启动窗口选择器。切换任务清空草稿和勾选，隐藏 Tk 退出已测。保持正式默认关闭。
