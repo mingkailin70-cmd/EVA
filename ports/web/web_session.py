@@ -1,0 +1,167 @@
+"""Host-owned, read-only web session over EVA V1.13.1 public_web.
+Do not expose prepare/confirm directly to an untrusted planner."""
+import threading,time,secrets,re
+from html.parser import HTMLParser
+from urllib.parse import urlsplit,quote
+import public_web as web
+import source_receipt as provenance
+
+class TextBlocks(HTMLParser):
+    """Read-only textual extraction of paragraphs and definition/list entries."""
+    ignored={"head","header","script","style","nav","footer","form","aside","noscript","template"}
+    blocks={"p","dd","li"}
+    def __init__(self):
+        super().__init__()
+        self.skip=[]
+        self.parts=[]
+        self.lines=[]
+        self.active=None
+
+    def flush(self):
+        line=" ".join("".join(self.parts).split())
+        if line:
+            self.lines.append(line)
+        self.parts=[]
+        self.active=None
+
+    def handle_starttag(self,tag,attrs):
+        attrs=dict(attrs)
+        if tag in self.ignored or (tag=="div" and attrs.get("role")=="navigation"):
+            if not self.skip:self.flush()
+            self.skip.append(tag)
+        elif self.skip:
+            if tag==self.skip[-1]:self.skip.append(tag)
+        elif tag in self.blocks:
+            self.flush()
+            self.active=tag
+        elif self.active and tag=="br":
+            self.parts.append(" ")
+
+    def handle_endtag(self,tag):
+        if self.skip:
+            if self.skip[-1]==tag:self.skip.pop()
+        elif tag==self.active:self.flush()
+
+    def handle_data(self,data):
+        if self.active and not self.skip:self.parts.append(data)
+
+def checked(url):
+    u=web.normalized(url)
+    if not u or not u.isascii() or urlsplit(u).query or not web.readable(urlsplit(u).hostname):
+        raise ValueError("unsupported_public_url")
+    return u
+
+class WebTools:
+    def __init__(self):
+        self._lock=threading.Lock();self._sessions={}
+    def prepare(self,owner,queries=(),urls=()):
+        if not isinstance(owner,str) or not owner or len(queries)>3 or len(urls)>4:raise ValueError("scope")
+        queries=tuple(' '.join(x.split()) for x in queries)
+        if any(not 2<=len(x)<=100 for x in queries) or not (queries or urls):raise ValueError("query")
+        urls=tuple(checked(x) for x in urls)
+        key=secrets.token_urlsafe(24)
+        ticket={"id":key,"engine":"Bing","queries":list(queries),"urls":list(urls),"max_reads":4,"seconds":115}
+        with self._lock:
+            for k,j in list(self._sessions.items()):
+                if j['end']<=time.monotonic():del self._sessions[k]
+            if len(self._sessions)>=16:raise ValueError("capacity")
+            self._sessions[key]={'owner':owner,'ticket':ticket.copy(),'route':web.network(),'end':time.monotonic()+60,'active':False,'busy':False,'queries':set(),'reads':0,'links':dict((secrets.token_urlsafe(12),x) for x in urls),'events':[],'origins':{},'pages':{}}
+            self._sessions[key]['ticket']['queries']=list(queries)
+            self._sessions[key]['ticket']['urls']=list(urls)
+        return ticket
+    def confirm(self,owner,ticket):
+        with self._lock:
+            j=self._sessions.get(ticket.get('id'))
+            if not j or j['owner']!=owner or j['ticket']!=ticket or j['active'] or j['end']<=time.monotonic() or j['route']!=web.network():raise PermissionError("invalid_confirmation")
+            j['active']=True;j['end']=time.monotonic()+115
+            j['origins'].update({token:{'kind':'explicit_url','url':url} for token,url in j['links'].items()})
+            return {"id":ticket['id'],"links":dict(j['links'])}
+    def cancel(self,owner,key):
+        with self._lock:
+            j=self._sessions.get(key)
+            if not j or j['owner']!=owner:raise PermissionError("invalid_session")
+            self._sessions.pop(key)
+            cancel_file=j.get('cancel_file')
+        if cancel_file:
+            try:cancel_file.write_text('cancel',encoding='utf8')
+            except OSError:pass
+        return {"state":"cancelled"}
+    def _begin(self,owner,key):
+        with self._lock:
+            j=self._sessions.get(key)
+            if not j or j['owner']!=owner or not j['active'] or j['busy']:raise PermissionError("invalid_session")
+            j['busy']=True
+        def guard():
+            with self._lock:
+                if self._sessions.get(key) is not j or j['end']<=time.monotonic():raise PermissionError("cancelled_or_expired")
+            if j['route']!=web.network():
+                self.cancel(owner,key)
+                raise OSError("network_changed_reconfirm")
+        return j,guard
+    def _finish(self,owner,key,j,guard,result):
+        guard()
+        with self._lock:
+            if self._sessions.get(key) is not j or j['end']<=time.monotonic():raise PermissionError("cancelled_or_expired")
+            return result
+    def search(self,owner,key,query):
+        j,g=self._begin(owner,key)
+        try:
+            g()
+            if query not in j['ticket']['queries'] or query in j['queries']:raise PermissionError("unapproved_or_used_query")
+            j['queries'].add(query)
+            before=len(j['events']);hits=web.find(query,'Bing',j['route'],g,j['events'])
+            expected=web.ENGINES['Bing']+quote(query,safe='')
+            if len(j['events'])!=before+1 or not provenance.valid(j['events'][-1],expected,'search'):raise OSError('invalid_search_receipt')
+            receipt=j['events'][-1].copy()
+            out=[]
+            for hit in hits:
+                item={k:hit[k] for k in ('title','url','host')}
+                if hit['readable']:
+                    try:u=checked(hit['url'])
+                    except ValueError:pass
+                    else:
+                        token=secrets.token_urlsafe(12);j['links'][token]=u;item['link']=token;j['origins'][token]={'kind':'bing_candidate','query':query,'search_sha256':receipt['digest'],'url':u}
+                out.append(item)
+            return self._finish(owner,key,j,g,{"hits":out,"receipt":receipt,"trust":"unverified_proxy","sources":[]})
+        finally:
+            with self._lock:j['busy']=False
+    def read(self,owner,key,link):
+        j,g=self._begin(owner,key)
+        try:
+            g()
+            if link not in j['links'] or j['reads']>=4:raise PermissionError("scope_or_budget")
+            url=checked(j['links'].pop(link)); origin=j['origins'].pop(link); j['reads']+=1
+            start=len(j['events'])
+            html=web.fetch(url,j['route'],g,j['events'])
+            if len(j['events'])!=start+1:raise OSError("missing_receipt")
+            e=j['events'][-1];e['phase']='article'
+            if not provenance.valid(e,url,'article'):raise OSError("invalid_receipt")
+            article=web.Article();article.feed(html)
+            title=next((s for tag,s in article.blocks if tag=='title'),'')
+            if not title or re.search(r'captcha|access denied|just a moment|sign in',title,re.I):raise OSError("blocked_page")
+            page_id=secrets.token_urlsafe(12);j['pages'][page_id]=(url,html,e.copy())
+            return self._finish(owner,key,j,g,dict(page_id=page_id,url=url,receipt=e.copy(),
+                                                 origin=origin,sources=[],trust='unverified_proxy'))
+        finally:
+            with self._lock:j['busy']=False
+    def passages(self,owner,key,page_id,terms):
+        j,g=self._begin(owner,key)
+        try:
+            g()
+            if page_id not in j['pages'] or not 1<=len(terms)<=4 or any(not isinstance(x,str) or not 1<=len(x)<=60 for x in terms):raise PermissionError("unknown_page_or_terms")
+            url,html,e=j['pages'][page_id]
+            a=TextBlocks();a.feed(html);a.flush()
+            hits=[]
+            # 只摘取命中段落，不拼接菜单、页标题或相邻段落。
+            for line in sorted(dict.fromkeys(a.lines),key=lambda t: -min(len(t),160)):
+                if len(line)<20 or line.lower().startswith("source code:"):continue
+                match=re.search(re.escape(terms[0]),line,re.I)
+                if not match:continue
+                start=max(0,match.start()-180)
+                piece=line[start:start+590]
+                if all(x.casefold() in piece.casefold() for x in terms):
+                    hits.append({"text":piece,"sha256":provenance.digest(piece.encode())})
+                if len(hits)>=4:break
+            return self._finish(owner,key,j,g,{"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":"unverified_proxy","sources":[]})
+        finally:
+            with self._lock:j['busy']=False

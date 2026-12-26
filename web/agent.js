@@ -332,3 +332,90 @@ for(const app of ['Word','Excel']){
     }catch{if(current===generation)clear('连接中断，请重新核对。');}
   };
 }
+
+{
+  const query=$('desk-query'), status=$('desk-status'), out=$('desk-output');
+  const next=$('desk-next'), cancel=$('desk-cancel'), term=$('desk-term'), terms=$('desk-terms');
+  const send=body=>post('/api/agent/research-desk',body);
+  let id, nonce, version=0, action='prepare';
+  function reset(message, keep=false){
+    version++;
+    if(!keep) out.replaceChildren();
+    status.textContent=message;
+    id=nonce=null;
+    action='prepare';
+    query.disabled=next.disabled=false;
+    next.textContent='预览搜索词';
+    terms.hidden=cancel.hidden=true;
+    term.value='';
+  }
+  cancel.onclick=()=>{
+    const old=id;
+    reset('本页已取消。已发出的请求无法撤回。');
+    if(old) send({id:old,action:'cancel'}).catch(()=>{});
+  };
+  next.onclick=async()=>{
+    const stamp=version;
+    const body={action,id};
+    if(action==='prepare'){
+      if(query.value.trim().length<2){status.textContent='请填写至少两个字符。';return;}
+      delete body.id;
+      body.query=query.value.trim();
+      out.replaceChildren();
+    }else if(action==='search') body.query=query.value;
+    else if(action==='select'){
+      const selected=[...out.querySelectorAll('input:checked')];
+      if(!selected.length || selected.length>2 || new Set(selected.map(n=>n.dataset.publisher)).size!==selected.length || !term.value.trim()){
+        status.textContent='请选择一至两个不同发布方的原页，并填写关键词。';return;
+      }
+      body.ids=selected.map(n=>n.value);
+      body.term=term.value.trim();
+    }else body.nonce=nonce;
+    next.disabled=query.disabled=true;
+    status.textContent=action==='search'?'正在检索…':action==='read'?'正在读取已选原页…':'正在核对范围…';
+    try{
+      const r=await send(body);
+      if(stamp!==version)return;
+      if(r.error)return reset(r.error);
+      cancel.hidden=false;
+      next.disabled=false;
+      out.replaceChildren();
+      if(action==='prepare'){
+        id=r.id;query.value=r.query;
+        status.textContent='将发送到 Bing 的内容为「'+r.query+'」。60 秒内有效。';
+        next.textContent='确认搜索';action='search';
+      }else if(action==='search'){
+        for(const hit of r.hits){
+          const label=put(out,'label','');
+          if(hit.eligible){
+            const box=put(label,'input','');
+            box.type='checkbox';box.value=hit.id;box.dataset.publisher=hit.publisher;
+          }
+          put(label,'span',hit.title+(hit.eligible?'':' · 仅发现'));
+          put(label,'small',hit.url);
+        }
+        if(!r.hits.some(h=>h.eligible)){
+          send({id,action:'cancel'}).catch(()=>{});
+          return reset('没有可读取的匹配页，未生成引用。',true);
+        }
+        terms.hidden=false;
+        status.textContent='选择一至两个发布方。此时尚未读取正文。';
+        next.textContent='预览原页';action='select';
+      }else if(action==='select'){
+        terms.hidden=true;
+        nonce=r.nonce;
+        status.textContent='只读取以下原页，查找「'+r.term+'」。';
+        for(const url of r.urls) put(out,'p',url);
+        next.textContent='确认读取';action='read';
+      }else{
+        for(const page of r.pages){
+          const link=put(out,'a',page.url);
+          link.href=page.url;link.target='_blank';link.rel='noopener noreferrer';
+          if(!page.passages.length) put(out,'p','没有匹配的正文段落。');
+          for(const text of page.passages) put(out,'blockquote',text);
+        }
+        reset((r.status==='two_distinct_publisher_observations'?'两个发布方均有匹配段落。':'缺少两个不同发布方的匹配正文。')+'代理上游及结论一致性未核验，仅供参考。',true);
+      }
+    }catch{if(stamp===version)reset('工作台连接中断。请重新预览，不会自动重试。');}
+  };
+}

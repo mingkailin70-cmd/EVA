@@ -52,8 +52,17 @@ def research_steps(web, owner, ticket_id, query, terms):
 
 class HostRun:
     """只向规划器返回可选名称和已完成步骤，原文和控件值留在宿主。"""
-    def __init__(self, guard, *, research=None, desktop=None):
+    def __init__(self, guard, *, research=None, desktop=None, stage=None):
         steps = {}
+        self._stage = stage
+        if stage is not None:
+            from ports.web.general_research import NamesStage
+            # 分阶段搜索独立授权，不复用旧搜索或桌面票据。
+            if type(stage) is not NamesStage or research is not None or desktop is not None:
+                raise PermissionError("independent_scope_required")
+            guard()
+            stage.guard()
+            steps.update(stage.steps())
         if research is not None:
             steps.update(research_steps(*research))
         if desktop is not None:
@@ -64,6 +73,7 @@ class HostRun:
 
         def check():
             guard()
+            if stage is not None:stage.guard()
             if desktop is not None:
                 desktop.guard()
 
@@ -122,5 +132,9 @@ class HostRun:
         frame = self._frame()
         if frame["available"]:
             raise ValueError("还有未完成步骤")
+        if self._stage is not None:
+            review = self._stage.host_review()
+            self._run.guard()
+            return review
         return {k:v for k,v in self._run.results.items()
                 if k in ("web.excerpt","desktop.preview_value")}

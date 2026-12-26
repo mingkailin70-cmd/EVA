@@ -3,6 +3,16 @@
 <title>本机 Agent · EVA</title><link rel="stylesheet" href="/style.css"><script src="/agent.js" defer></script><script src="/project-preview.js" defer></script></head>
 <body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
+<details class="panel" id="desk">
+<summary>多来源检索 · 先选原页再读正文</summary>
+<p>确认后向 Bing 发送公开词。当前可选读 Python 文档、MDN 和 W3C，每个发布方最多一页。</p>
+<label>公开搜索词<input id="desk-query" maxlength="100" placeholder="例如 pathlib"></label>
+<p role="status" id="desk-status">预览不会发送查询。</p>
+<div id="desk-output"></div>
+<label id="desk-terms" hidden>正文关键词<input id="desk-term" maxlength="60"></label>
+<button id="desk-next" type="button">预览搜索词</button>
+<button id="desk-cancel" type="button" class="quiet" hidden>取消</button>
+</details>
 <section class="panel" aria-labelledby="combined-title">
 <h2 id="combined-title">检索与原页核对</h2>
 <div class="combined-fields"><label>公开搜索词<input id="combined-query" maxlength="100" placeholder="例如 Python pathlib documentation"></label>

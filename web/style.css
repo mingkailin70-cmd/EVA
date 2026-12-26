@@ -114,3 +114,10 @@
 #combined-result blockquote{margin:1rem 0 0;padding:.7rem 1rem;border-left:3px solid #85bc96;overflow-wrap:anywhere}
 #combined-result a{color:#ace3bf}
 @media(max-width:760px){.combined-fields{grid-template-columns:1fr}}
+
+#desk summary{cursor:pointer;font-weight:600}
+#desk-output{overflow-wrap:anywhere;max-height:24rem;overflow:auto}
+#desk-output label,#desk-output small{display:block;margin:.5rem 0}
+#desk-output input[type=checkbox]{width:auto;margin-right:.6rem}
+#desk-output a{color:#ace3bf}
+#desk-output blockquote{border-left:3px solid #85bc96;margin:1rem 0;padding-left:1rem}

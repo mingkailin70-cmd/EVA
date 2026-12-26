@@ -50,6 +50,8 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/project-preview.js": ("project-preview.js", "text/javascript")}
 from workbench import Workbench, StepFailure
 from planner_route import route as planner_policy, TokenLimit, StepRouter
+from research_desk import ResearchDesk
+research_desk = ResearchDesk()
 workbench = Workbench()
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
@@ -657,6 +659,19 @@ class Handler(BaseHTTPRequestHandler):
                     GOAL_HOST.release_idle_managed(owner)
                     return self.output({"state":"unavailable","observations":[],"writes":0,
                                         "note":"权限读取暂不可用，请重新确认。"},503)
+
+            if self.path == "/api/agent/research-desk":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台操作。"},403)
+                try:
+                    owner = session_key(payload.pop("session", None))
+                    return self.output(research_desk.request(owner, payload))
+                except PermissionError:
+                    return self.output({"error":"授权已失效或范围不符。请重新预览。"},409)
+                except (ValueError, KeyError):
+                    return self.output({"error":"输入或来源不匹配，请重新预览。"},422)
+                except (OSError, RuntimeError):
+                    return self.output({"error":"网络变化或读取中断，未重发。请重新预览。"},503)
 
             if self.path == "/api/agent/combined":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:
