@@ -1,8 +1,8 @@
 # EVA
 
-正式基线 V1.13.1-local · 工程整理 V1.14
+正式版本 V1.15-local
 
-用 python -B verify_baseline.py 目录路径 核对正式 V1.13.1 的 66 个发布文件。后续开发版本与此清单存在差异属于预期。回归命令为 python -B -m unittest discover -s tests。
+用 python -B verify_baseline.py 目录路径 核对正式 V1.15 的 67 个发布文件。后续开发版本与此清单存在差异属于预期。回归命令为 python -B -m unittest discover -s tests。
 
 - V1.9 跨工具入口支持 PolyStrata 发布、硬件对照与周末提醒，写入需另行确认。
 - 项目文件与 OCR 需要登记授权。OCR 使用 Windows 原生组件，辅助程序的 C# 资料见 native。项目周报仅预览。
@@ -132,7 +132,7 @@ python -B -X utf8 server.py
 
 先关闭 EVA，再运行 `runtime\eva\Scripts\python.exe -X utf8 launch.py --background-only`。后台先提供待办、提醒和记忆，不加载 Qwen4；第一次模型问答会等同一个 Qwen4 启动，空闲十分钟后释放模型。常规启动脚本仍保留原有预热模式。没有注册任何开机任务。
 
-### V1.15 开发分支（未部署）
+### V1.15 工具执行与授权
 
 工作区组合查询和版本工作流共用 tool_run.ToolRun。宿主提供本轮允许的工具与绑定函数，先验证依赖和整批名称，再执行。规划错误最多修正一次，已完成调用不自动重放。此实现没有开放网页、项目文件或桌面写入权限。
 
