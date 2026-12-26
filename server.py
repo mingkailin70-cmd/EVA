@@ -1204,6 +1204,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _run_service():
+    global native_previews
+    picker = None
+    if os.getenv("EVA_NATIVE_PICKER") == "1":
+        from ports.desktop.native_picker import start_picker
+        from ports.desktop.registry import PreviewRegistry
+        picker = start_picker()
+        native_previews = PreviewRegistry(picker)
     initialize()
     with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as server:
         stop = ROOT / "state" / f"stop-{PORT}"
@@ -1234,6 +1241,7 @@ def _run_service():
             pass
         finally:
             stopping.set()
+            if picker is not None: picker.shutdown()
             try:
                 engine.shutdown()
                 plan_card.close()

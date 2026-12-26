@@ -61,7 +61,7 @@ class PreviewRegistry:
         job.cancel(job.binding)
         self.picker.discard(task)
 
-    def _selected(self, job, hwnd, pin, control, proposal):
+    def _selected(self, job, hwnd, pin, control, proposal, expected_identity=None):
         # 选择器只交接显式授权的自有草稿目标；任何失败都消费此次选择。
         with job.lock:
             job._check(job.binding)
@@ -71,6 +71,8 @@ class PreviewRegistry:
         selection = None
         try:
             selection = SelectedDesktop(*job.binding, self._current, hwnd, pin)
+            if expected_identity is not None and selection.identity != expected_identity:
+                raise PermissionError("foreground_identity_changed")
             selection.select(control, proposal, owned_draft=True)
             job.native_preview(job.binding, selection)
         except Exception:
