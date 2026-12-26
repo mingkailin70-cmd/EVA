@@ -4,6 +4,8 @@ import public_web
 import secrets
 import threading
 import time
+from urllib.parse import urlsplit
+from ports.web.web_session import WebTools
 
 from host_run import HostRun
 from ports.web.general_research import GeneralBingSession, prepare_queries
@@ -70,11 +72,66 @@ class ResearchDesk:
                 self.jobs.pop(key, None)
             raise
 
+    def prepare_url(self, owner, url, term):
+        # Explicit user URL only, same reviewed reader allowlist as staged discovery.
+        if (type(url) is not str or public_web.normalized(url) != url
+                or not url.isascii() or urlsplit(url).query
+                or public_web.approved_reader_publisher(urlsplit(url).hostname) is None
+                or type(term) is not str or not 1 <= len(term.strip()) <= 60
+                or any(ord(c) < 32 for c in term)):
+            raise ValueError("unsupported_public_url_or_term")
+        tool = WebTools()
+        ticket = tool.prepare(owner, (), (url,))
+        key, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        with self.lock:
+            now = time.monotonic()
+            self.jobs = {k:j for k,j in self.jobs.items() if j["until"] > now}
+            if len(self.jobs) >= 16:
+                raise PermissionError()
+            self.jobs[key] = dict(owner=owner, state="direct_read", until=now+60,
+                                  tool=tool, ticket=ticket, nonce=nonce, url=url, term=term.strip())
+        return dict(id=key, nonce=nonce, url=url, term=term.strip())
+
+    def read_url(self, owner, key, job, nonce):
+        tool, ticket, url = job["tool"], job["ticket"], job["url"]
+        try:
+            if nonce != job["nonce"]:
+                raise PermissionError()
+            links = tool.confirm(owner, ticket)["links"]
+            if tuple(links.values()) != (url,):
+                raise PermissionError()
+            page = tool.read(owner, ticket["id"], next(iter(links)))
+            receipt = page["receipt"]
+            if (page["url"] != url or page["origin"] != {"kind":"explicit_url","url":url}
+                    or not public_web.provenance.valid(receipt,url,"article")):
+                raise ValueError("direct_receipt")
+            parts = tool.passages(owner,ticket["id"],page["page_id"],[job["term"]])
+            if (parts["url"] != url or parts["body_sha256"] != receipt["digest"]
+                    or any(public_web.provenance.digest(p["text"].encode()) != p["sha256"]
+                           for p in parts["passages"])):
+                raise ValueError("passage_receipt")
+            with self.lock:
+                if self.jobs.get(key) is not job or job["until"] <= time.monotonic():
+                    raise PermissionError()
+                del self.jobs[key]
+            return dict(status="explicit_url_observed",trust="unverified_proxy",sources=[],
+                        pages=[dict(url=url,passages=parts["passages"],receipt=receipt)])
+        finally:
+            try:
+                tool.cancel(owner,ticket["id"])
+            except PermissionError:
+                pass
+            with self.lock:
+                if self.jobs.get(key) is job:
+                    del self.jobs[key]
+
     def request(self, owner, payload):
         action = payload.get("action")
         if action == "prepare" and set(payload)=={"action","query"}:
             return self.prepare(owner, payload["query"])
-        fields = {"search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
+        if action == "prepare_url" and set(payload)=={"action","url","term"}:
+            return self.prepare_url(owner,payload["url"],payload["term"])
+        fields = {"direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
                   "office":{"nonce","application"}, "save":{"nonce","application"}}
         if not isinstance(action,str) or action not in fields or set(payload) != {"action","id"} | fields[action]:
             raise ValueError()
@@ -102,9 +159,16 @@ class ResearchDesk:
                 job["state"] = "running"
         # 外部 I/O 和取消回调始终在任务表锁外。
         if action == "cancel":
+            if "url" in job:
+                try:
+                    job["tool"].cancel(owner, job["ticket"]["id"])
+                except PermissionError:
+                    pass
             if job.get("scope"):
                 job["scope"].cancel()
             return dict(cancelled=True)
+        if action == "direct_read":
+            return self.read_url(owner,key,job,payload["nonce"])
         if action in ("office", "save"):
             def before_open():
                 if public_web.network() != job["route"] or time.monotonic() >= job["until"]:
@@ -167,6 +231,11 @@ class ResearchDesk:
         except Exception:
             with self.lock:
                 self.jobs.pop(key,None)
+            if "url" in job:
+                try:
+                    job["tool"].cancel(owner, job["ticket"]["id"])
+                except PermissionError:
+                    pass
             if job.get("scope"):
                 job["scope"].cancel()
             raise

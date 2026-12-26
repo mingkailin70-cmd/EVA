@@ -22,6 +22,16 @@
 <button id="desk-next" type="button">预览搜索词</button>
 <button id="desk-cancel" type="button" class="quiet" hidden>取消</button>
 </details>
+<details class="panel">
+<summary>直接读取指定公开网页</summary>
+<p>仅支持已审查站点的 HTTPS 完整地址，不发送 Bing 检索。确认前不读取正文。</p>
+<label>公开网址<input id="direct-url" maxlength="2048" placeholder="https://docs.python.org/3/tutorial/index.html"></label>
+<label>原文关键词<input id="direct-term" maxlength="60"></label>
+<button id="direct-next" type="button">核对范围</button>
+<button id="direct-stop" type="button" hidden>取消</button>
+<p id="direct-state" role="status"></p>
+<div id="direct-output"></div>
+</details>
 <section class="panel" id="native-panel" hidden>
 <h2>本机窗口只读预览</h2>
 <p>确认后请在 60 秒内通过本机选择器选择自有草稿。保持目标窗口在前台，网页只显示状态，不写入内容。</p>

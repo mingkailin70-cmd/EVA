@@ -698,3 +698,50 @@ for(const app of ['Word','Excel']){
     }catch{if(active===job){reset();status.textContent='规划失败，未执行。';}}
   };
 }
+
+// Direct URL stays outside model planning; only the exact visible proposal can be confirmed.
+{
+  const url=$('direct-url'), term=$('direct-term'), next=$('direct-next'), stop=$('direct-stop');
+  const status=$('direct-state'), out=$('direct-output');
+  const send=body=>post('/api/agent/research-desk',body);
+  let ticket=null, generation=0;
+  function reset(message){
+    generation++;
+    const old=ticket; ticket=null;
+    if(old)send({action:'cancel',id:old.id}).catch(()=>{});
+    url.disabled=term.disabled=next.disabled=false;
+    stop.hidden=true; next.textContent='核对范围'; status.textContent=message;
+    out.replaceChildren();
+  }
+  stop.onclick=()=>reset('已取消；已发送请求无法收回。');
+  url.oninput=term.oninput=()=>reset('输入已修改，请重新核对。');
+  window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')reset('会话已切换。');});
+  next.onclick=async()=>{
+    const g=generation, old=ticket;
+    next.disabled=url.disabled=term.disabled=true;
+    stop.hidden=false;
+    try{
+      const r=await send(old?{action:'direct_read',id:old.id,nonce:old.nonce}:
+        {action:'prepare_url',url:url.value.trim(),term:term.value.trim()});
+      if(g!==generation){
+        if(!old&&r.id)send({action:'cancel',id:r.id}).catch(()=>{});
+        return;
+      }
+      if(r.error){reset(r.error);return;}
+      if(!old){
+        ticket=r;
+        status.textContent='只读取 '+r.url+'，匹配关键词 '+r.term+'；60 秒内确认。';
+        next.textContent='确认读取';next.disabled=false;
+        return;
+      }
+      ticket=null;
+      reset('公开原页观察，来源未经独立验证，不作为可信引用。');
+      for(const page of r.pages){
+        put(out,'p',page.url);
+        for(const part of page.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
+        put(out,'p','原页 SHA-256 '+page.receipt.digest+' / '+page.receipt.tls);
+        if(!page.passages.length)put(out,'p','没有匹配段落。');
+      }
+    }catch{if(g===generation)reset('读取未核实，不自动重试。');}
+  };
+}

@@ -8,7 +8,16 @@ sys.path.insert(0,str(root))
 with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
  base=Path(tmp)
  os.environ.update(EVA_DB=str(base/'main.db'),EVA_PROJECT_DB=str(base/'registry.db'),EVA_NO_MODEL='1',EVA_ENGINE_ASSETS=os.environ.get('EVA_ENGINE_ASSETS',str(root)))
- import server as s
+ os.environ['EVA_OFFICE_COPY_DIR']=tmp
+ import server as s, public_web as web
+ def replay(url,network,guard,events):
+  guard()
+  html=('<h2><a href="https://docs.python.org/demo">Python reference</a></h2>'
+        if url.startswith(web.ENGINES['Bing']) else '<title>Demo</title><p>Python reference sample document for local testing.</p>')
+  events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
+  return html
+ web.network=lambda:1
+ web.fetch=replay
  from tests.test_project_kb_xlsx import fixture,GRANT
  s.initialize()
  s.infer_step=lambda prompt,raw:json.dumps(['plan.review','project.search_passages']) if json.loads(raw)['completed'] else json.dumps(['web.search','project.search_passages','plan.review']) if prompt.endswith('三项') else '[]' if prompt.endswith('帮我弄一下') else json.dumps(['project.search_passages','plan.review'])
@@ -65,6 +74,49 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
      page.click('#outline-start')
      panel.locator('input').fill('预算 合同')
      panel.get_by_role('button',name='核对本步范围').click()
+    # 在切换请求到达后端前创建任务，覆盖成功、拒绝、提交后丢响应三条路径。
+    for mode in ('reject','lost','success'):
+     select(project)
+     def switch(route):
+      if route.request.post_data_json.get('action')!='select':
+       route.continue_()
+       return
+      page.fill('#outline-question','三项')
+      page.click('#outline-start')
+      panel.locator('input').first.fill('Python')
+      panel.locator('input').last.fill('Python')
+      panel.get_by_role('button',name='核对本步范围').click()
+      with page.expect_response(lambda r:r.url.endswith('/combined') and r.request.method=='POST' and r.request.post_data_json['action']=='preview_export') as source:
+       panel.get_by_role('button',name='同意仅本次读取').click()
+      assert source.value.json().get('export'),source.value.json()
+      ticket=source.value.json()['export']
+      session=source.value.request.post_data_json['session']
+      held.append(dict(action='save',session=session,application='Excel',id=ticket['id'],nonce=ticket['nonce']))
+      panel.locator('input').fill('预算 合同')
+      panel.get_by_role('button',name='核对本步范围').click()
+      panel.get_by_role('button',name='同意仅本次读取').click()
+      expect(out).to_contain_text('budget.xlsx')
+      if mode=='reject':
+       route.fulfill(status=503,json={'error':'test'})
+      elif mode=='lost':
+       assert route.fetch().status==200
+       route.abort()
+      else:
+       route.continue_()
+     held=[]
+     page.route('**/api/projects',switch)
+     page.select_option('#project-picker',project2)
+     with page.expect_response(lambda r:r.url.endswith('/research-desk') and r.request.post_data_json.get('action')=='cancel') as cancelled:
+      page.click('#project-select')
+     assert cancelled.value.status==200
+     expect(out).to_be_empty()
+     expect(panel).to_be_empty()
+     page.unroute('**/api/projects',switch)
+     assert len(held)==1 and held[0]['id'] not in s.research_desk.jobs
+     origin='http://127.0.0.1:'+str(s.PORT)
+     retry=page.request.post(origin+'/api/agent/research-desk',data=held[0],headers={'Origin':origin})
+     assert retry.status==409 and not list(base.glob('EVA-*.xlsx'))
+     print(mode,'late project cleared, export cancelled, replay rejected')
     select(project)
     page.fill('#outline-question','三项')
     page.click('#outline-start')

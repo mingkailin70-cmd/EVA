@@ -112,7 +112,7 @@ async function registryChange(action){
  for(const k of ['project-select','project-refresh','project-remove','project-read','project-review','kb-search','report-draft'])$(k).disabled=true;
  try{const x=await projectAction(s,action,id);if(rev===registrySeq&&s===owner()){registryBusy=false;displayRegistry(x);$('project-status').textContent=action==='remove'?'项目索引已移除，源文件保留。':'登记已更新，请重新预览。'}}
  catch(e){if(rev===registrySeq&&s===owner())registryStatus(e.message)}
- finally{registryBusy=false;$('project-read').disabled=$('project-review').disabled=$('kb-search').disabled=$('report-draft').disabled=false;loadRegistry()}
+ finally{registryBusy=false;registryChanged();$('project-read').disabled=$('project-review').disabled=$('kb-search').disabled=$('report-draft').disabled=false;loadRegistry()}
 }
 $('project-select').onclick=()=>registryChange('select');
 $('project-refresh').onclick=startIndexJob;
