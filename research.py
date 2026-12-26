@@ -1,5 +1,4 @@
 """固定百科查询，确认票据不持久化。"""
-import ctypes
 import http.client
 import secrets
 import ssl
@@ -9,6 +8,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 import wiki_read
+import network_fingerprint
 import source_receipt as provenance
 from urllib.parse import urlencode
 
@@ -16,17 +16,25 @@ _lock = threading.Lock()
 _jobs = {}
 
 
-def network():
-    # 仅在内存比较本地接口地址，拒绝静默切换到直连。
+def _proxy_port():
     u = urlsplit(urllib.request.getproxies().get("https", ""))
     if (u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost")
             or not u.port or u.username is not None or u.path not in ("", "/") or u.query or u.fragment):
         raise OSError("unsupported proxy")
-    buf = ctypes.create_string_buffer(65536)
-    size = ctypes.c_ulong(len(buf))
-    if ctypes.windll.iphlpapi.GetIpAddrTable(buf, ctypes.byref(size), True):
-        raise OSError("interface unavailable")
-    return u.port, buf.raw[:size.value]
+    return u.port
+
+
+def network():
+    # Read-only loopback-proxy and Windows IPv4/IPv6 route/interface identity.
+    try:
+        port=_proxy_port()
+        fingerprint=network_fingerprint.current(port)
+        if _proxy_port()!=port:
+            raise OSError("proxy changed during sample")
+        return port,fingerprint
+    except Exception as exc:
+        network_fingerprint.invalidate()
+        raise OSError("network unavailable or changed") from exc
 
 
 def run(p, owner):
