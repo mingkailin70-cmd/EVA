@@ -77,3 +77,55 @@ class DeskTests(unittest.TestCase):
         parser.feed("<head><title>Python</title></head><div role='navigation'><div><p>Python</p></div></div>"
                     "<aside><p>Python menu</p></aside><p>Real <code>Python</code> documentation.</p>")
         self.assertEqual(parser.lines,["Real Python documentation."])
+
+    def draft(self):
+        proposal=self.select()
+        return self.call("read",nonce=proposal["nonce"])
+
+    def test_office_consumes_host_draft_once(self):
+        data=self.draft()
+        self.assertIn("未核验",data["draft"])
+        args=dict(application="Word",nonce=data["nonce"])
+        with patch("office_preview.deliver") as deliver:
+            with self.assertRaises(ValueError):
+                self.call("office",text="untrusted",**args)
+            with self.assertRaises(PermissionError):
+                self.call("office",application="Word",nonce="expired")
+            self.call("office",**args)
+            with self.assertRaises(PermissionError):
+                self.call("office",**args)
+            deliver.assert_called_once()
+            self.assertEqual(deliver.call_args.args,("Word",data["draft"]))
+            self.assertIs(deliver.call_args.kwargs["keep"],False)
+
+    def test_network_change_stops_office(self):
+        data=self.draft()
+        self.network+=1
+        with patch("office_preview.subprocess.run") as launch:
+            with self.assertRaises(PermissionError):
+                self.call("office",application="Excel",nonce=data["nonce"])
+            launch.assert_not_called()
+
+    def test_office_cancelled(self):
+        data=self.draft()
+        self.call("cancel")
+        with patch("office_preview.deliver") as deliver:
+            with self.assertRaises(PermissionError):
+                self.call("office",application="Excel",nonce=data["nonce"])
+            deliver.assert_not_called()
+
+    def test_recovery_requires_new_search(self):
+        proposal=self.select()
+        self.network+=1
+        with self.assertRaises(OSError):
+            self.call("read",nonce=proposal["nonce"])
+        self.network-=1
+        with self.assertRaises(PermissionError):
+            self.call("read",nonce=proposal["nonce"])
+        self.assertEqual(len(self.calls),1)
+        old=self.key
+        self.key=self.desk.request("owner",dict(action="prepare",query="Python"))["id"]
+        self.assertNotEqual(self.key,old)
+        self.assertEqual(len(self.calls),1)
+        self.calls.clear()
+        self.assertEqual(len(self.draft()["pages"]),2)

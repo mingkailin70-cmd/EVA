@@ -51,6 +51,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
 from workbench import Workbench, StepFailure
 from planner_route import route as planner_policy, TokenLimit, StepRouter
 from research_desk import ResearchDesk
+from office_preview import PreviewUnavailable
 research_desk = ResearchDesk()
 workbench = Workbench()
 LIMIT = threading.BoundedSemaphore(1)
@@ -668,6 +669,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     owner = session_key(payload.pop("session", None))
                     return self.output(research_desk.request(owner, payload))
+                except PreviewUnavailable:
+                    return self.output({"error":"未核实独立 Office 预览。请检查应用是否在用，本次不会自动重试。"},503)
                 except PermissionError:
                     return self.output({"error":"授权已失效或范围不符。请重新预览。"},409)
                 except (ValueError, KeyError):

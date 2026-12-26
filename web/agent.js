@@ -338,6 +338,45 @@ for(const app of ['Word','Excel']){
   const next=$('desk-next'), cancel=$('desk-cancel'), term=$('desk-term'), terms=$('desk-terms');
   const send=body=>post('/api/agent/research-desk',body);
   let id, nonce, version=0, action='prepare';
+  let discardDraft=null;
+  function revokeDraft(){
+    if(discardDraft)discardDraft();
+  }
+  query.addEventListener('input',revokeDraft);
+  function offerOffice(key, result){
+    const box=put(out,'details','');
+    put(box,'summary','查看将送入 Word 或 Excel 的完整草稿');
+    put(box,'pre',result.draft);
+    const msg=put(box,'p','确认后仅在所选应用的新空文档中写入、读回并关闭，不保存。若应用正在使用则停止。');
+    const buttons=[];
+    for(const application of ['Word','Excel']){
+      const button=put(box,'button','确认用 '+application+' 检查草稿');
+      buttons.push(button);
+      button.onclick=async()=>{
+        if(button.disabled || !box.isConnected)return;
+        discardDraft=null;
+        buttons.forEach(b=>b.disabled=true);
+        query.disabled=next.disabled=true;
+        msg.textContent='正在检查独立文档…';
+        try{
+          const reply=await send({id:key,action:'office',nonce:result.nonce,application});
+          msg.textContent=reply.state==='checked' && reply.application===application
+            ? application+' 已读回一致的文本，临时文档已关闭，未保存。'
+            : reply.error || '未核实执行结果。';
+        }catch{msg.textContent='未收到应用回执，请核对应用状态，不会自动重发。';}
+        finally{query.disabled=next.disabled=false;}
+      };
+    }
+    const discard=put(box,'button','放弃草稿');
+    discard.className='quiet';
+    buttons.push(discard);
+    discard.onclick=discardDraft=()=>{
+      discardDraft=null;
+      box.remove();
+      send({action:'cancel',id:key}).catch(()=>{});
+    };
+
+  }
   function reset(message, keep=false){
     version++;
     if(!keep) out.replaceChildren();
@@ -359,6 +398,7 @@ for(const app of ['Word','Excel']){
     const body={action,id};
     if(action==='prepare'){
       if(query.value.trim().length<2){status.textContent='请填写至少两个字符。';return;}
+      revokeDraft();
       delete body.id;
       body.query=query.value.trim();
       out.replaceChildren();
@@ -414,6 +454,7 @@ for(const app of ['Word','Excel']){
           if(!page.passages.length) put(out,'p','没有匹配的正文段落。');
           for(const text of page.passages) put(out,'blockquote',text);
         }
+        if(r.draft)offerOffice(id,r);
         reset((r.status==='two_distinct_publisher_observations'?'两个发布方均有匹配段落。':'缺少两个不同发布方的匹配正文。')+'代理上游及结论一致性未核验，仅供参考。',true);
       }
     }catch{if(stamp===version)reset('工作台连接中断。请重新预览，不会自动重试。');}

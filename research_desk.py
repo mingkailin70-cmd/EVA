@@ -1,4 +1,6 @@
 """两段式公开检索。搜索确认与原页确认分别消费，模型不接收票据和 URL。"""
+import office_preview
+import public_web
 import secrets
 import threading
 import time
@@ -11,6 +13,16 @@ def execute(stage, target):
     run = HostRun(stage.guard, stage=stage)
     run.advance(run.plan([target]))
     return run.host_review()
+
+
+def office_draft(query, pages):
+    """只复制本次选中原页的匹配段落。首行固定为文本，避免表格执行公式。"""
+    lines = ["公开资料摘录（未核验，仅供参考）", "搜索词：" + query]
+    for page in pages:
+        if page["passages"]:
+            lines.extend(["", page["url"], *page["passages"]])
+    if len(lines) > 2:
+        return "\n".join(lines)
 
 
 class ResearchDesk:
@@ -46,7 +58,8 @@ class ResearchDesk:
         action = payload.get("action")
         if action == "prepare" and set(payload)=={"action","query"}:
             return self.prepare(owner, payload["query"])
-        fields = {"search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set()}
+        fields = {"search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
+                  "office":{"nonce","application"}}
         if not isinstance(action,str) or action not in fields or set(payload) != {"action","id"} | fields[action]:
             raise ValueError()
         key = payload["id"]
@@ -56,7 +69,13 @@ class ResearchDesk:
             job = self.jobs.get(key)
             if not job or job["owner"] != owner or job["until"] <= time.monotonic():
                 raise PermissionError()
-            if action == "cancel":
+            if action == "office":
+                if (job["state"] != "office" or payload["nonce"] != job["nonce"]
+                        or payload["application"] not in ("Word","Excel")):
+                    raise PermissionError()
+                # 先消费再启动，超时或结果未知均不得自动重发。
+                del self.jobs[key]
+            elif action == "cancel":
                 del self.jobs[key]
             elif job["state"] != action:
                 raise PermissionError()
@@ -67,6 +86,11 @@ class ResearchDesk:
             if job.get("scope"):
                 job["scope"].cancel()
             return dict(cancelled=True)
+        if action == "office":
+            def before_open():
+                if public_web.network() != job["route"] or time.monotonic() >= job["until"]:
+                    raise PermissionError()
+            return office_preview.check_draft(payload["application"], job["draft"], before_open)
         try:
             query = job["ticket"]["queries"][0]
             if action == "search":
@@ -94,12 +118,21 @@ class ResearchDesk:
                 result = dict(status=review["status"],sources=[],pages=[
                     dict(url=o["url"], passages=[p["text"] for p in o["passages"]])
                     for o in review["observations"]])
+                draft = office_draft(query, result["pages"])
+                if draft:
+                    result.update(draft=draft, nonce=secrets.token_urlsafe(24))
             scope.guard()
             with self.lock:
                 if self.jobs.get(key) is not job or time.monotonic() >= job["until"]:
                     raise PermissionError()
                 if action == "read":
-                    del self.jobs[key]
+                    if draft:
+                        # 不保留原始网页。桌面只收到展示过的纯文本。
+                        self.jobs[key] = dict(owner=owner, state="office", draft=draft,
+                                              nonce=result["nonce"], route=scope.route,
+                                              until=min(job["until"], time.monotonic()+60))
+                    else:
+                        del self.jobs[key]
                 else:
                     job["state"] = "select" if action == "search" else "read"
                 return result

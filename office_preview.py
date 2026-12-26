@@ -41,12 +41,14 @@ try {
 """
 
 
-def deliver(kind, text, keep):
+def deliver(kind, text, keep, *, guard=None):
     import base64
     import os
     if kind not in ("Word", "Excel") or not text.strip():
         raise ValueError("请选择 Office 应用并核对草稿")
     with _lock:
+        if guard is not None:
+            guard()
         proc = subprocess.run(
             [os.path.join(os.environ["SystemRoot"],r"System32\WindowsPowerShell\v1.0\powershell.exe"),
              "-NoProfile","-NonInteractive","-STA","-Command",_SCRIPT],
@@ -56,3 +58,17 @@ def deliver(kind, text, keep):
         if proc.returncode or b"READ_OK" not in proc.stdout:
             raise ValueError("请确认应用已安装、已关闭且可正常启动，再重新预览")
         return dict(state="opened" if keep else "checked",application=kind)
+
+
+class PreviewUnavailable(RuntimeError):
+    pass
+
+
+def check_draft(kind, text, guard):
+    """仅使用新建空文档。关闭且不保存，原应用在用时拒绝。"""
+    try:
+        return deliver(kind, text, keep=False, guard=guard)
+    except PermissionError:
+        raise
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        raise PreviewUnavailable() from exc

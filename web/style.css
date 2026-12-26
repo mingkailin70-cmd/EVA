@@ -121,3 +121,6 @@
 #desk-output input[type=checkbox]{width:auto;margin-right:.6rem}
 #desk-output a{color:#ace3bf}
 #desk-output blockquote{border-left:3px solid #85bc96;margin:1rem 0;padding-left:1rem}
+#desk-output pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+#desk-output details{border-top:1px solid #425648;padding:1rem 0}
+#desk-output button{margin:0 .5rem .5rem 0}
