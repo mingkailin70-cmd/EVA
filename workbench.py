@@ -7,7 +7,7 @@ import threading
 import time
 
 import public_web as web
-from host_run import HostRun
+from host_run import HostRun, ResearchTimeout
 from planner_route import choose
 from source_receipt import digest
 
@@ -30,7 +30,11 @@ class Search:
         self.check(owner, key)
         if query != self.query or self.events:
             raise PermissionError()
-        hits = web.find(query, "Bing", self.route, self.guard, self.events)
+        try:
+            hits = web.find(query, "Bing", self.route, self.guard, self.events)
+        except TimeoutError as exc:
+            self.guard()
+            raise ResearchTimeout() from exc
         out = []
         for hit in hits:
             if hit["host"] == self.domain and hit["readable"]:
@@ -44,7 +48,11 @@ class Search:
         hit = self.links.pop(link)
         if hit["search_sha256"] != self.events[0]["digest"]:
             raise PermissionError()
-        parts = web.inspect_hit(hit, " ".join(self.terms), self.route, self.guard, self.events)
+        try:
+            parts = web.inspect_hit(hit, " ".join(self.terms), self.route, self.guard, self.events)
+        except TimeoutError as exc:
+            self.guard()
+            raise ResearchTimeout() from exc
         if parts is None:
             raise ValueError("原页不可核对")
         origin = dict(kind="bing_candidate", query=self.query, url=hit["url"],
@@ -155,7 +163,10 @@ class Workbench:
             with self.lock:
                 if self.jobs.pop(key,None) is not job or time.monotonic()>=job["end"]:
                     raise PermissionError()
-            return dict(state="complete",trace=frame["completed"],decisions=decisions,steps=steps,review=review)
+            result=dict(state="complete",trace=frame["completed"],decisions=decisions,steps=steps,review=review)
+            if run.skipped:
+                result.update(state="partial",failed=run.skipped[0],skipped=list(run.skipped[1:]))
+            return result
         except PermissionError:
             raise
         except (ValueError,KeyError,OSError,RuntimeError) as exc:

@@ -148,3 +148,47 @@ class Combined(TestCase):
         self.assertEqual(result["decisions"],choices)
         self.assertEqual([s["selectedBy"] for s in result["steps"]],["model"]*3+["dependency"]*2)
         self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)
+
+    def desktop_confirmation(self):
+        from contextlib import nullcontext
+        from test_host_run import Desktop
+        self.host.desktop=lambda:nullcontext(Desktop())
+        key=self.run_action(dict(self.scope,desktop=True))["id"]
+        return dict(action="confirm",id=key)
+
+    def test_search_timeout_keeps_desktop_only(self):
+        ticket=self.desktop_confirmation()
+        with patch.object(wb.web,"fetch",side_effect=TimeoutError("private")) as fetch:
+            result=self.host.request("a",ticket,lambda *_:"web.search")
+            self.assertEqual(result["state"],"partial")
+            self.assertEqual(result["failed"],"web.search")
+            self.assertEqual(result["skipped"],["web.read","web.excerpt"])
+            self.assertEqual(result["trace"],["desktop.inspect","desktop.preview_value"])
+            self.assertEqual(set(result["review"]),{"desktop.preview_value"})
+            self.assertEqual(result["review"]["desktop.preview_value"]["writes"],0)
+            self.assertNotIn("private",str(result))
+            with self.assertRaises(PermissionError):
+                self.run_action(ticket)
+            fetch.assert_called_once()
+
+    def test_read_timeout_preserves_prior_inspect(self):
+        ticket=self.desktop_confirmation()
+        choices=iter(["desktop.inspect","web.search","web.read"])
+        with patch.object(wb.web,"inspect_hit",side_effect=TimeoutError) as read:
+            result=self.host.request("a",ticket,lambda *_:next(choices))
+            self.assertEqual(result["trace"],["desktop.inspect","web.search","desktop.preview_value"])
+            self.assertEqual(result["failed"],"web.read")
+            self.assertEqual(result["skipped"],["web.excerpt"])
+            read.assert_called_once()
+
+    def test_timeout_cannot_override_network_change(self):
+        def change(*args):
+            self.route+=1
+            raise TimeoutError()
+        ticket=self.desktop_confirmation()
+        with patch.object(wb.web,"fetch",change), self.assertRaises(PermissionError):
+            self.host.request("a",ticket,lambda *_:"web.search")
+
+    def test_web_only_timeout_still_fails(self):
+        with patch.object(wb.web,"fetch",side_effect=TimeoutError), self.assertRaises(wb.StepFailure):
+            self.run_action(self.confirm)

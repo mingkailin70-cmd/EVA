@@ -312,22 +312,25 @@ for(const app of ['Word','Excel']){
         start.textContent='确认并执行';
         return;
       }
-      clear(r.trace.map(n=>labels[n]||n).join(' → '));
+      clear((r.state==='partial'?'部分完成 · ':'')+r.trace.map(n=>labels[n]||n).join(' → '));
+      if(r.state==='partial'){
+        put(result,'p',labels[r.failed]+'超时，已跳过'+r.skipped.map(n=>labels[n]).join('、')+'。没有自动重试，请重新确认后再检索。');
+      }
       const details=put(result,'details','');
       put(details,'summary','查看步骤选择和耗时');
       const actors={dependency:'依赖顺序',model:'模型选择',fallback:'默认顺序',budget:'推理超限，使用依赖顺序'};
       for(const step of r.steps){
-        put(details,'p',labels[step.tool]+' · '+actors[step.selectedBy]+' · '+step.ms+' ms');
+        put(details,'p',labels[step.tool]+(step.tool===r.failed?'（超时）':'')+' · '+actors[step.selectedBy]+' · '+step.ms+' ms');
       }
       const obs=r.review['web.excerpt'];
-      put(result,'p',obs.passages.length?'单页观察，代理上游未独立核验。':'没有匹配的原文，无法引用。');
-      if(obs.url){
+      if(obs)put(result,'p',obs.passages.length?'单页观察，代理上游未独立核验。':'没有匹配的原文，无法引用。');
+      if(obs?.url){
         const link=put(result,'a','打开原页 · '+new URL(obs.url).hostname);
         link.href=obs.url;
         link.rel='noopener noreferrer';
         link.target='_blank';
       }
-      obs.passages.forEach(v=>put(result,'blockquote',v));
+      obs?.passages.forEach(v=>put(result,'blockquote',v));
       if(r.review['desktop.preview_value'])put(result,'p','已预览自建窗口，未写入。');
     }catch{if(current===generation)clear('连接中断，请重新核对。');}
   };

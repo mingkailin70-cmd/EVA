@@ -4,6 +4,10 @@ from threading import Lock
 from tool_run import ToolRun
 
 
+class ResearchTimeout(TimeoutError):
+    """只有读取公开网页超时才允许保留独立的只读分支。"""
+
+
 def research_steps(web, owner, ticket_id, query, terms):
     """由宿主在用户确认后创建。只从当次搜索命中里选原页。"""
     terms = tuple(terms)
@@ -79,12 +83,16 @@ class HostRun:
 
         self._run = ToolRun(steps, steps, check)
         self._failed = False
+        self.skipped = ()
         self._lock = Lock()
 
     def plan(self, targets):
         with self._lock:
             self._frame()
-            return self._run.plan(targets)
+            plan = self._run.plan(targets)
+            if self.skipped and any(name in self.skipped for name in plan):
+                raise ValueError("已停止的工具需要重新授权")
+            return plan
 
     def advance(self, names):
         # 拒绝同一任务并发提交，撤权由宿主独立处理。
@@ -99,7 +107,18 @@ class HostRun:
         if self._failed:
             raise ValueError("任务已失效")
         try:
-            self._run.dispatch(names)
+            if self.skipped and any(name in self.skipped for name in names):
+                raise ValueError("已停止的工具不能重新执行")
+            try:
+                self._run.dispatch(names)
+            except ResearchTimeout:
+                run = self._run
+                if (names not in (["web.search"], ["web.read"]) or
+                        "desktop.preview_value" not in run.steps or
+                        any(n.startswith("web.") for n in run.plan(["desktop.preview_value"]))):
+                    raise
+                # 不重发网络请求，不重做已完成的桌面检查。失败步骤不计入完成。
+                self.skipped = tuple(n for n in run.steps if n.startswith("web.") and n not in run.results)
             return self._frame()
         except Exception:
             self._failed = True
@@ -122,7 +141,7 @@ class HostRun:
             raise
         return dict(completed=list(run.results), available=[
             key for key,(deps,_) in run.steps.items()
-            if key not in run.results and set(deps) <= run.results.keys()])
+            if key not in self.skipped and key not in run.results and set(deps) <= run.results.keys()])
 
     def host_review(self):
         with self._lock:

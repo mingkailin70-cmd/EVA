@@ -70,3 +70,26 @@ class Tests(unittest.TestCase):
         self.web.title="other"
         self.run.advance(self.order)
         self.assertEqual(self.run.host_review()["web.excerpt"]["state"],"discovery_only")
+
+    def test_timeout_replan_only_independent_steps(self):
+        from host_run import ResearchTimeout
+        from unittest.mock import Mock
+        self.web.search=Mock(side_effect=ResearchTimeout)
+        frame=self.run.advance(["web.search"])
+        self.assertEqual(frame,dict(completed=[],available=["desktop.inspect"]))
+        with self.assertRaises(ValueError):
+            self.run.plan(["web.excerpt"])
+        self.assertEqual(self.run.plan(["desktop.preview_value"]),["desktop.inspect","desktop.preview_value"])
+        with self.assertRaises(ValueError):
+            self.run.advance(["web.search"])
+        self.web.search.assert_called_once()
+
+    def test_revoke_after_timeout_discards_desktop(self):
+        from host_run import ResearchTimeout
+        from unittest.mock import Mock
+        self.run.advance(["desktop.inspect","desktop.preview_value"])
+        self.web.search=Mock(side_effect=ResearchTimeout)
+        self.run.advance(["web.search"])
+        self.active=False
+        with self.assertRaises(PermissionError):
+            self.run.host_review()
