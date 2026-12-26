@@ -98,6 +98,15 @@ def passages(project,generation,pin):
     result=[]
     for name,x in sorted(pin.sources.items()):
         fid=sha((project+"\0"+name).encode())[:24]
+        if 'xlsx' in x:
+            sheet=x['xlsx']['sheet']
+            for cell in x['xlsx']['cells']:
+                quote=cell['quote'];pos=cell['cell'];kind=cell['valueType']
+                ref=sha("\0".join((project,generation,fid,x['instance'],x['sha256'],'xlsx_cell',sheet,pos,kind,quote)).encode())
+                result.append(dict(ref=ref,file=name,file_id=fid,content_sha256=x['sha256'],locator='xlsx_cell',
+                    sheet=sheet,cell=pos,valueType=kind,number=cell['row'],start=1,end=len(quote),quote=quote))
+                if len(result)>MAX_PASSAGES:raise ParseRefused("project_passage_bound")
+            continue
         if 'pdf_ocr' in x:
             for page in x['pdf_ocr']['pages']:
                 for number,line in enumerate(page['lines'],1):
@@ -131,10 +140,48 @@ def passages(project,generation,pin):
 def key(value):return unicodedata.normalize("NFKC",value).casefold()
 
 
+# Explicit user syntax only: whitespace or listed punctuation separates terms.
+# Quoted phrases retain their internal whitespace/punctuation; no language inference.
+SEPARATORS=frozenset(",;，；、")
+QUOTES={'"':'"', "'":"'", "“":"”", "‘":"’", "＂":"＂", "＇":"＇"}
+QUOTE_MARKS=set(QUOTES)|set(QUOTES.values())
+APOSTROPHES={"'","’","＇"}
+
 def terms(query):
     if not isinstance(query,str) or not 1<=len(query.strip())<=80 or any(ord(c)<32 for c in query):
         raise ParseRefused("keyword_bound")
-    words=list(dict.fromkeys(key(x) for x in query.split()))
+    tokens=[];i=0;pending=False
+    while i<len(query):
+        ch=query[i]
+        if ch.isspace():i+=1;continue
+        if ch in SEPARATORS:
+            # Whitespace around an explicit separator is fine; missing items are not.
+            if not tokens or pending:raise ParseRefused("keyword_bound")
+            pending=True;i+=1;continue
+        if ch in QUOTES:
+            end=query.find(QUOTES[ch],i+1)
+            if end<0:raise ParseRefused("keyword_bound")
+            token=query[i+1:end].strip();i=end+1
+            if not token or (i<len(query) and not query[i].isspace() and query[i] not in SEPARATORS):
+                raise ParseRefused("keyword_bound")
+            # Do not guess at nested/mismatched quote syntax; a word-internal
+            # apostrophe still remains literal inside an explicit phrase.
+            if any(mark in QUOTE_MARKS and not (mark in APOSTROPHES and 0<j<len(token)-1
+                    and token[j-1].isalnum() and token[j+1].isalnum())
+                    for j,mark in enumerate(token)):raise ParseRefused("keyword_bound")
+        else:
+            start=i
+            while i<len(query) and not query[i].isspace() and query[i] not in SEPARATORS:
+                mark=query[i]
+                # Keep ordinary contractions/possessives as unquoted words, not syntax.
+                if mark in QUOTE_MARKS and not (mark in APOSTROPHES and i>start and i+1<len(query)
+                        and query[i-1].isalnum() and query[i+1].isalnum()):
+                    raise ParseRefused("keyword_bound")
+                i+=1
+            token=query[start:i]
+        tokens.append(key(token));pending=False
+    if pending:raise ParseRefused("keyword_bound")
+    words=list(dict.fromkeys(tokens))
     if not 1<=len(words)<=6 or any(not 1<=len(word)<=40 for word in words):
         raise ParseRefused("keyword_bound")
     return words
@@ -142,12 +189,18 @@ def terms(query):
 
 def search(rows,query):
     words=terms(query)
-    matches=[]
+    matches=[];partial=[]
     for row in rows:
+        quote=key(row["quote"])
         content=key(row.get('ocr',{}).get('search_text',row["quote"]))
-        if all(w in content for w in words):
-            score=sum(min(content.count(w),8) for w in words)
-            matches.append((score,row))
+        # Preserve legacy compact OCR for single terms; explicit whitespace in a
+        # phrase is matched literally against its actual displayed source line.
+        evidence={w:quote if any(ch.isspace() for ch in w) else content for w in words}
+        covered=[w for w in words if w in evidence[w]]
+        if len(covered)==len(words):matches.append((sum(min(evidence[w].count(w),8) for w in covered),row))
+        # Separate cross-file term evidence must visibly occur in the original quote.
+        literal=[w for w in words if w in quote]
+        if literal:partial.append((sum(min(quote.count(w),8) for w in literal),row,literal))
     matches.sort(key=lambda x:(-x[0],x[1]["file"],x[1].get('page',0),x[1]["number"],x[1]["start"]))
     found=[];counts={}
     for _,row in matches:
@@ -155,5 +208,48 @@ def search(rows,query):
         if n>=3:continue
         counts[row["file"]]=n+1;found.append(row)
         if len(found)==MAX_RESULTS:break
-    return {"items":found,"matchedPassages":len(matches),"matchedFiles":len({row["file"] for _,row in matches}),
+    result={"items":found,"matchedPassages":len(matches),"matchedFiles":len({row["file"] for _,row in matches}),
             "truncated":len(found)<len(matches),"method":"lexical_and"}
+    if matches or len(words)<2:return result
+
+    # No passage contains all terms. Show separately sourced term evidence only
+    # when it actually spans files; no inferred relationship between the texts.
+    present={w for _,_,covered in partial for w in covered}
+    missing=[w for w in words if w not in present]
+    if missing:
+        return {**result,"coverage":{"state":"incomplete","missingTerms":missing,"termEvidence":[]}}
+    chosen=[];remaining=set(words)
+    while remaining:
+        options=[(score,row,covered) for score,row,covered in partial if remaining.intersection(covered)]
+        if not options:break
+        score,row,covered=min(options,key=lambda x:(
+            -len(remaining.intersection(x[2])),-x[0],x[1]["file"],x[1].get('page',0),x[1]["number"],x[1]["start"],x[1]["ref"]))
+        chosen.append((row,covered));remaining.difference_update(covered)
+    if remaining or len(chosen)>MAX_RESULTS or len({row["file"] for row,_ in chosen})<2:
+        return {**result,"coverage":{"state":"no_cross_file_evidence","missingTerms":[],"termEvidence":[]}}
+    return {"items":[row for row,_ in chosen],"matchedPassages":len(partial),
+            "matchedFiles":len({row["file"] for _,row,_ in partial}),
+            "truncated":len(chosen)<len(partial),"method":"lexical_cross_document_evidence",
+            "coverage":{"state":"terms_only_not_joined","missingTerms":[],
+                        "termEvidence":[{"term":w,"refs":[row["ref"] for row,covered in chosen if w in covered]} for w in words]}}
+
+
+def registered_conflicts(rows,query):
+    """Expose only already registered, explicit same-date and same-topic decisions.
+    Text similarity cannot create a conflict or choose a winning statement."""
+    words=terms(query);grouped={}
+    for row in rows:
+        if row["kind"]=="决策":grouped.setdefault((row["date"],row["topic"]),[]).append(row)
+    conflicts=[]
+    for (day,topic),group in sorted(grouped.items()):
+        if len({x["value"] for x in group})<2:continue
+        # The exact registered topic must match at least one query term;
+        # remaining terms must actually occur in that topic or those decisions.
+        fields=[key(topic),*(key(x["value"]) for x in group)]
+        if not any(w in key(topic) for w in words) or not all(any(w in field for field in fields) for w in words):continue
+        statements=[]
+        for x in group:
+            source=x["source"]
+            statements.append({k:source[k] for k in ("ref","file","file_id","line","content_sha256","quote")})
+        conflicts.append({"status":"unresolved","date":day,"topic":topic,"statements":statements})
+    return conflicts[:4],len(conflicts)>4

@@ -147,7 +147,7 @@ function sessionBusy(value){
 }
 async function switchSession(next){
   if(streaming||switching||taskBusy||next===session)return
-  clearWeek();resetSuggestions();clearPlan();switching=true;sessionBusy(true)
+  clearWeek();resetSuggestions();clearPlan();clearGoalDraft('会话已切换，请重新预览目标。');switching=true;sessionBusy(true)
   resetWiki()
   req('/api/plan-tools',{session,action:'close'}).catch(()=>{})
   el('dynamic-status').textContent=''
@@ -736,13 +736,21 @@ async function refreshBrief(){
 const goalForm=el('goal-form'), goalStatus=el('goal-status'), goalList=el('goal-list')
 let goalSeq=0,goalEditing=0,goalBusy=false,goalDraft=null,goalTimer
 el('goal-start').value=beijing(Date.now()+86400000).slice(0,10)
-function clearGoalDraft(message){
-  goalEditing++
+function cancelGoalTicket(draft){
+  return req('/api/goals',{action:'cancel_goal',session:draft.owner,token:draft.token})
+}
+function clearGoalDraft(message,consuming=false){
+  const old=goalDraft,rev=++goalEditing
   clearTimeout(goalTimer)
   goalDraft=null
   el('goal-draft').hidden=true
   el('goal-items').replaceChildren()
   goalStatus.textContent=message
+  if(!old||consuming)return Promise.resolve(null)
+  return cancelGoalTicket(old).catch(()=>{
+    if(rev===goalEditing)goalStatus.textContent='未核实旧预览撤销，请勿再提交，重新预览。'
+    return null
+  })
 }
 function goalFields(){
   const steps=el('goal-steps').value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean)
@@ -767,19 +775,28 @@ el('goal-split').onclick=async()=>{
   finally{lockGoals(false)}
 }
 goalForm.oninput=()=>clearGoalDraft('预览后确认，才会添加到待办。')
-el('goal-cancel').onclick=()=>clearGoalDraft('已取消预览，未添加待办。')
+el('goal-cancel').onclick=async()=>{
+  if(goalBusy||!goalDraft)return
+  const pending=clearGoalDraft('正在撤销预览…'),rev=goalEditing
+  const result=await pending
+  if(rev!==goalEditing||!result)return
+  goalStatus.textContent=result.cancelled?'已撤销旧预览，未添加待办。':'旧预览已失效或已提交，请刷新核对。'
+}
 goalForm.onsubmit=async e=>{
   e.preventDefault()
-  if(goalBusy||el('goal-preview').disabled)return
+  if(goalBusy||switching||el('goal-preview').disabled)return
   const fields=goalFields()
-  if(!fields.title){goalStatus.textContent='请填写目标。';return}
+  if(!fields.title){clearGoalDraft('请填写目标。');return}
   clearGoalDraft('正在检查日程…')
-  const rev=goalEditing,expires=Date.now()+300000
+  const owner=session,rev=goalEditing,expires=Date.now()+300000
   el('goal-preview').disabled=true
   try{
-    const {items,token}=await req('/api/goals',{action:'preview',...fields})
-    if(rev!==goalEditing)return
-    if(!token||items.length!==fields.count)throw Error('预览不完整，请重试。')
+    const {items,token}=await req('/api/goals',{action:'preview',session:owner,...fields})
+    if(rev!==goalEditing||owner!==session||switching||!token||items.length!==fields.count){
+      if(token)await cancelGoalTicket({owner,token}).catch(()=>{})
+      if(rev===goalEditing&&owner===session&&!switching)throw Error('预览不完整，请重试。')
+      return
+    }
     for(const item of items){
       const row=lifeNode(el('goal-items'),'li','')
       lifeNode(row,'time',beijing(item.due).slice(0,16))
@@ -787,7 +804,7 @@ goalForm.onsubmit=async e=>{
       if(item.conflict)lifeNode(row,'strong','时间冲突').className='goal-warning'
     }
     const conflicts=items.filter(item=>item.conflict).length
-    goalDraft={token,fields,expires}
+    goalDraft={token,fields,expires,owner}
     goalStatus.textContent='共 '+items.length+' 次，预览 5 分钟内有效。'+(conflicts?'有 '+conflicts+' 次时间冲突，仍可确认添加。':'未发现时间冲突。')
     el('goal-draft').hidden=false
     goalTimer=setTimeout(()=>clearGoalDraft('预览已过期，请重新预览。'),expires-Date.now())
@@ -797,7 +814,7 @@ goalForm.onsubmit=async e=>{
 async function changeGoal(url,data,message){
   if(goalBusy)return
   lockGoals(true)
-  clearGoalDraft('正在更新计划…')
+  clearGoalDraft('正在更新计划…',data.action==='confirm')
   try{
     await req(url,data)
     if(data.action==='confirm'){el('goal-title').value='';el('goal-steps').value=''}
@@ -808,11 +825,11 @@ async function changeGoal(url,data,message){
   finally{lockGoals(false)}
 }
 el('goal-confirm').onclick=()=>{
-  if(goalBusy||!goalDraft)return
-  if(Date.now()>=goalDraft.expires||JSON.stringify(goalFields())!==JSON.stringify(goalDraft.fields)){
+  if(goalBusy||switching||!goalDraft)return
+  if(goalDraft.owner!==session||Date.now()>=goalDraft.expires||JSON.stringify(goalFields())!==JSON.stringify(goalDraft.fields)){
     clearGoalDraft('计划已变化或过期，请重新预览。');return
   }
-  changeGoal('/api/goals',{action:'confirm',token:goalDraft.token},'已添加到待办，可在下方跟踪进度。')
+  changeGoal('/api/goals',{action:'confirm',session:goalDraft.owner,token:goalDraft.token},'已添加到待办，可在下方跟踪进度。')
 }
 async function previewMove(g,box){
   if(goalBusy||switching)return
@@ -846,7 +863,22 @@ async function previewMove(g,box){
       }
     }
     const cancel=lifeNode(panel,'button','关闭预览')
-    cancel.type='button';cancel.className='quiet';cancel.onclick=clearWeek
+    cancel.type='button';cancel.className='quiet'
+    cancel.onclick=async()=>{
+      if(goalBusy||switching||owner!==session||revision!==weekRevision)return
+      if(!data.token){clearWeek();return}
+      lockGoals(true)
+      try{
+        const result=await req('/api/goals',{action:'cancel_move',session:owner,token:data.token})
+        if(owner===session&&revision===weekRevision){
+          clearWeek()
+          goalStatus.textContent=result.cancelled?'预览已撤销，未修改待办。':'预览已失效或已提交，请刷新核对待办。'
+        }
+      }catch(err){
+        if(owner===session&&revision===weekRevision)
+          goalStatus.textContent='未确认关闭：'+err.message+' 请刷新核对。'
+      }finally{lockGoals(false)}
+    }
   }catch(err){panel.textContent=err.message}
   finally{lockGoals(false)}
 }
@@ -854,11 +886,14 @@ function renderGoalWatch(box,g){
   let panel=box.querySelector('[data-watch-panel]')
   if(!panel){panel=lifeNode(box,'div','');panel.dataset.watchPanel=String(g.id);panel.setAttribute('role','status')}
   panel.replaceChildren()
-  const w=g.watch,states={active:'跟踪中',cancelled:'已取消复查',completed:'目标已完成，复查结束',stopped:'目标已停止，复查结束',expired:'跟踪期已结束',source_changed:'原记录缺失，复查已停止'}
+  const w=g.watch,states={active:'跟踪中',cancelled:'已取消复查',completed:'上次复查因当时目标已完成而结束',stopped:'目标已停止，复查结束',expired:'跟踪期已结束',source_changed:'原记录缺失，复查已停止'}
   panel.dataset.watchActive=w?.state==='active'?'1':'0'
   const fmt=t=>t?beijing(t).slice(0,16):'—'
   if(w){
     lifeNode(panel,'p','后台进度复查：'+(states[w.state]||'状态未知')+' · '+w.checks+'/7 次').className='muted'
+    if(w.state==='completed'&&!g.stopped&&g.done<g.total&&g.items.length===g.total){
+      lifeNode(panel,'p','当前目标已重新开启，已完成 '+g.done+'/'+g.total+'；未自动开启新一轮复查。').className='muted'
+    }
     if(w.summary){
       const a=w.summary
       lifeNode(panel,'p','上次复查 '+fmt(w.checked)+'：完成 '+a.done+'/'+a.total+'、逾期 '+a.overdue+'、未定时间 '+a.undated+'。'+(a.sincePreviousDone===null?'':(' 较上次完成数 '+(a.sincePreviousDone>=0?'+':'')+a.sincePreviousDone+'。'))).className='muted'

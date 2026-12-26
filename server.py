@@ -438,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 1 <= size <= 10000:
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
-            agent_path = self.path in ("/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
+            agent_path = self.path in ("/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
             payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/goals","/api/agent/project-preview","/api/experiences") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
@@ -532,7 +532,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.output_goal(selected[1],200,commit)
                     if action in ("index_start","index_status") and set(payload)=={"session","action","projectId"}:
                         key=payload["projectId"]
-                        if action=="index_status":return self.output({"job":INDEX_JOBS.status(owner,key)})
+                        if action=="index_status":
+                            status,commit=INDEX_JOBS.bound_status(owner,key)
+                            return self.output_goal({"job":status},200,commit)
                         job,response=INDEX_JOBS.start(owner,key)
                         try:
                             self.output({"job":response},202)
@@ -758,10 +760,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self.output({"steps":steps})
                     with closing(connect()) as db, db:
                         db.execute("BEGIN IMMEDIATE")
-                        if payload.get("action") in ("review_week","confirm_week","review_move","confirm_move"):
+                        if payload.get("action") in ("review_week","confirm_week","review_move","confirm_move","cancel_move"):
                             session_key(payload.get("session"))
                             result=weekly_review.change(db,payload,datetime.now(timezone.utc))
                         else:
+                            if payload.get("action") in ("preview","confirm","cancel_goal"):
+                                session_key(payload.get("session"))
                             result=goals_local.change(db,payload,datetime.now(timezone.utc))
                 except ValueError as exc:
                     return self.output({"error":str(exc)},400)

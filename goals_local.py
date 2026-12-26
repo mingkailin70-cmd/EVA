@@ -95,23 +95,35 @@ def schedule(db, p, now):
 def change(db, p, now):
     # Caller owns BEGIN IMMEDIATE. Recheck dates and conflicts before committing all steps.
     if p.get("action") in ("watch_start","watch_cancel"):return goal_watch.change(db,p,now)
-    if p.get('action')=='preview':
-        items,_=schedule(db,p,now)
-        token=secrets.token_urlsafe(24)
+    action=p.get('action')
+    if action in ('preview','confirm','cancel_goal'):
+        owner=p.get('session')
+        if not isinstance(owner,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',owner):
+            raise ValueError("请刷新工作台，在当前会话重新预览。")
+    if action=='preview':
+        # 同一会话的下一次预览（即使校验失败）也会撤销旧票。
         with _lock:
             for key in list(_pending):
-                if _pending[key][0]<=time.monotonic():
+                if _pending[key][0]<=time.monotonic() or _pending[key][1]==owner:
                     _pending.pop(key)
+            spec={k:v for k,v in p.items() if k!='session'}
+            items,_=schedule(db,spec,now)
             if len(_pending)>=128:
-                _pending.pop(next(iter(_pending)))
-            _pending[token]=(time.monotonic()+300,dict(p),items)
+                raise ValueError("预览过多，请稍后再试。")
+            token=secrets.token_urlsafe(24)
+            _pending[token]=(time.monotonic()+300,owner,spec,items)
         return dict(items=items,token=token)
-    if p.get('action')=='confirm' and set(p)=={'action','token'} and isinstance(p['token'],str):
+    if action in ('confirm','cancel_goal') and set(p)=={'action','session','token'} and isinstance(p['token'],str):
         with _lock:
-            cached=_pending.pop(p['token'],None)
-        if not cached or cached[0]<=time.monotonic():
-            raise ValueError("预览已失效或已提交，请刷新。")
-        _,spec,seen=cached
+            cached=_pending.get(p['token'])
+            valid=bool(cached and cached[1]==owner and cached[0]>time.monotonic())
+            if valid:
+                del _pending[p['token']]
+        if action=='cancel_goal':
+            return dict(ok=True,cancelled=valid)
+        if not valid:
+            raise ValueError("预览已失效或已提交，请在当前会话重新预览。")
+        _,_,spec,seen=cached
         items,key=schedule(db,spec,now)
         if items!=seen:
             raise ValueError("时间冲突情况已变化，请重新预览。")

@@ -18,7 +18,7 @@ def project_key(key):
 def extract(key,gen,pin):
  rows=[];excluded=0
  for name,x in sorted(pin.sources.items()):
-  if name.casefold().endswith((".docx",".png",".pdf")):continue  # ordinary document paragraphs are not verified decisions
+  if name.casefold().endswith((".docx",".png",".pdf",".xlsx")):continue  # ordinary document paragraphs are not verified decisions
   fid=h(key+"\0"+name)[:24]
   for ln,quote in enumerate(x["text"].splitlines(),1):
    try:
@@ -84,11 +84,11 @@ class LocalProjects:
   db.execute("DELETE FROM project_rows WHERE project=?",(key,))
   db.executemany("INSERT INTO project_rows VALUES(?,?,?)",[(key,i,encode(x)) for i,x in enumerate(rows)])
   db.execute("UPDATE projects SET gen=?,manifest=?,excluded=?,record_count=? WHERE id=?",(gen,encode(pin.manifest()),excluded,len(rows),key))
- def register(self,owner,name,root,ocr_names=(),pdf_grant=None):
+ def register(self,owner,name,root,ocr_names=(),pdf_grant=None,*,xlsx_grant=None):
   """Host-only: caller obtained explicit directory approval. No HTTP/model dispatch to this method."""
   owner_key(owner)
   if not isinstance(name,str) or not 1<=len(name.strip())<=60 or any(ord(x)<32 for x in name):raise Refused("invalid_project_name")
-  pin=PinnedFiles(root,ocr_names,pdf_grant=pdf_grant)
+  pin=PinnedFiles(root,ocr_names,pdf_grant=pdf_grant,xlsx_grant=xlsx_grant)
   try:
    with self.lock:
     key=secrets.token_hex(16);gen=secrets.token_hex(16)
@@ -131,7 +131,7 @@ class LocalProjects:
   with self.lock:
    with closing(self.connect(True)) as db:row=self._row(db,owner,key)
    manifest=json.loads(row["manifest"]);ocr_index=manifest.get("ocr_images",{});pdf_index=manifest.get("pdf_ocr")
-   pin=PinnedFiles(row["root"],tuple(ocr_index),ocr_index,pdf_index["grant"] if pdf_index else None,pdf_index)
+   pin=PinnedFiles(row["root"],tuple(ocr_index),ocr_index,pdf_index["grant"] if pdf_index else None,pdf_index,xlsx_grant=manifest.get("xlsx_grant"))
    try:
     if pin.root_identity!=json.loads(row["manifest"])["root_instance"]:raise Refused("root_identity_changed_reapprove")
     with closing(self.connect()) as db,db:
@@ -146,7 +146,7 @@ class LocalProjects:
    if row["gen"]!=base_gen or not self.current(owner,key,base_gen):raise Refused("source_changed_refresh_required")
   guard()
   manifest=json.loads(row["manifest"]);images=manifest.get("ocr_images",{});pdf=manifest.get("pdf_ocr")
-  pin=PinnedFiles(row["root"],tuple(images),images,pdf["grant"] if pdf else None,pdf,guard=guard)
+  pin=PinnedFiles(row["root"],tuple(images),images,pdf["grant"] if pdf else None,pdf,guard=guard,xlsx_grant=manifest.get("xlsx_grant"))
   try:
    if pin.root_identity!=manifest["root_instance"]:raise Refused("root_identity_changed_reapprove")
    data=self._index_data(key,target_gen,pin);guard()
@@ -208,7 +208,7 @@ class RegisteredProject:
   with self.store.lock,closing(self.store.connect(True)) as db:
    self.guard(t);row=self.store._row(db,self.owner,self.key)
    manifest=json.loads(row["manifest"]);ocr_index=manifest.get("ocr_images",{});pdf_index=manifest.get("pdf_ocr")
-   pin=PinnedFiles(row["root"],tuple(ocr_index),ocr_index,pdf_index["grant"] if pdf_index else None,pdf_index)
+   pin=PinnedFiles(row["root"],tuple(ocr_index),ocr_index,pdf_index["grant"] if pdf_index else None,pdf_index,xlsx_grant=manifest.get("xlsx_grant"))
    try:
     if encode(pin.manifest())!=row["manifest"] or row["gen"]!=self.generation:raise Refused("source_changed_refresh_required")
     rows,excluded=extract(self.key,self.generation,pin)
@@ -244,8 +244,11 @@ class RegisteredProject:
      self.guard(t);self.kb_rows=indexed;self.omitted_formats=json.loads(meta[1])
    self.guard(t)
    result=docs.search(self.kb_rows,query)
+   conflicts,truncated=docs.registered_conflicts(self.rows,query)
    self.guard(t)
-   return {**result,"unsupported":self.omitted_formats,"indexedPassages":len(self.kb_rows)}
+   return {**result,"unsupported":self.omitted_formats,"indexedPassages":len(self.kb_rows),
+           "conflicts":conflicts,"conflictsTruncated":truncated,
+           **({"xlsxSources":[self.files.pin.xlsx_source]} if self.files.pin.xlsx_source is not None else {})}
  def resolve(self,t,ref):
   with self.lock:
    self.guard(t);self.ensure_source(t)

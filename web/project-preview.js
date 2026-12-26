@@ -13,6 +13,11 @@ function showIndexJob(j){
  const labels={accepted:'已受理，准备读取',reading:'正在有界读取登记文件',indexing:'正在核对并原子更新索引',completed:'已完成，索引版本已更新',cancelled:'已取消，未提交新索引',interrupted:'上次任务未提交，已中断；不会自动重放',failed:'未完成，原索引保持',unknown:'无法确认上次版本，请核对登记并重新明确授权'}
  const reasons={source_requires_review:'来源变化或不可读；图片/PDF变化须重新授权原范围。',authorization_or_selection_changed:'会话许可或项目选择已变化。',read_unavailable:'本机读取暂不可用。',local_store_busy:'本机记录暂忙，未自动重试索引。',restart_no_commit:'旧授权不会跨重启复用。',execution_not_active:'任务已结束，未提交索引，需重新确认。',registration_changed:'原登记代次已发生变化。',selection_changed:'已切换项目。',user_cancelled:'用户已取消。'}
  state.textContent=(labels[j.state]||'状态未知')+'。'+(reasons[j.reason]||'')+(j.state==='completed'?' 结构记录 '+j.records+' 条，知识索引 '+j.passages+' 段。'+(j.resultCurrent===false?' 当前登记版本已另行改变，此处是历史任务回执。':''):'')+(j.updated?' · '+new Date(j.updated).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'')
+ if(j.sourceChanges){
+  const c=j.sourceChanges,labels={added:'新增',removed:'删除',modified:'内容修改',replaced:'文件替换',unchanged:'未变'}
+  state.append(document.createElement('br'),document.createTextNode('本次登记版本核对（仅已索引来源，实际读取 SHA-256）：'+Object.keys(labels).map(k=>labels[k]+' '+c.counts[k]).join('、')+'。不代表此后原文未变。'))
+  for(const f of c.files){const item=document.createElement('span');item.textContent=labels[f.state]+'：'+f.file+' · 旧 SHA-256 '+(f.oldSha256||'无')+' · 新 SHA-256 '+(f.newSha256||'无');state.append(document.createElement('br'),item)}
+ }else if(j.sourceChangesUnavailable){state.append(document.createElement('br'),document.createTextNode('版本变更收据无法核对，不展示可疑元数据。'))}
  if(activeIndex(previous)&&!activeIndex(j)&&previous.job===j.job){try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){};loadRegistry()}
 }
 function clearIndexJob(){
@@ -35,7 +40,7 @@ async function loadIndexJob(){
   if(activeIndex(j))indexPoll=setTimeout(loadIndexJob,1000)
  }catch(e){
    if(rev===indexSeq){
-     if((e.status===503||!e.status)&&activeIndex(indexJob)&&indexReadRetries<3){
+     if((e.status===503||e.status===409||!e.status)&&activeIndex(indexJob)&&indexReadRetries<3){
        indexReadRetries++;$('index-job-status').textContent='任务状态暂未核实，正在重新读取（不会重试索引）。';indexPoll=setTimeout(loadIndexJob,800)
      }else{indexJob=null;$('index-job-status').textContent=e.message+' 请刷新核对实际任务。';$('index-job-cancel').hidden=true}
    }
@@ -44,7 +49,7 @@ async function loadIndexJob(){
 async function startIndexJob(){
  const s=owner(),key=selectedIndexKey;if(registryBusy||indexStarting||activeIndex(indexJob)||!s||!key||$('project-picker').value!==key)return
  if(!confirm('再次同意仅在后台重新读取当前已选择的登记项目并更新索引？关闭此页面后仍可继续，原文件不修改；取消或授权失效会在提交前停止。服务重启不自动重试，旧引用仅在提交新版本后失效。'))return
- const old=ticket;clear('正在受理后台重索引…');if(old)post(old.s,'revoke',old.id).catch(()=>{})
+ const old=ticket;clear('已清除此前的预览。请在项目索引状态中查看进度。');if(old)post(old.s,'revoke',old.id).catch(()=>{})
  try{localStorage.setItem('eva.projectRegistryChanged',String(Date.now()))}catch(_){}
  indexStarting=true;const rev=++indexSeq
  $('project-refresh').disabled=true
@@ -233,17 +238,21 @@ $('project-confirm').onclick=async()=>{
   if(x.completion==='registered_project_kb_search'){
    const d=x.observations.find(o=>o.tool==='project.search_passages').data,box=$('project-results');
    put(box,'h3','本次关键词检索 · 已登记原文');
-   put(box,'p','词法 AND 匹配：'+d.matchedFiles+' 个文件、'+d.matchedPassages+' 段，展示 '+d.items.length+' 段；索引 '+d.indexedPassages+' 段。'+(d.truncated?' 结果有界，未展示全部。':''));
+   put(box,'p',(d.method==='lexical_cross_document_evidence'?'跨文件词项证据：':'词法 AND 匹配：')+d.matchedFiles+' 个文件、'+d.matchedPassages+' 段，展示 '+d.items.length+' 段；索引 '+d.indexedPassages+' 段。'+(d.truncated?' 结果有界，未展示全部。':''));
    put(box,'p','出处是本次实际读取的文件快照，不代表文档内容已经核实。若原文变更或删除，须重新索引和检索；这里不启动Office或打开外链。');
-   if(!d.items.length)put(box,'p','没有同时包含所有关键词的段落。');
+   if(d.method==='lexical_cross_document_evidence'){
+    put(box,'p','没有单段包含所有词项；以下是各词项的独立原文证据，不表示同一对象或跨文档结论。');
+    const map=put(box,'ul','');for(const entry of d.coverage.termEvidence){const row=put(map,'li',entry.term+'：');for(const ref of entry.refs){const a=put(row,'a','查看原文 ');a.href='#kb-source-'+ref}}
+   }else if(!d.items.length){put(box,'p','没有同时包含所有关键词的段落，也未找到完整的跨文件词项证据。');if(d.coverage?.missingTerms?.length)put(box,'p','未匹配词项：'+d.coverage.missingTerms.join('、'))}
    const hits=put(box,'ol',''),detail=put(box,'ol','');
    for(const item of d.items){
-    const where=item.file+' · '+(item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number+
+    const where=item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number+
      ' · 字符 '+item.start+'–'+item.end;
     const row=put(hits,'li',where+' '),link=put(row,'a','查看对应原文快照');link.href='#kb-source-'+item.ref;
     const source=put(detail,'li',where);source.id='kb-source-'+item.ref;
     put(source,'small','文件 '+item.file_id+' · 内容版本 SHA-256 '+item.content_sha256+' · 来源 '+item.ref);
     const quote=put(source,'blockquote',item.quote);quote.className='kb-quote';
+    if(item.locator==='xlsx_cell')put(source,'small',({text:'表格原始文字',number_raw:'原始存储数值（未解释日期/格式）',boolean_raw:'原始布尔值（0/1）'})[item.valueType]||'表格字面值');
     if(item.ocr){
      const o=item.ocr;if(item.locator==='pdf_ocr_line')put(source,'p','PDF 第 '+item.page+' 页（PDF页面 '+o.pageWidth+'×'+o.pageHeight+' DIP；实际渲染SHA-256 '+o.render_sha256+'）。');put(source,'p','OCR机器识别，未经人工核对；引擎未提供置信度。实际栅格 '+o.width+'×'+o.height+' 像素；该行框(x,y,w,h)：'+o.box.join(', '));
      const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+o.width+' '+o.height);svg.setAttribute('width','240');svg.setAttribute('role','img');svg.setAttribute('aria-label','原图尺寸与OCR定位示意，不是截图');
@@ -251,7 +260,13 @@ $('project-confirm').onclick=async()=>{
     }
 
    }
+   for(const x of d.xlsxSources||[])put(box,'p','表格 '+x.file+' · 工作表 '+x.sheet+' · 字面单元格 '+x.literalCells+'；未索引公式/缓存 '+x.omittedFormulas+'，错误单元格 '+x.omittedErrors+'。其他工作表不读取正文；数值未格式化或计算。');
    if(d.unsupported.length)put(box,'p','未解析：'+d.unsupported.map(z=>z.file+'（'+unsupportedLabel(z.reason)+'）').join('；'));
+   if(d.conflicts?.length){
+    put(box,'h3','同日同题已登记决策冲突（未解决）');
+    for(const c of d.conflicts){put(box,'p',c.date+' · '+c.topic+' · 不自动选择胜出决策');const ul=put(box,'ol','');for(const r of c.statements){const n=put(ul,'li',r.file+' 第'+r.line+'行');n.id='kb-conflict-'+r.ref;put(n,'small','版本 SHA-256 '+r.content_sha256+' · 来源 '+r.ref);put(n,'blockquote',r.quote)}}
+    if(d.conflictsTruncated)put(box,'p','冲突展示有界，未展示全部。');
+   }
    return
   }
   if(!['registered_project_preview','registered_project_agenda_review','registered_personal_project_review'].includes(x.completion))return;

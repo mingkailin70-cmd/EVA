@@ -103,6 +103,11 @@ def change(db, p, now):
         key = "id" if moving else "slots"
         if set(p) != {"action", "session", key}:
             raise ValueError("请检查预览参数。")
+        # 新预览即替代同一会话的旧票，即使新目标没有可调时段。
+        with _lock:
+            for k in list(_pending):
+                if _pending[k][0] <= time.monotonic() or _pending[k][1] == owner:
+                    del _pending[k]
         if moving:
             arg = p["id"]
             snapshot = reschedule.preview(db, owner, arg, now)
@@ -115,13 +120,21 @@ def change(db, p, now):
             view = dict(items=snapshot[-1])
         token = secrets.token_urlsafe(24)
         with _lock:
-            for k in list(_pending):
-                if _pending[k][0] <= time.monotonic() or _pending[k][1] == owner:
-                    del _pending[k]
             if len(_pending) >= 64:
                 raise ValueError("预览过多，请稍后再试。")
             _pending[token] = (time.monotonic() + 300, owner, arg, now, snapshot, action.replace("review_", "confirm_"))
         return dict(token=token, **view)
+    if action == "cancel_move":
+        if set(p) != {"action", "session", "token"} or type(p["token"]) is not str:
+            raise ValueError("请检查预览参数。")
+        # 明确关闭预览只撤销本会话的重排票，不修改任务或其他会话。
+        with _lock:
+            ticket = _pending.get(p["token"])
+            if not ticket or ticket[1] != owner or ticket[-1] != "confirm_move":
+                # 重试、已消费票或其他会话统一不修改任何状态，不泄露票据归属。
+                return {"ok": True, "cancelled": False}
+            del _pending[p["token"]]
+        return {"ok": True, "cancelled": True}
     if action not in ("confirm_week", "confirm_move") or set(p) != {"action", "session", "token"} or type(p["token"]) != str:
         raise ValueError("请重新预览。")
     # 同一张票据只消费一次，失败后要求重新预览。
@@ -137,9 +150,14 @@ def change(db, p, now):
         # 使用预览时刻重算方案，提交时仍要保证每个新时间都在未来。
         if reschedule.preview(db, owner, arg, issued) != snapshot:
             raise ValueError("日程或目标已变化，请重新预览。")
+        # 除版本外，时钟推进也可能让原步骤进入执行时段。
+        # 在任何写入前核对整组，绝不在旧预览下移动刚开始的步骤。
         for item in snapshot["items"]:
             if datetime.fromisoformat(item["due"]) <= now:
                 raise ValueError("新时段已过，请重新预览。")
+            if item["before"] and issued <= datetime.fromisoformat(item["before"]) <= now:
+                raise ValueError("原步骤可能已开始，请重新预览。")
+        for item in snapshot["items"]:
             updated = db.execute("""UPDATE entries SET due=?
                 WHERE id=? AND due IS ? AND kind='task' AND done=0""",
                 (item["due"], item["id"], item["before"]))

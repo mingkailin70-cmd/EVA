@@ -25,9 +25,9 @@ with closing(s.connect()) as db,db:
  check('expiry',not session_memory.working(db,'a',now+timedelta(hours=8)))
  session_memory.purge(db,now+timedelta(hours=9))
  check('expired removed',not db.execute('select * from working_notes').fetchone())
- args=dict(action='preview',title='练吉他',start=(now+timedelta(days=2)).date().isoformat(),clock='14:00',count=2,interval=2)
+ args=dict(action='preview',session='a',title='练吉他',start=(now+timedelta(days=2)).date().isoformat(),clock='14:00',count=2,interval=2)
  token=s.goals_local.change(db,args,now)['token']
- s.goals_local.change(db,dict(action='confirm',token=token),now)
+ s.goals_local.change(db,dict(action='confirm',session='a',token=token),now)
 with closing(s.connect()) as db,db:
  db.execute("update entries set content='我的学习目标是读英语' where kind='memory'")
  check('history fence',not session_memory.history(db,'a',now))
@@ -83,7 +83,9 @@ try:
   page.locator('#week-status').filter(has_text='允许').wait_for(timeout=5000)
   check('weekly requires permission',page.locator('#week-confirm').is_hidden())
   with page.expect_response('**/api/memory/access'):
-   page.check('#access')
+   page.click('#access')
+  page.locator('#access:checked:enabled').wait_for(timeout=5000)
+  check('access confirmed',page.is_checked('#access'))
   page.fill('#query','结合我的学习目标和日程，给下周安排三次复习。')
   page.click('#send')
   page.wait_for_selector('#week-confirm:visible')
@@ -116,13 +118,40 @@ try:
   check('move approved',moved.value.json().get('ok'))
   with closing(s.connect()) as db:
    check('move persisted',not db.execute("SELECT id FROM entries WHERE due LIKE '2020-%'").fetchone())
+  page.wait_for_load_state('networkidle')
+  def goal_action(selector, action):
+   with page.expect_response(lambda r:r.url.endswith('/api/goals') and r.request.method=='POST'
+                             and r.request.post_data_json.get("action")==action,timeout=5500) as pending:
+    page.click(selector,timeout=4000)
+   return pending.value
+  page.fill('#goal-title','测试计划')
+  page.fill('#goal-count','2')
+  preview=goal_action('#goal-preview','preview')
+  token=preview.json()['token']
+  owner=preview.request.post_data_json['session']
+  def confirm(session,key):
+   return page.request.post(base+'/api/goals',headers={'Origin':base},data=dict(action='confirm',session=session,token=key)).status
+  check('goal owner bound',confirm('other',token)==400)
+  check('goal cancel',goal_action('#goal-cancel','cancel_goal').json()['cancelled'])
+  check('cancelled goal not reusable',confirm(owner,token)==400)
+  token=goal_action('#goal-preview','preview').json()['token']
+  page.wait_for_selector('#goal-confirm:visible',timeout=4000)
+  with page.expect_response(lambda r:r.url.endswith('/api/goals') and r.request.method=='POST' and
+                            r.request.post_data_json.get('action')=='cancel_goal',timeout=5000) as revoked:
+   page.fill('#goal-title','调整后的测试计划')
+  check('edited goal invalidates old ticket',revoked.value.json()['cancelled'] and confirm(owner,token)==400)
+  token=goal_action('#goal-preview','preview').json()['token']
+  with closing(s.connect()) as db:
+   check('goal preview zero writes',db.execute('select count(*) from entries').fetchone()[0]==6)
+  check('goal confirm once',goal_action('#goal-confirm','confirm').ok)
+  check('goal replay denied',confirm(owner,token)==400)
   version=browser.version
   page.wait_for_load_state('networkidle')
   browser.close()
 finally:
  http.shutdown();http.server_close()
 with closing(s.connect()) as db:
- check('weekly three tasks',db.execute('select count(*) from entries').fetchone()[0]==6)
+ check('confirmed goal added two tasks once',db.execute('select count(*) from entries').fetchone()[0]==8)
 work.cleanup()
 Path('local-result.json').write_text(json.dumps(dict(checks=passed,edge=version,model=False,tools=b,example=a),ensure_ascii=False,indent=2),encoding='utf8')
 

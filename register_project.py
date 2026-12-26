@@ -10,10 +10,18 @@ def main():
  p.add_argument('--session',required=True,help='从当前对话工作台取得的登记会话码')
  p.add_argument('--name',required=True)
  p.add_argument('--ocr-image',help='单张明确批准的非敏感PNG文件名（不自动扫描其他图片）')
+ p.add_argument('--xlsx-file',help='明确批准一个静态 XLSX 文件名，不自动扫描表格')
+ p.add_argument('--xlsx-sheet',help='明确批准该 XLSX 中一个可见工作表名')
  p.add_argument('--ocr-pdf',help='单个明确授权的非敏感静态PDF文件名')
  p.add_argument('--pdf-pages',help='明确授权页范围，例如 2 或 1-3；最多3页')
  g=p.add_mutually_exclusive_group(required=True);g.add_argument('--directory');g.add_argument('--choose',action='store_true')
  args=p.parse_args()
+ xlsx_grant=None
+ if bool(args.xlsx_file)!=bool(args.xlsx_sheet):p.error('XLSX 文件名和工作表名须同时明确提供')
+ if args.xlsx_file:
+  from project_xlsx import grant_ok
+  xlsx_grant={'name':args.xlsx_file,'sheet':args.xlsx_sheet}
+  if not grant_ok(xlsx_grant):p.error('XLSX 文件名或工作表名不合法')
  pdf_grant=None
  if bool(args.ocr_pdf)!=bool(args.pdf_pages):p.error('PDF文件和页范围必须同时明确提供')
  if args.ocr_pdf:
@@ -44,7 +52,11 @@ def main():
   confirm=pdf_grant['name']+':'+str(pdf_grant['first'])+'-'+str(pdf_grant['last'])
   print('仅渲染明确授权静态PDF指定页，识别可能有误、不提供置信度，不执行PDF脚本/链接/附件。')
   if input('再次输入文件名及页范围 '+confirm+' 确认：').strip()!=confirm:print('未批准PDF页，取消登记。');return
- try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant)
+ if xlsx_grant:
+  confirm=xlsx_grant['name']+':'+xlsx_grant['sheet']
+  print('仅索引明确批准的可见工作表字面值；跳过公式及错误缓存，数值保持存储原值，不读取其他工作表正文。')
+  if input('再次输入文件名:工作表名确认 XLSX：').strip()!=confirm:print('未批准表格范围，不登记。');return
+ try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant,xlsx_grant=xlsx_grant)
  except Refused as e:
   print('登记拒绝，未建立该项目索引：'+str(e));raise SystemExit(2) from None
  print('已登记项目：'+key+'。返回工作台刷新已登记项目。')
