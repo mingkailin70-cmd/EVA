@@ -1007,9 +1007,9 @@ function offerVerification(box,link,word){
 
 // 仅传当前会话和短时 ID，不携带路径、文件名或本机确认令牌。
 {
-  const start=$('file-copy-start'), cancel=$('file-copy-cancel'), status=$('file-copy-state');
+  const start=$('file-copy-start'), directory=$('directory-create-start'), cancel=$('file-copy-cancel'), status=$('file-copy-state');
   let task=null, busy=false;
-  const finish=msg=>{task=null;busy=false;start.disabled=false;cancel.disabled=true;status.textContent=msg;};
+  const finish=msg=>{task=null;busy=false;start.disabled=false;directory.disabled=false;cancel.disabled=true;status.textContent=msg;};
   async function poll(job){
     if(task!==job)return;
     if(localStorage.getItem('eva.activeSession')!==job.owner){await stop();return;}
@@ -1017,7 +1017,8 @@ function offerVerification(box,link,word){
       const r=await post('/api/agent/file-copy',{session:job.owner,action:'status',id:job.id});
       if(task!==job)return;
       if(r.state==='copied'){finish('已创建新副本，SHA-256：'+r.sha256);return;}
-      if(r.state==='cancelled'){finish('已取消申请，未创建文件。');return;}
+      if(r.state==='created'){finish('新空目录已创建并核对。');return;}
+      if(r.state==='cancelled'){finish('已取消申请，未创建文件或目录。');return;}
       if(r.state!=='await_native'){finish('状态未核实或申请已取消，不自动重试。');return;}
       setTimeout(()=>poll(job),500);
     }catch{if(task===job)finish('状态未核实，不自动重试。');}
@@ -1031,20 +1032,22 @@ function offerVerification(box,link,word){
       finish(r.state==='cancelled'?'已取消申请。':'状态未核实；已提交操作不能撤回。');
     }catch{finish('状态未核实；已提交操作不能撤回。');}
   }
-  start.onclick=async()=>{
+  const offer=async(action)=>{
     if(busy||task)return;
     const owner=localStorage.getItem('eva.activeSession');
     if(!owner){finish('请先选择已授权会话及登记目录。');return;}
-    busy=true;start.disabled=true;
+    busy=true;start.disabled=true;directory.disabled=true;
     try{
-      const r=await post('/api/agent/file-copy',{session:owner,action:'offer'});
+      const r=await post('/api/agent/file-copy',{session:owner,action});
       if(r.state!=='await_native'||!r.id){finish('本机选择器或登记目录未授权。');return;}
       task={owner,id:r.id};
       cancel.disabled=false;
-      status.textContent='请手动打开本机选择器，选择此项并核对源文件及新名：'+r.id;
+      status.textContent='请手动打开本机选择器并核对此次操作：'+r.id;
       poll(task);
     }catch{finish('申请未核实，不自动重试。');}
   };
+  start.onclick=()=>offer('offer');
+  directory.onclick=()=>offer('offer_directory');
   cancel.onclick=stop;
 }
 

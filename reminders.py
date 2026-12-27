@@ -19,20 +19,22 @@ def collect(connect, now=None):
         db.execute("""
             INSERT OR IGNORE INTO reminder_inbox(entry_id, due)
             SELECT id, due FROM entries
-            WHERE kind = 'task' AND done = 0 AND due <= ?
+            WHERE kind = 'task' AND done = 0 AND julianday(due) <= julianday(?)
         """, (cutoff,))
 
 
-def pending(connect):
+def pending(connect,now=None):
+    cutoff=(now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
     with closing(connect()) as db:
         return [dict(r) for r in db.execute("""
+            SELECT id,content,due FROM (
             SELECT e.id, e.content, r.due FROM reminder_inbox r
             JOIN entries e ON e.id = r.entry_id AND e.due = r.due
             WHERE r.acknowledged = 0 AND e.done = 0 AND e.kind = 'task'
             UNION ALL SELECT -i.id, i.content, i.delivery FROM life_inbox i
             JOIN life_rules r ON r.id=i.rule_id WHERE i.seen=0
-            ORDER BY 3,1 LIMIT 50
-        """)]
+            ) WHERE julianday(due)<=julianday(?) ORDER BY julianday(due),id LIMIT 50
+        """,(cutoff,))]
 
 
 def acknowledge(connect, entry_id, due):

@@ -1,19 +1,25 @@
 """Opt-in local Windows notification. No private content goes into the OS banner."""
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
-import os,subprocess,threading,logging
+import os,subprocess,threading,logging,sqlite3
 from pathlib import Path
 
 BJ=timezone(timedelta(hours=8))
 POWERSHELL=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
 SCRIPT=r"""
 $ErrorActionPreference="Stop"
+function InQuietHours {
+  $at = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8))
+  return ($at.Hour -lt 7 -or $at.Hour -ge 22)
+}
+if (InQuietHours) { exit 75 }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $icon=New-Object System.Windows.Forms.NotifyIcon
 try {
   $icon.Icon=[System.Drawing.SystemIcons]::Information
   $icon.Text="EVA"
+  if (InQuietHours) { exit 75 }
   $icon.Visible=$true
   $icon.ShowBalloonTip(6000,"EVA","有新提醒，请打开本机工作台查看。",[System.Windows.Forms.ToolTipIcon]::Info)
   $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -41,32 +47,47 @@ def configure(db,on,now):
         db.execute("DELETE FROM life_settings WHERE name='desktop'")
 
 
-def claim(connect,now):
-    if not 7<=now.astimezone(BJ).hour<22:return False
+def claim_receipts(connect,now):
+    # 领取关于本次新插入的回执，确认没有弹窗时可以退回。
+    if not 7<=now.astimezone(BJ).hour<22:return []
     with closing(connect()) as db,db:
-        if not enabled(db):return False
+        if not enabled(db):return []
         db.execute("BEGIN IMMEDIATE")
         setting=db.execute("SELECT value FROM life_settings WHERE name='desktop'").fetchone()
-        if not setting:return False
+        if not setting:return []
         low=max(setting[0],(now-timedelta(hours=24)).astimezone(timezone.utc).isoformat())
         high=now.astimezone(timezone.utc).isoformat()
-        db.execute("""INSERT OR IGNORE INTO desktop_sent(entry,due)
+        return [tuple(r) for r in db.execute("""INSERT OR IGNORE INTO desktop_sent(entry,due)
             SELECT e.id,r.due FROM reminder_inbox r JOIN entries e ON r.entry_id=e.id AND e.due=r.due
-            WHERE r.acknowledged=0 AND e.kind='task' AND e.done=0 AND r.due BETWEEN ? AND ?
+            WHERE r.acknowledged=0 AND e.kind='task' AND e.done=0
+              AND julianday(r.due) BETWEEN julianday(?) AND julianday(?)
             UNION ALL SELECT -i.id,i.delivery FROM life_inbox i JOIN life_rules lr ON lr.id=i.rule_id
-            WHERE i.seen=0 AND i.delivery BETWEEN ? AND ?""",
-            (low,high,low,high))
-        return db.execute("SELECT changes()").fetchone()[0]>0
+            WHERE i.seen=0 AND julianday(i.delivery) BETWEEN julianday(?) AND julianday(?)
+            RETURNING entry,due""",(low,high,low,high))]
 
 
-def banner(connect):
+def claim(connect,now):
+    return bool(claim_receipts(connect,now))
+
+
+def defer(connect,receipts):
+    with closing(connect()) as db,db:
+        db.executemany("DELETE FROM desktop_sent WHERE entry=? AND due=?",receipts)
+
+
+def banner(connect,receipts):
     try:
         with closing(connect()) as db:
-            if not enabled(db):return
-        subprocess.run([str(POWERSHELL),"-NoProfile","-NonInteractive","-Command",SCRIPT],
-                       creationflags=subprocess.CREATE_NO_WINDOW,timeout=18,check=True,
-                       stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    except (OSError,subprocess.SubprocessError):
+            on=enabled(db)
+        if not on or not 7<=datetime.now(timezone.utc).astimezone(BJ).hour<22:
+            defer(connect,receipts);return
+        result=subprocess.run([str(POWERSHELL),"-NoProfile","-NonInteractive","-Command",SCRIPT],
+                              creationflags=subprocess.CREATE_NO_WINDOW,timeout=18,check=False,
+                              stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        # 75 只由展示前的静默时段检查返回；其他不明失败保留回执，避免重复通知。
+        if result.returncode==75:defer(connect,receipts)
+        else:result.check_returncode()
+    except (OSError,subprocess.SubprocessError,sqlite3.Error):
         logging.warning('Desktop notification unavailable. Check EVA inbox.')
     finally:
         _busy.release()
@@ -75,8 +96,9 @@ def banner(connect):
 def tick(connect):
     if not _busy.acquire(False):return
     try:
-        if claim(connect,datetime.now(timezone.utc)):
-            threading.Thread(target=banner,args=(connect,),daemon=True).start()
+        receipts=claim_receipts(connect,datetime.now(timezone.utc))
+        if receipts:
+            threading.Thread(target=banner,args=(connect,receipts),daemon=True).start()
             return
     except Exception:
         logging.warning('Desktop notification skipped')

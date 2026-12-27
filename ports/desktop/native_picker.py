@@ -243,11 +243,11 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
         if file_picker is not None:
             from file_copy_picker import choose_file_dialog
             root.geometry("590x470")
-            ttk.Label(root,text="已登记目录的新文件副本（手动选择）").pack()
+            ttk.Label(root,text="已登记目录的副本或新建目录（手动选择）").pack()
             file_task=tk.StringVar()
             file_tasks=ttk.Combobox(root,textvariable=file_task,state="readonly",width=55)
             file_tasks.pack()
-            ttk.Button(root,text="选择文件并核对副本",command=lambda:choose_file_dialog(file_picker,file_task.get(),root)).pack(pady=3)
+            ttk.Button(root,text="选择并核对文件操作",command=lambda:choose_file_dialog(file_picker,file_task.get(),root)).pack(pady=3)
         if url_picker is not None:
             from ports.web.unknown_native import choose_unknown_dialog
             root.geometry("590x570")

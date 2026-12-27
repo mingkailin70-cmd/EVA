@@ -13,8 +13,9 @@ class NativeFilePicker(NativePicker):
         self.scopes = {}
         self.selected = {}
         self.settled = {}
+        self.directory_roots = {}
 
-    def offer_file(self, owner, current, root_allowed, publish, *, settle=None):
+    def offer_file(self, owner, current, root_allowed, publish, *, settle=None, directory_root=None):
         # 宿主保存权限回调；HTTP 不得传文件名、路径或这些回调。
         if not all(callable(x) for x in (current, root_allowed, publish)) or (settle is not None and not callable(settle)):
             raise ValueError("host_callbacks_required")
@@ -28,11 +29,14 @@ class NativeFilePicker(NativePicker):
             self.offer(self_key, publish)
             self.scopes[self_key] = (owner, current, root_allowed)
             self.settled[self_key] = settle
+            if directory_root is not None:
+                self.directory_roots[self_key] = directory_root
             return self_key
 
     def discard(self, task):
         with self.lock:
             self.selected.pop(task, None)
+            self.directory_roots.pop(task, None)
             self.scopes.pop(task, None)
             super().discard(task)
             settle = self.settled.pop(task, None)
@@ -57,7 +61,7 @@ class NativeFilePicker(NativePicker):
         """仅可信本机 UI 调用。路径不接受 HTTP 或模型输入。"""
         with self.lock:
             self._active(task)
-            if task in self.selected:
+            if task in self.selected or task in self.directory_roots:
                 raise PermissionError("file_picker_already_selected")
             owner, current, root_allowed = self.scopes[task]
             p = Path(path)
@@ -73,6 +77,27 @@ class NativeFilePicker(NativePicker):
             preview = copying.preview(owner)
             self.selected[task] = (copying, preview["token"])
             return {k: v for k, v in preview.items() if k != "token"}
+
+    def directory_local(self,task):
+        with self.lock:
+            self._active(task)
+            return self.directory_roots.get(task)
+
+    def choose_directory_local(self,task,name):
+        from directory_create import DirectoryCreate
+        with self.lock:
+            self._active(task)
+            if task in self.selected or task not in self.directory_roots:
+                raise PermissionError("directory_picker_scope")
+            owner,current,root_allowed=self.scopes[task]
+            root=approved_root(self.directory_roots[task])
+            def live(who):
+                return (who==owner and task in self.pending() and current(owner,task)
+                        and root_allowed(owner,root))
+            operation=DirectoryCreate(owner,root,name,live)
+            preview=operation.preview(owner)
+            self.selected[task]=(operation,preview["token"])
+            return {"target":preview["target"]}
 
     def confirm_local(self, task):
         # 本机二次确认后消费；已经提交的副本不自动撤回或重试。
@@ -110,6 +135,16 @@ def choose_file_dialog(picker, task, parent):
     try:
         if task not in picker.pending():
             raise PermissionError("file_picker_expired")
+        root=picker.directory_local(task)
+        if root is not None:
+            name=simpledialog.askstring("EVA 新建空目录",f"在以下登记根内输入单层新目录名称：\n{root}",parent=parent)
+            if not name:
+                return
+            preview=picker.choose_directory_local(task,name)
+            if messagebox.askyesno("EVA 单次新建确认",f"登记根：{root}\n新目录：{preview['target']}\n仅新建空目录，不覆盖已有项。确认？",parent=parent):
+                picker.confirm_local(task)
+                messagebox.showinfo("EVA","新空目录已创建并核对。",parent=parent)
+            return
         path = filedialog.askopenfilename(parent=parent, title="选择要复制的已授权文件")
         if not path:
             return

@@ -16,13 +16,14 @@ class FileCopyRegistry:
         self.offer_lock = Lock()
 
     def request(self, owner, data):
-        if data == {"action": "offer"}:
+        if data in ({"action":"offer"},{"action":"offer_directory"}):
             with self.offer_lock:
                 return self._request(owner, data)
         return self._request(owner, data)
 
     def _request(self, owner, data):
-        if data == {"action": "offer"}:
+        if data in ({"action":"offer"},{"action":"offer_directory"}):
+            directory=data["action"]=="offer_directory"
             epoch = self.acl(owner)
             if epoch is None:
                 raise PermissionError()
@@ -52,7 +53,11 @@ class FileCopyRegistry:
             def publish(result):
                 with self.lock:
                     if self.jobs.get(task) is job:
-                        job.update(state="copied", sha256=result["sha256"], bytes=result["bytes"], writes=1)
+                        if directory:
+                            if result["state"]!="created":raise ValueError("directory_receipt")
+                            job.update(state="created",writes=1)
+                        else:
+                            job.update(state="copied", sha256=result["sha256"], bytes=result["bytes"], writes=1)
             with self.lock:
                 self.jobs = {key: j for key, j in self.jobs.items() if time.monotonic() < j["end"]}
                 if len(self.jobs) >= 16 or any(j["owner"] == owner and j["state"] == "await_native" for j in self.jobs.values()):
@@ -63,7 +68,8 @@ class FileCopyRegistry:
                 with self.lock:
                     if job["state"] == "await_native":
                         job["state"] = state
-            task = self.picker.offer_file(owner, current, root_allowed, publish, settle=settle)
+            extra={"directory_root":root} if directory else {}
+            task = self.picker.offer_file(owner, current, root_allowed, publish, settle=settle, **extra)
             with self.lock:
                 self.jobs[task] = job
                 return dict(id=task, state=job["state"], writes=0)
@@ -75,6 +81,9 @@ class FileCopyRegistry:
             if not job or job["owner"] != owner or time.monotonic() >= job["end"]:
                 raise PermissionError()
             state = job["state"]
+        if state == "created":
+            if data["action"]=="cancel":raise PermissionError()
+            return dict(id=task,state="created",writes=1)
         if state == "copied":
             if data["action"] == "cancel":
                 raise PermissionError()
@@ -101,6 +110,8 @@ class FileCopyRegistry:
         except PermissionError:
             # 可能刚提交，不虚报撤销；先核独立保存的确认回执。
             with self.lock:
+                if job["state"]=="created":
+                    return dict(id=task,state="created",writes=1)
                 if job["state"] == "copied":
                     return dict(id=task, state="copied", sha256=job["sha256"], bytes=job["bytes"], writes=1)
             return dict(id=task, state="unverified")
