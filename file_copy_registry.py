@@ -58,10 +58,15 @@ class FileCopyRegistry:
                 if len(self.jobs) >= 16 or any(j["owner"] == owner and j["state"] == "await_native" for j in self.jobs.values()):
                     raise PermissionError()
             job['current'] = current
-            task = self.picker.offer_file(owner, current, root_allowed, publish)
+            def settle(state):
+                # 只有本机选择器知道是未提交取消还是提交后结果未知。
+                with self.lock:
+                    if job["state"] == "await_native":
+                        job["state"] = state
+            task = self.picker.offer_file(owner, current, root_allowed, publish, settle=settle)
             with self.lock:
                 self.jobs[task] = job
-            return dict(id=task, state="await_native", writes=0)
+                return dict(id=task, state=job["state"], writes=0)
         if set(data) != {"action", "id"} or data["action"] not in ("status", "cancel") or type(data["id"]) is not str:
             raise ValueError()
         task = data["id"]
@@ -74,13 +79,15 @@ class FileCopyRegistry:
             if data["action"] == "cancel":
                 raise PermissionError()
             return dict(id=task, state=state, sha256=job["sha256"], bytes=job["bytes"], writes=1)
+        if state == "unverified":
+            return dict(id=task, state=state)
         if state != "await_native":
             return dict(id=task, state=state, writes=0)
         if data["action"] == "cancel":
             self.picker.cancel_owner(owner, task)
             with self.lock:
                 # 已提交的结果不得伪称撤回。
-                if job["state"] != "await_native":
+                if job["state"] not in ("await_native","cancelled"):
                     raise PermissionError()
                 job["state"] = "cancelled"
             return dict(id=task, state="cancelled", writes=0)

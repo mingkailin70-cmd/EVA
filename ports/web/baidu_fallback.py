@@ -55,7 +55,7 @@ def confirm(scope, owner, exact_confirmed_proposal):
     article.feed(html)
     title = next((s for tag, s in article.blocks if tag == "title"), "")
     if not title or re.search(r"captcha|access denied|just a moment|sign in|人机验证|安全验证|百度验证|登录|验证中心", title, re.I):
-        raise OSError("baidu_challenge")
+        raise web.BaiduSearchStopped("challenge_or_unreadable")
     page = web.SearchPage()
     page.feed(html)
     hits = []

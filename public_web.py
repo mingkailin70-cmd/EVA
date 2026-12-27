@@ -62,6 +62,13 @@ def normalized(url):
         return None
 
 
+class BaiduSearchStopped(ValueError):
+    """百度跳转或验证时暂停尝试，不追随、不重发。"""
+    def __init__(self,reason):
+        super().__init__(reason)
+        self.reason=reason
+
+
 def fetch(url,route,guard,events):
     u=urlsplit(url)
     if normalized(url)!=url or not readable(u.netloc) and u.netloc not in {urlsplit(x).netloc for x in ENGINES.values()}:
@@ -83,7 +90,7 @@ def fetch(url,route,guard,events):
         c.request("GET",target,headers={"User-Agent":"EVA-local/1.8","Accept-Encoding":"identity"})
         res=c.getresponse()
         if u.hostname=="www.baidu.com" and res.status in (301,302,303,307,308):
-            raise ValueError("百度要求跳转或验证，已停止百度请求")
+            raise BaiduSearchStopped("redirect")
         if res.status!=200 or res.headers.get_content_type()!="text/html":
             raise OSError("未取得公开网页")
         raw=res.read(3500001)

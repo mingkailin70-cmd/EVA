@@ -5,6 +5,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 from ports.web.baidu_fallback import prepare, confirm
 from source_receipt import event
+from public_web import BaiduSearchStopped
 
 
 class BaiduFallbackTests(TestCase):
@@ -70,7 +71,7 @@ class BaiduFallbackTests(TestCase):
             self.fake_fetch(url, route, guard, events)
             return "<title>百度安全验证</title>"
         with patch("public_web.fetch", side_effect=challenge):
-            with self.assertRaisesRegex(OSError, "baidu_challenge"):
+            with self.assertRaisesRegex(BaiduSearchStopped, "challenge_or_unreadable"):
                 confirm(self.s, "alice", p)
 
     def test_revoked(self):

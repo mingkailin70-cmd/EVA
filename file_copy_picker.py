@@ -12,10 +12,11 @@ class NativeFilePicker(NativePicker):
         super().__init__()
         self.scopes = {}
         self.selected = {}
+        self.settled = {}
 
-    def offer_file(self, owner, current, root_allowed, publish):
+    def offer_file(self, owner, current, root_allowed, publish, *, settle=None):
         # 宿主保存权限回调；HTTP 不得传文件名、路径或这些回调。
-        if not all(callable(x) for x in (current, root_allowed, publish)):
+        if not all(callable(x) for x in (current, root_allowed, publish)) or (settle is not None and not callable(settle)):
             raise ValueError("host_callbacks_required")
         with self.lock:
             for key in tuple(self.scopes):
@@ -26,6 +27,7 @@ class NativeFilePicker(NativePicker):
             self_key = secrets.token_urlsafe(24)
             self.offer(self_key, publish)
             self.scopes[self_key] = (owner, current, root_allowed)
+            self.settled[self_key] = settle
             return self_key
 
     def discard(self, task):
@@ -33,6 +35,9 @@ class NativeFilePicker(NativePicker):
             self.selected.pop(task, None)
             self.scopes.pop(task, None)
             super().discard(task)
+            settle = self.settled.pop(task, None)
+            if settle is not None:
+                settle("cancelled")
 
     def cancel_owner(self, owner, task):
         with self.lock:
@@ -78,9 +83,15 @@ class NativeFilePicker(NativePicker):
                 raise PermissionError("file_picker_no_preview")
             copying, token = self.selected.pop(task)
             publish = self.jobs[task][0]
+            settle = self.settled.pop(task, None)
             try:
                 result = copying.confirm(owner, token)
                 publish(result)
+            except Exception:
+                # 已提交请求失败时，可能已创建副本，不能虚报取消。
+                if settle is not None:
+                    settle("unverified")
+                raise
             finally:
                 self.discard(task)
         return result
@@ -88,8 +99,8 @@ class NativeFilePicker(NativePicker):
     def shutdown(self):
         with self.lock:
             self.closed = True
-            self.selected.clear()
-            self.scopes.clear()
+            for task in tuple(self.scopes):
+                self.discard(task)
         super().shutdown()
 
 

@@ -54,6 +54,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
 from workbench import Workbench, StepFailure
 from planner_route import route as planner_policy, TokenLimit, StepRouter
 from research_desk import ResearchDesk
+from public_web import BaiduSearchStopped
 from office_preview import PreviewUnavailable
 # 正式工作台只向预置目录保存经单独确认的新副本。
 copy_dir = os.getenv("EVA_OFFICE_COPY_DIR")
@@ -719,6 +720,10 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     owner = session_key(payload.pop("session", None))
                     return self.output(research_desk.request(owner, payload))
+                except BaiduSearchStopped as exc:
+                    message=("百度返回跳转，补检已暂停；未跟随跳转，不自动重发。" if exc.reason=="redirect"
+                             else "百度返回疑似验证或不可读页面，补检已暂停，不自动重发。")
+                    return self.output({"error":message,"state":"paused","sources":[]},422)
                 except PreviewUnavailable:
                     return self.output({"error":"未核实独立 Office 预览。请检查应用是否在用，本次不会自动重试。"},503)
                 except PermissionError:

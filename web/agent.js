@@ -899,6 +899,7 @@ function offerVerification(box,link,word){
       const r=await post('/api/agent/file-copy',{session:job.owner,action:'status',id:job.id});
       if(task!==job)return;
       if(r.state==='copied'){finish('已创建新副本，SHA-256：'+r.sha256);return;}
+      if(r.state==='cancelled'){finish('已取消申请，未创建文件。');return;}
       if(r.state!=='await_native'){finish('状态未核实或申请已取消，不自动重试。');return;}
       setTimeout(()=>poll(job),500);
     }catch{if(task===job)finish('状态未核实，不自动重试。');}
