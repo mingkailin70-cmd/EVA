@@ -929,3 +929,61 @@ function offerVerification(box,link,word){
   };
   cancel.onclick=stop;
 }
+
+// 未知域：浏览器只发短时任务申请、状态、取消；人工网址及独立确认留在本机窗口。
+{
+  const start=$('unknown-start'),cancel=$('unknown-cancel'),state=$('unknown-state'),out=$('unknown-output');
+  let task=null,gen=0;
+  const endpoint='/api/agent/unknown-native';
+  function revoke(id){
+    return fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({session,action:'cancel',id}),redirect:'error',keepalive:true}).catch(()=>{});
+  }
+  function stop(message){
+    gen++;
+    const old=task;task=null;
+    start.disabled=false;cancel.hidden=true;out.replaceChildren();state.textContent=message;
+    if(old)revoke(old.id);
+  }
+  async function poll(job){
+    if(task!==job)return;
+    if(document.hidden){stop('页面已切换，授权已撤回；已发送请求无法收回。');return;}
+    try{
+      const r=await post(endpoint,{action:'status',id:job.id});
+      if(task!==job)return;
+      if(r.state==='await_native'||r.state==='reading'){
+        if(r.state==='reading')state.textContent='已本机确认，仅本次读取；不自动重试。';
+        setTimeout(()=>poll(job),1000);return;
+      }
+      if(r.state==='observed'&&r.result?.sources?.length===0){
+        if(!job.observed){
+          job.observed=true;
+          const result=r.result;
+          state.textContent='未知发布方原站观察，非可信引用；事实未核验。';
+          put(out,'p',result.url);
+          for(const part of result.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
+          put(out,'small','原页 SHA-256 '+result.receipt.digest+' / '+result.receipt.tls);
+          if(!result.passages.length)put(out,'p','没有匹配段落。');
+        }
+        setTimeout(()=>poll(job),1000);return;
+      }
+      stop(r.error||'读取未完成，不自动重试。');
+    }catch{if(task===job)stop('状态未核实；不自动重试。');}
+  }
+  start.onclick=async()=>{
+    if(task||document.hidden)return;
+    const stamp=++gen;start.disabled=true;out.replaceChildren();
+    try{
+      const r=await post(endpoint,{action:'offer'});
+      if(stamp!==gen||document.hidden){if(r.id)revoke(r.id);return;}
+      if(r.state!=='await_native'||!r.id){stop(r.error||'本机选择器未授权。');return;}
+      task={id:r.id};cancel.hidden=false;
+      state.textContent='请手动打开已有本机选择器，选择申请 '+r.id+'，输入网址和词，再明确确认。';
+      poll(task);
+    }catch{if(stamp===gen)stop('申请未核实，不自动重发。');}
+  };
+  cancel.onclick=()=>stop('已取消并清空；已发送请求无法收回。');
+  window.addEventListener('pagehide',()=>stop('页面已离开。'));
+  window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')stop('会话已切换。');});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop('页面已切换。');});
+}

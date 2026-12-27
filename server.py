@@ -65,6 +65,7 @@ workbench = Workbench(copies=research_desk)
 # 只有可信本机选择器已注册时才开放桌面预览。
 native_previews = None
 file_copies = None
+unknown_native = None
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
 
@@ -480,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 1 <= size <= 10000:
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
-            agent_path = self.path in ("/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
+            agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
             payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/goals","/api/agent/project-preview","/api/experiences") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
@@ -733,6 +734,14 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError, RuntimeError):
                     return self.output({"error":"网络变化或读取中断，未重发。请重新预览。"},503)
 
+            if self.path == "/api/agent/unknown-native":
+                if self.headers.get("Origin") != "http://" + self.headers["Host"] or unknown_native is None:
+                    return self.output({"error":"本机网址选择器未授权。"},403)
+                try:
+                    owner=session_key(payload.pop("session",None))
+                    return self.output(unknown_native.request(owner,payload))
+                except (ValueError,PermissionError,OSError,RuntimeError):
+                    return self.output({"error":"网址请求已失效或范围不符，不自动重试。"},409)
             if self.path == "/api/agent/file-copy":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"] or file_copies is None:
                     return self.output({"error":"本机文件选择器未授权"},403)
@@ -1232,7 +1241,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _run_service():
-    global native_previews, file_copies
+    global native_previews, file_copies, unknown_native
     picker = None
     if os.getenv("EVA_NATIVE_PICKER") == "1":
         from ports.desktop.native_picker import start_picker
@@ -1243,7 +1252,9 @@ def _run_service():
             with GOAL_HOST.lock:
                 return None if owner in GOAL_HOST.access_pending else GOAL_HOST.version(owner)
         file_picker = NativeFilePicker()
-        picker = start_picker(file_picker=file_picker)
+        from ports.web.unknown_native import NativeUnknownPicker
+        unknown_native=NativeUnknownPicker()
+        picker = start_picker(file_picker=file_picker,url_picker=unknown_native)
         native_previews = PreviewRegistry(picker)
         file_copies = FileCopyRegistry(file_picker, PROJECTS, acl)
     initialize()

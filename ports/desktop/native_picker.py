@@ -94,7 +94,7 @@ class NativePicker:
             thread.join(timeout=3)
 
 
-def start_picker(*,file_picker=None):
+def start_picker(*,file_picker=None,url_picker=None):
     """Only explicit local launch may create this window. No offer brings it to foreground."""
     picker, ready = NativePicker(), Event()
     result = []
@@ -193,6 +193,14 @@ def start_picker(*,file_picker=None):
             file_tasks=ttk.Combobox(root,textvariable=file_task,state="readonly",width=55)
             file_tasks.pack()
             ttk.Button(root,text="选择文件并核对副本",command=lambda:choose_file_dialog(file_picker,file_task.get(),root)).pack(pady=3)
+        if url_picker is not None:
+            from ports.web.unknown_native import choose_unknown_dialog
+            root.geometry("590x570")
+            ttk.Label(root,text="单次未知公开原页（本机输入及确认）").pack()
+            url_task=tk.StringVar()
+            url_tasks=ttk.Combobox(root,textvariable=url_task,state="readonly",width=55)
+            url_tasks.pack()
+            ttk.Button(root,text="输入网址并核对访问路径",command=lambda:choose_unknown_dialog(url_picker,url_task.get(),root)).pack(pady=3)
         ttk.Button(root, text="选择程序并登记控件", command=capture).pack(pady=3)
         ttk.Button(root, text="明确确认并切回目标", command=preview).pack(pady=3)
         def reject():
@@ -211,6 +219,8 @@ def start_picker(*,file_picker=None):
             tasks.configure(values=picker.pending())
             if file_picker is not None:
                 file_tasks.configure(values=file_picker.pending())
+            if url_picker is not None:
+                url_tasks.configure(values=url_picker.pending())
             if state and state["task"] not in picker.pending():
                 fail()
             root.after(300, refresh)
@@ -218,6 +228,8 @@ def start_picker(*,file_picker=None):
             picker.shutdown()
             if file_picker is not None:
                 file_picker.shutdown()
+            if url_picker is not None:
+                url_picker.shutdown()
             reset()
             task.trace_remove("write", trace)
             root.destroy()
@@ -235,6 +247,8 @@ def start_picker(*,file_picker=None):
             gc.collect()
             if file_picker is not None:
                 file_picker.shutdown()
+            if url_picker is not None:
+                url_picker.shutdown()
             picker.shutdown()
             ready.set()
     thread = Thread(target=launch, name="eva-native-picker", daemon=True)
