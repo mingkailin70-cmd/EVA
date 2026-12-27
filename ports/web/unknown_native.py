@@ -141,6 +141,7 @@ def choose_unknown_dialog(picker,task,parent):
         proposal=picker.choose_local(task,url,term,visual=True)
         text=(f"网址：{proposal.url}\n域名：{proposal.host}\n关键词：{proposal.term}\n"
               "路径：现有代理向 Google Public DNS 查询该域名，再直接 TLS 连接固定公网 IPv4。\n"
+              "仅提供公开数据地址，勿填令牌或个人信息；CSV/TXT只在内存中读取匹配物理行，不下载到文件、不执行。\n"
               f"{proposal.notice}\n文字未命中时允许同一原页离线无脚本后台截图和本机OCR，不会发出新的网络请求，不作为可信引用。\n仅此页一次，确定发送？")
         if messagebox.askyesno("EVA 本机单次新域确认",text,parent=parent):
             picker.confirm_local(task,proposal)

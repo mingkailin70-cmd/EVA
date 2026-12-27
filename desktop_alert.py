@@ -78,12 +78,28 @@ def defer(connect,receipts):
         db.executemany("DELETE FROM desktop_sent WHERE entry=? AND due=?",receipts)
 
 
+def has_unread_receipt(db,receipts):
+    # 领取后用户可能已读、改期或取消规则；只为仍有效的收件箱条目调用桌面提示。
+    bind_due_comparison(db)
+    for entry,due in receipts:
+        if entry>0:
+            row=db.execute(f"""SELECT 1 FROM entries e WHERE e.id=? AND
+                same_reminder_due(e.due,?) AND {UNREAD_TASK}""",(entry,due)).fetchone()
+        else:
+            row=db.execute("""SELECT 1 FROM life_inbox i JOIN life_rules r ON r.id=i.rule_id
+                WHERE i.id=? AND i.delivery=? AND i.seen=0""",(-entry,due)).fetchone()
+        if row:return True
+    return False
+
+
 def banner(connect,receipts):
     try:
         with closing(connect()) as db:
             on=enabled(db)
+            unread=has_unread_receipt(db,receipts) if on else False
         if not on or not 7<=datetime.now(timezone.utc).astimezone(BJ).hour<22:
             defer(connect,receipts);return
+        if not unread:return
         result=subprocess.run([str(POWERSHELL),"-NoProfile","-NonInteractive","-Command",SCRIPT],
                               creationflags=subprocess.CREATE_NO_WINDOW,timeout=18,check=False,
                               stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

@@ -158,3 +158,60 @@ class ReminderClock(TestCase):
         self.assertEqual([r['id'] for r in reminders.pending(self.connect,self.now)],[active])
         self.assertEqual(len(self.f.query("SELECT entry_id FROM reminder_inbox")),3)
         self.assertEqual(self.f.query("SELECT acknowledged FROM reminder_inbox WHERE entry_id=1 ORDER BY acknowledged"),[(0,),(1,)])
+
+
+    def recurring(self):
+        with closing(self.connect()) as db,db:
+            return life.change(db,dict(kind='reminder',label='synthetic failure',clock='08:00',
+                cadence='daily',quiet=True),self.now-timedelta(days=1))['id']
+
+    def exercise_banner(self,receipts,code=0):
+        with patch('desktop_alert.datetime') as clock,patch('desktop_alert.subprocess.run') as pop:
+            clock.now.return_value=self.now
+            pop.return_value=subprocess.CompletedProcess(args=[],returncode=code)
+            self.assertTrue(desktop_alert._busy.acquire(False))
+            desktop_alert.banner(self.connect,receipts)
+            return pop.call_count
+
+    def test_claimed_but_acknowledged_or_cancelled_does_not_show_banner(self):
+        task=self.add(self.now.astimezone(life.UTC).isoformat())
+        rid=self.recurring()
+        reminders.collect(self.connect,self.now)
+        life.collect(self.connect,self.now)
+        receipts=desktop_alert.claim_receipts(self.connect,self.now)
+        self.assertEqual(len(receipts),2)
+        due=next(d for e,d in receipts if e==task)
+        self.assertTrue(reminders.acknowledge(self.connect,task,due))
+        with closing(self.connect()) as db,db:
+            self.assertTrue(life.change(db,dict(action='remove',id=rid),self.now)['ok'])
+        self.assertEqual(reminders.pending(self.connect,self.now),[])
+        self.assertEqual(self.exercise_banner(receipts),0)
+        self.assertEqual(desktop_alert.claim_receipts(self.connect,self.now),[])
+
+    def test_mixed_receipt_failure_keeps_inbox_and_no_retry(self):
+        task=self.add(self.now.astimezone(life.UTC).isoformat())
+        self.recurring()
+        reminders.collect(self.connect,self.now)
+        life.collect(self.connect,self.now)
+        receipts=desktop_alert.claim_receipts(self.connect,self.now)
+        self.assertEqual(len(receipts),2)
+        with self.assertLogs(level='WARNING') as logs:
+            self.assertEqual(self.exercise_banner(receipts,1),1)
+        self.assertIn('Check EVA inbox',logs.output[0])
+        self.assertEqual(set(r['id'] for r in reminders.pending(self.connect,self.now)),set(e for e,d in receipts))
+        self.assertEqual(desktop_alert.claim_receipts(self.connect,self.now),[])
+        for e,d in receipts:self.assertTrue(reminders.acknowledge(self.connect,e,d))
+        self.assertEqual(reminders.pending(self.connect,self.now),[])
+
+    def test_claimed_rescheduled_task_does_not_hide_remaining_recurring(self):
+        task=self.add(self.now.astimezone(life.UTC).isoformat())
+        self.recurring()
+        reminders.collect(self.connect,self.now)
+        life.collect(self.connect,self.now)
+        receipts=desktop_alert.claim_receipts(self.connect,self.now)
+        self.f.write('UPDATE entries SET due=? WHERE id=?',
+            ((self.now+timedelta(hours=1)).isoformat(),task))
+        self.assertEqual(len(receipts),2)
+        self.assertEqual(self.exercise_banner(receipts),1)
+        self.assertEqual([r['id'] for r in reminders.pending(self.connect,self.now)],
+            [e for e,d in receipts if e<0])

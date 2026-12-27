@@ -1177,7 +1177,13 @@ function offerVerification(box,link,word){
           const result=r.result;
           state.textContent='未知发布方原站观察，非可信引用；事实未核验。';
           put(out,'p',result.url);
-          for(const part of result.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
+          if(result.data_observation==='literal_physical_lines')put(out,'p','仅展示数据文件的原始物理行，不解析表头、公式或跨行记录，也不认定来源可信。');
+          for(const part of result.passages){
+            const where=Number.isInteger(part.line)?'原文第 '+part.line+' 行':'';
+            const span=part.line_sha256?'（节选，第 '+part.start+'–'+part.end+' 个字符）':'';
+            put(out,'blockquote',(where?where+span+'：':'')+part.text+' / SHA-256 '+part.sha256);
+            if(part.line_sha256)put(out,'small','完整行 SHA-256 '+part.line_sha256);
+          }
           put(out,'small','原页 SHA-256 '+result.receipt.digest+' / '+result.receipt.tls);
           if(result.navigation?.length){
             put(out,'p','同源候选地址（未访问）：选择后必须在新的本机窗口内重新输入关键词并确认。');

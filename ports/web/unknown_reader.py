@@ -46,7 +46,7 @@ class UnknownRead:
             raise ValueError("unsupported_explicit_url")
         u=urlsplit(url)
         if (not origin_reader.explicit_public_host(u.hostname) or u.hostname in web.READERS
-                or u.query or u.fragment or u.username or u.password or u.port is not None
+                or (u.query and not origin_reader.explicit_data_url(url)) or u.fragment or u.username or u.password or u.port is not None
                 or re.search(r"%0[0-9a-f]|%1[0-9a-f]|%7f",u.path,re.I)):
             raise PermissionError("unsupported_new_host")
         if type(visual) is not bool:raise ValueError("visual_option")
@@ -83,6 +83,34 @@ class UnknownRead:
         if (r.get("trust")!="origin_tls" or r.get("redirects")!=0
                 or not valid(dict(r,trust="unverified_proxy"),proposal.url,"article")):
             raise OSError("new_host_receipt")
+        if origin_reader.explicit_data_url(proposal.url):
+            # Data is a literal in-memory observation, never HTML/OCR/navigation.
+            if (r.get("content_type") not in ("text/csv","text/plain")
+                    or digest(html.encode("utf8"))!=r.get("digest")
+                    or re.search(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]",html)
+                    or re.search(r"^\s*\ufeff?\s*<|<(?:html|head|title|body|form|iframe)\b|^\s*(?:captcha|access denied|just a moment|sign[ -]?in)\b",
+                                 html,re.I)):
+                raise OSError("new_host_data_unavailable")
+            # 物理行仅由 CR/LF 分隔；Unicode 段落符属于单元格内容。
+            lines=re.split(r"\r\n?|\n",html)
+            if lines and lines[-1]=="":lines.pop()
+            if len(lines)>20000 or any(len(line)>4096 for line in lines):
+                raise OSError("new_host_data_size")
+            hits=[]
+            for i,line in enumerate(lines,1):
+                if i % 256 == 0:self.guard()
+                m=re.search(re.escape(proposal.term),line,re.I)
+                if m:
+                    start=max(0,m.start()-180);piece=line[start:start+590]
+                    hit=dict(text=piece,sha256=digest(piece.encode()),line=i)
+                    if piece!=line:
+                        hit.update(start=start+1,end=start+len(piece),line_sha256=digest(line.encode()))
+                    hits.append(hit)
+                    if len(hits)>=4:break
+            self.guard()
+            return dict(url=proposal.url,publisher=proposal.publisher,receipt=r,passages=hits,sources=[],
+                        trust="origin_tls_unknown_publisher",publisher_independence_verified=False,
+                        claim_proven=False,navigation=[],data_observation="literal_physical_lines")
         a=ChallengeArticle();a.feed(html);a.close()
         title=next((t for tag,t in a.blocks if tag=="title"),"")
         challenge=re.search(r"<(?:form|iframe|div)\b[^>]{0,2048}(?:captcha|challenge-form|cf-chl|geetest)",html,re.I)

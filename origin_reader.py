@@ -22,6 +22,32 @@ def explicit_public_host(host):
     return True
 
 
+def explicit_data_url(url):
+    """Narrow native-confirmed public data shape, not a general query grant."""
+    u=urlsplit(url)
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]+\.(?:csv|txt)",u.path,re.I):
+        return False
+    if any(part in (".","..") for part in u.path.split("/")):
+        return False
+    if not u.query:
+        return True
+    # ERDDAP-style projection with optional numeric/date filters. No arbitrary
+    # URL parameters, credentials, external targets, functions, or decoding/rewrite.
+    if not u.path.lower().endswith(".csv"):
+        return False
+    ident=r"[A-Za-z_][A-Za-z0-9_]*"
+    number=r"-?[0-9]+(?:\.[0-9]+)?"
+    date=r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}(?::|%3[Aa])[0-9]{2}(?::|%3[Aa])[0-9]{2}Z)?"
+    if len(u.query)>512 or not re.fullmatch(ident+r"(?:,"+ident+r")*(?:&"+ident+r"=(?:"+date+"|"+number+r"))*",u.query):
+        return False
+    projection,*filters=u.query.split("&")
+    fields=projection.split(",")
+    names=[term.split("=")[0] for term in filters]
+    return (len(fields)==len(set(fields)) and len(names)==len(set(names))
+            and not any(re.search(r"token|secret|credential|password|api_?key|session|cookie|auth|signature",x,re.I)
+                        for x in fields+names))
+
+
 def _allowed(host, explicit_host):
     return host in web.READERS or (host==explicit_host and explicit_public_host(host))
 
@@ -67,7 +93,8 @@ def read(url, route, guard):
 
 def _read(url, route, guard, *, explicit_host=None):
     u = urlsplit(url)
-    if (url != web.normalized(url) or web.truncated_url(url) or not _allowed(u.hostname,explicit_host) or u.query
+    data=explicit_host is not None and explicit_data_url(url)
+    if (url != web.normalized(url) or web.truncated_url(url) or not _allowed(u.hostname,explicit_host) or (u.query and not data)
             or not url.isascii() or not url.isprintable()):
         raise PermissionError()
     start = time.monotonic()
@@ -93,18 +120,22 @@ def _read(url, route, guard, *, explicit_host=None):
             conn.sock = tls
             conn.auto_open = False
             try:
-                conn.request("GET", u.path or "/", headers={"Host":u.hostname, "Accept-Encoding":"identity",
+                target=(u.path or "/")+("?" + u.query if data and u.query else "")
+                conn.request("GET", target, headers={"Host":u.hostname, "Accept-Encoding":"identity",
                              "User-Agent":"EVA-local/1.16", "Connection":"close"})
                 with conn.getresponse() as response:
-                    if (response.status != 200 or response.headers.get_content_type() != "text/html"
+                    mime=response.headers.get_content_type()
+                    allowed_mime=("text/csv","text/plain") if data else ("text/html",)
+                    if (response.status != 200 or mime not in allowed_mime
                             or response.getheader("Content-Encoding","identity") != "identity"
                             or "attachment" in (response.getheader("Content-Disposition","") or "").casefold()):
                         raise OSError("no_redirects_or_non_html")
                     charset = (response.headers.get_content_charset() or "utf-8").lower()
-                    if charset not in ("utf-8","gbk","gb2312","gb18030"):
+                    if charset not in (("utf-8",) if data else ("utf-8","gbk","gb2312","gb18030")):
                         raise OSError("unsupported_charset")
                     chunks = bytearray()
-                    while len(chunks) <= 3500000:
+                    limit=1000000 if data else 3500000
+                    while len(chunks) <= limit:
                         guard()
                         if time.monotonic()-start > 22:
                             raise TimeoutError()
@@ -112,11 +143,12 @@ def _read(url, route, guard, *, explicit_host=None):
                         if not part:
                             break
                         chunks.extend(part)
-                    if not chunks or len(chunks)>3500000 or response.length not in (None,0):
+                    if not chunks or len(chunks)>limit or response.length not in (None,0):
                         raise OSError("body_size")
                     guard()
                     receipt = event(url,chunks,tls_version,cert,round((time.monotonic()-start)*1000),"article")
             finally:
                 conn.close()
+    if data: receipt["content_type"]=mime
     receipt.update(trust="origin_tls",peer=ips[0],addresses=ips,resolver="dns.google",redirects=0)
     return chunks.decode(charset), receipt
