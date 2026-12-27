@@ -35,7 +35,9 @@ def _prepare(p, owner):
 def run(p,owner,infer,vision=None):
     action=p.get("action")
     if action=="undo":
-        return note_window.undo(owner)
+        if set(p)-{"session"}!={"action","receipt"}:
+            raise ValueError("撤销需要本次写入回执。")
+        return note_window.undo(owner,p["receipt"])
     with _lock:
         for old in list(_jobs):
             if _jobs[old]["end"]<=time.monotonic():

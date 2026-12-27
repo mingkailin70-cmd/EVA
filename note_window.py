@@ -2,6 +2,7 @@
 import ctypes as c
 from ctypes import wintypes as w
 import os
+import hashlib
 from pathlib import Path
 import secrets
 import subprocess
@@ -61,17 +62,21 @@ def _notepad(pid):
         if not kernel.QueryFullProcessImageNameW(w.HANDLE(handle),0,buf,c.byref(size)):
             return False
         exe=Path(buf.value)
-        return (exe==Path(os.environ['SystemRoot'])/'System32/notepad.exe'
-                or (exe.name.lower()=='notepad.exe'
-                    and exe.parent.parent.parent==Path(os.environ['ProgramFiles'])/'WindowsApps'
-                    and exe.parent.parent.name.startswith('Microsoft.WindowsNotepad_')))
+        allowed = (exe==Path(os.environ['SystemRoot'])/'System32/notepad.exe'
+                   or (exe.name.lower()=='notepad.exe'
+                       and exe.parent.parent.parent==Path(os.environ['ProgramFiles'])/'WindowsApps'
+                       and exe.parent.parent.name.startswith('Microsoft.WindowsNotepad_')))
+        times=[w.FILETIME() for _ in range(4)]
+        if not allowed or not kernel.GetProcessTimes(w.HANDLE(handle),*(c.byref(t) for t in times)):
+            return None
+        return (str(exe), times[0].dwHighDateTime<<32|times[0].dwLowDateTime)
     finally:
         kernel.CloseHandle(w.HANDLE(handle))
 
 
 def _check(target):
-    top, pid, edit, name = target
-    if (not _notepad(pid) or not u.IsWindow(top) or _pid(top)!=pid or _pid(edit)!=pid
+    top, pid, edit, name, identity = target
+    if (not identity or _notepad(pid)!=identity or not u.IsWindow(top) or _pid(top)!=pid or _pid(edit)!=pid
             or _editor(top)!=edit or name not in _text(top,u.GetWindowTextW)):
         raise ValueError("记事本窗口或文档已改变，停止操作。")
 
@@ -120,10 +125,15 @@ def deliver(owner, text):
                         continue
                     edit = _editor(hwnd)
                     if edit:
-                        target = hwnd,pid,edit,name
+                        identity = _notepad(pid)
+                        if not identity:
+                            raise ValueError("无法核实记事本进程身份。")
+                        target = hwnd,pid,edit,name,identity
                         _write(target,"",text)
-                        _pending[owner] = (time.monotonic()+300,target,text,path)
-                        return {"state":"read_back","seconds":300}
+                        receipt=secrets.token_urlsafe(24)
+                        digest=hashlib.sha256(text.encode('utf-8')).hexdigest()
+                        _pending[owner] = (time.monotonic()+300,target,digest,path,receipt)
+                        return {"state":"read_back","seconds":300,"receipt":receipt,"value_sha256":digest}
                 time.sleep(.08)
             raise ValueError("未找到独立的记事本编辑区。")
         except Exception:
@@ -132,14 +142,22 @@ def deliver(owner, text):
             raise
 
 
-def undo(owner):
+def undo(owner, receipt):
     with _lock:
-        item=_pending.pop(owner,None)
-        if not item or time.monotonic()>=item[0]:
+        item=_pending.get(owner)
+        # A wrong or stale receipt must not consume a newer grant for the same owner.
+        if (not item or type(receipt) is not str or not receipt.isascii()
+                or not secrets.compare_digest(receipt,item[4])):
+            raise ValueError("撤销凭据已失效。")
+        del _pending[owner]
+        if time.monotonic()>=item[0]:
             raise ValueError("撤销已失效。")
-        _,target,text,path=item
+        _,target,digest,path,_=item
         if not path.is_file() or path.is_symlink() or path.stat().st_size or _send(target,184):
             raise ValueError("文件已保存或改变，不覆盖。")
-        _write(target,text,"")
+        current=_read(target)
+        if hashlib.sha256(current.encode('utf-8')).hexdigest()!=digest:
+            raise ValueError("文档内容已变化，保留当前文字。")
+        _write(target,current,"")
         # 留给用户自行关闭窗口，避免连带关闭其他标签。
         return {"state":"undone"}

@@ -83,7 +83,7 @@ $('agent-stop').onclick=async()=>{
 };
 
 // 公开查询和桌面写入分别确认，草稿内容由服务端保留。
-let webTicket=null, generation=0;
+let webTicket=null, noteReceipt=null, generation=0;
 const invokeWeb=async body=>{
   const r=await post('/api/agent/research',body);
   if(r.error)throw Error(r.error);
@@ -92,6 +92,9 @@ const invokeWeb=async body=>{
 function resetWeb(message=''){
   const old=webTicket;
   webTicket=null;
+  noteReceipt=null;
+  $('undo-note').hidden=true;
+  $('write-note').disabled=$('undo-note').disabled=false;
   generation++;
   if(old)invokeWeb({action:'cancel',id:old.id}).catch(()=>{});
   $('web-state').textContent=message;
@@ -150,13 +153,17 @@ $('send-web').onclick=async()=>{
   }catch(e){if(rev===generation)resetWeb(e.message);}
 };
 async function note(action){
+  const rev=generation;
+  if(action==='undo'&&!noteReceipt)return;
   $('write-note').disabled=$('undo-note').disabled=true;
   try{
-    const r=await invokeWeb({action,id:webTicket?.id});
-    $('undo-note').hidden=r.state!=='read_back';
+    const r=await invokeWeb(action==='undo'?{action,receipt:noteReceipt}:{action,id:webTicket?.id});
+    if(rev!==generation)return;
+    noteReceipt=r.state==='read_back'&&typeof r.receipt==='string'?r.receipt:null;
+    $('undo-note').hidden=!noteReceipt;
     $('note-state').textContent=r.state==='read_back'?'写入并读回成功，请自行另存。':'已撤销，窗口保留。';
-  }catch(e){$('note-state').textContent=e.message;}
-  finally{$('write-note').disabled=$('undo-note').disabled=false;}
+  }catch(e){if(rev===generation)$('note-state').textContent=e.message;}
+  finally{if(rev===generation)$('write-note').disabled=$('undo-note').disabled=false;}
 }
 $('write-note').onclick=()=>note('note');
 $('undo-note').onclick=()=>note('undo');
