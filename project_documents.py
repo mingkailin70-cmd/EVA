@@ -104,6 +104,21 @@ def docx_segments(raw):
         raise ParseRefused("active_or_unreviewed_docx_body")
     paragraphs=list(body.iter(W+"p"))
     if len(paragraphs)>256:raise ParseRefused("docx_paragraph_bound")
+    # 顶层表格的 XML 物理行、单元格；合并格非屏幕列号，嵌套/包装结构不猜位置。
+    table_locations={}
+    # 每棵表格子树只扫描一次，深层嵌套也不重复遍历。
+    pending=[body]
+    while pending:
+        node=pending.pop()
+        if node.tag==W+"tbl":
+            table_locations.update((p,"docx_table_unmapped_paragraph") for p in node.iter(W+"p"))
+        else:
+            pending.extend(node)
+    for t,table in enumerate(body.findall(W+"tbl"),1):
+        for r,row in enumerate(table.findall(W+"tr"),1):
+            for c,cell in enumerate(row.findall(W+"tc"),1):
+                for n,p in enumerate(cell.findall(W+"p"),1):
+                    table_locations[p]=f"docx_table_{t}_{r}_{c}_{n}"
     segments=[];count=0
     for number,p in enumerate(paragraphs,1):
         if sum(1 for _ in p.iter(W+"p"))!=1:raise ParseRefused("nested_docx_paragraph")
@@ -111,7 +126,7 @@ def docx_segments(raw):
                      "\t" if e.tag==W+"tab" else "\n" if e.tag==W+"br" else "" for e in p.iter())
         count+=len(text)
         if count>MAX_DOC_CHARS:raise ParseRefused("docx_text_bound")
-        if text.strip():segments.append(("paragraph",number,text))
+        if text.strip():segments.append((table_locations.get(p,"paragraph"),number,text))
     if not segments:raise ParseRefused("docx_no_body_text")
     return segments
 
@@ -151,8 +166,12 @@ def passages(project,generation,pin):
                 quote=text[start:start+CHUNK]
                 if not quote.strip():continue
                 ref=sha("\0".join((project,generation,fid,x["instance"],x["sha256"],kind,str(number),str(start),quote)).encode())
+                location={"locator":kind}
+                if kind.startswith("docx_table_") and kind!="docx_table_unmapped_paragraph":
+                    t,r,c,n=map(int,kind.split("_")[2:])
+                    location=dict(locator="docx_table_cell_paragraph",table=t,row=r,cell=c,cellParagraph=n)
                 result.append(dict(ref=ref,file=name,file_id=fid,content_sha256=x["sha256"],
-                     locator=kind,number=number,start=start+1,end=start+len(quote),quote=quote))
+                     number=number,start=start+1,end=start+len(quote),quote=quote,**location))
                 if len(result)>MAX_PASSAGES:raise ParseRefused("project_passage_bound")
                 if start+CHUNK>=len(text):break
     if not result:raise ParseRefused("no_indexable_text")

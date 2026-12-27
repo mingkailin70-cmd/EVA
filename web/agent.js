@@ -678,6 +678,8 @@ for(const app of ['Word','Excel']){
               item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 '+item.number:
               item.locator==='ocr_line'?'OCR 行 '+item.number:
               /^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段 '+item.number:
+              item.locator==='docx_table_cell_paragraph'?'正文直系表格 '+item.table+' · XML行 '+item.row+' · XML单元格 '+item.cell+' · 格内段落 '+item.cellParagraph+' · 正文全局段落 '+item.number:
+              item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 '+item.number:
               (item.locator==='paragraph'?'正文段落 ':'行 ')+item.number;
             put(row,'p',item.file+' · '+where+' · 字符 '+item.start+'–'+item.end+'：'+item.quote+' / SHA-256 '+item.content_sha256+' / 来源 '+item.ref);
           }
