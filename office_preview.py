@@ -17,9 +17,21 @@ function Digest($file){
 }
 $kind=$env:EVA_OFFICE
 $word=$kind -eq 'Word'
+$excelRows=$env:EVA_EXCEL_ROWS -eq '1'
 $name=if($kind -eq 'PowerPoint'){'POWERPNT'}elseif($word){'WINWORD'}else{'EXCEL'}
 if(Get-Process -Name $name -ErrorAction SilentlyContinue){exit 2}
 $text=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))
+function CheckRows($book,$lines){
+  $sheet=$book.Worksheets.Item(1)
+  for($i=0;$i -lt $lines.Length;$i++){
+    $cell=$sheet.Cells.Item($i+1,1)
+    if($cell.HasFormula){throw 'formula refused'}
+    $actual=$cell.Value2
+    if($null -eq $actual){$actual=''}
+    if($actual -isnot [string] -or !$actual.Equals($lines[$i])){throw 'row readback mismatch'}
+  }
+}
+$lines=if($excelRows){,$text.Split([char]10)}else{$null}
 $app=New-Object -ComObject ($kind+'.Application')
 $doc=$null
 if($kind -eq 'PowerPoint'){
@@ -85,6 +97,20 @@ try {
     $raw=$doc.Content.Text
     if(!$raw.EndsWith("`r")){exit 6}
     $value=$raw.Substring(0,$raw.Length-1).Replace("`r","`n")
+  }elseif($excelRows){
+    $sheet=$doc.Worksheets.Item(1)
+    $sheet.Name='Excerpts'
+    $range=$sheet.Range('A1',('A'+$lines.Length))
+    $range.NumberFormat='@'
+    $range.WrapText=$true
+    $sheet.Columns.Item(1).ColumnWidth=90
+    for($i=0;$i -lt $lines.Length;$i++){
+      $cell=$sheet.Cells.Item($i+1,1)
+      if($null -ne $cell.Value2){exit 4}
+      $cell.Value2=$lines[$i]
+    }
+    CheckRows $doc $lines
+    $value=$text
   }else{
     $cell=$doc.Worksheets.Item(1).Range('A1')
     if($null -ne $cell.Value2){exit 4}
@@ -104,6 +130,10 @@ try {
       $raw=$doc.Content.Text
       if(!$raw.EndsWith("`r")){exit 8}
       $value=$raw.Substring(0,$raw.Length-1).Replace("`r","`n")
+    }elseif($excelRows){
+      CheckRows $doc $lines
+      $value=$text
+      "ROWS_OK:$($lines.Length)"
     }else{
       $cell=$doc.Worksheets.Item(1).Range('A1')
       if($cell.HasFormula){exit 8}
@@ -126,10 +156,22 @@ try {
 """
 
 
+def rows_count(text):
+    # Exact source lines, including empty lines; bound Excel UTF-16 input before COM.
+    if type(text) is not str or not text.strip() or "\r" in text or "\0" in text:
+        raise ValueError("excel_rows_text")
+    lines=text.split("\n")
+    if not 1<=len(lines)<=256 or len(text.encode("utf-16-le"))//2>32767 or any(len(line.encode("utf-16-le"))//2>4096 for line in lines):
+        raise ValueError("excel_rows_bound")
+    return len(lines)
+
+
 def deliver(kind, text, keep, *, guard=None, stage=None):
     import base64
-    if (kind not in ("Word", "Excel") and not (kind=="PowerPoint" and stage and not keep)) or not text.strip():
+    if (kind not in ("Word", "Excel") and not (kind in ("PowerPoint","ExcelRows") and stage and not keep)) or not text.strip():
         raise ValueError("请选择 Office 应用并核对草稿")
+    if kind=="ExcelRows":
+        rows_count(text)
     with _lock:
         if guard is not None:
             guard()
@@ -137,7 +179,7 @@ def deliver(kind, text, keep, *, guard=None, stage=None):
             [os.path.join(os.environ["SystemRoot"],r"System32\WindowsPowerShell\v1.0\powershell.exe"),
              "-NoProfile","-NonInteractive","-STA","-Command",_SCRIPT],
             input=base64.b64encode(text.encode())+b"\n",capture_output=True,
-            env={**os.environ,"EVA_STAGE":str(stage or ""),"EVA_OFFICE":kind,"EVA_PREVIEW":"keep" if keep else "close"},
+            env={**os.environ,"EVA_STAGE":str(stage or ""),"EVA_OFFICE":"Excel" if kind=="ExcelRows" else kind,"EVA_EXCEL_ROWS":"1" if kind=="ExcelRows" else "","EVA_PREVIEW":"keep" if keep else "close"},
             timeout=35,creationflags=subprocess.CREATE_NO_WINDOW)
         if proc.returncode or b"READ_OK" not in proc.stdout:
             raise ValueError("请确认应用已安装、已关闭且可正常启动，再重新预览")
@@ -171,10 +213,11 @@ def output_root(path):
 
 
 def save_copy(kind, text, guard, root):
-    if kind not in ("Word","Excel","PowerPoint"):
+    if kind not in ("Word","Excel","PowerPoint","ExcelRows"):
         raise PreviewUnavailable()
-    suffix = {"Word":".docx","Excel":".xlsx","PowerPoint":".pptx"}[kind]
+    suffix = {"Word":".docx","Excel":".xlsx","ExcelRows":".xlsx","PowerPoint":".pptx"}[kind]
     try:
+        rows=rows_count(text) if kind=="ExcelRows" else None
         with tempfile.TemporaryDirectory(dir=output_root(root)) as folder:
             stage = Path(folder)
             receipt = deliver(kind, text, False, guard=guard, stage=stage)
@@ -185,13 +228,17 @@ def save_copy(kind, text, guard, root):
             before = hashlib.sha256(original.read_bytes()).hexdigest()
             if b"COPY_OK:" + before.upper().encode() not in receipt.splitlines():
                 raise PreviewUnavailable()
+            if rows is not None and f"ROWS_OK:{rows}".encode() not in receipt.splitlines():
+                raise PreviewUnavailable()
             digest = hashlib.sha256(copy.read_bytes()).hexdigest()
             target = output_root(root) / ("EVA-" + secrets.token_hex(12) + suffix)
             guard()
             # Windows 同卷改名，目标已存在时失败，绝不替换。
             copy.rename(target)
-            return dict(state="saved", application=kind, filename=target.name,
+            result=dict(state="saved", application=kind, filename=target.name,
                         sha256=digest, original_sha256=before)
+            if rows is not None:result["rows"]=rows
+            return result
     except PermissionError:
         raise
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:

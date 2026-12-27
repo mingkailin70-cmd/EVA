@@ -43,14 +43,18 @@ class ResearchDesk:
             return None
         draft = office_draft(query, [page])
         key, nonce, ppt, word = (secrets.token_urlsafe(24) for _ in range(4))
+        copies={"Excel":nonce,"PowerPoint":ppt,"Word":word}
+        try:office_preview.rows_count(draft)
+        except ValueError:pass
+        else:copies["ExcelRows"]=secrets.token_urlsafe(24)
         with self.lock:
             now = time.monotonic()
             self.jobs = {k:j for k,j in self.jobs.items() if j["until"] > now}
             if len(self.jobs) >= 16:
                 return None
             self.jobs[key] = dict(owner=owner, state="office", draft=draft, nonce=None,
-                                  copies={"Excel":nonce,"PowerPoint":ppt,"Word":word}, route=route, until=now+60)
-        return dict(id=key, nonce=nonce, pptNonce=ppt, wordNonce=word, draft=draft)
+                                  copies=copies, route=route, until=now+60)
+        return dict(id=key, nonce=nonce, pptNonce=ppt, wordNonce=word, rowsNonce=copies.get("ExcelRows"), draft=draft)
 
     def prepare(self, owner, query):
         key = secrets.token_urlsafe(24)
@@ -308,7 +312,7 @@ class ResearchDesk:
                 raise PermissionError()
             if action in ("office", "save"):
                 app = payload["application"]
-                if job["state"] != "office" or app not in (("Word","Excel") if action=="office" else ("Excel","PowerPoint","Word")):
+                if job["state"] != "office" or app not in (("Word","Excel") if action=="office" else ("Excel","PowerPoint","Word","ExcelRows")):
                     raise PermissionError()
                 expected = job["nonce"] if action == "office" else job["copies"].get(app)
                 if not expected or payload["nonce"] != expected:
@@ -390,6 +394,9 @@ class ResearchDesk:
                 if draft:
                     if self.copy_dir:
                         result["copies"] = {app: secrets.token_urlsafe(24) for app in ("Excel","Word")}
+                        try:office_preview.rows_count(draft)
+                        except ValueError:pass
+                        else:result["copies"]["ExcelRows"]=secrets.token_urlsafe(24)
                     result.update(draft=draft, nonce=secrets.token_urlsafe(24))
             scope.guard()
             with self.lock:

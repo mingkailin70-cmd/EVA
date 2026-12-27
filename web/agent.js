@@ -368,7 +368,7 @@ for(const app of ['Word','Excel']){
     const buttons=[];
     if(result.copies)msg.textContent='检查草稿不保存。另存会在宿主指定目录生成一个新文件，关闭后重新打开核对。只能选择一次。';
     for(const [application,save] of [['Word',false],['Excel',false],...Object.keys(result.copies||{}).map(app=>[app,true])]){
-      const button=put(box,'button',save?'确认另存 '+application+' 副本':'确认用 '+application+' 检查草稿');
+      const button=put(box,'button',save?'确认另存 '+(application==='ExcelRows'?'Excel 分行表格':application)+' 副本':'确认用 '+application+' 检查草稿');
       buttons.push(button);
       button.onclick=async()=>{
         if(button.disabled || !box.isConnected)return;
@@ -632,8 +632,8 @@ for(const app of ['Word','Excel']){
       if(job.copy){
         put(panel,'p','可选 · 仅保存下方公开摘录，不包含项目或日程。60 秒内有效。');
         put(panel,'pre',job.copy.draft).style.whiteSpace='pre-wrap';
-        for(const [application,nonce] of Object.entries({Excel:job.copy.nonce,PowerPoint:job.copy.pptNonce,Word:job.copy.wordNonce}).filter(([,token])=>token)){
-        button('确认另存为新 '+application+' 副本',async()=>{
+        for(const [application,nonce] of Object.entries({Excel:job.copy.nonce,ExcelRows:job.copy.rowsNonce,PowerPoint:job.copy.pptNonce,Word:job.copy.wordNonce}).filter(([,token])=>token)){
+        button('确认另存为新 '+(application==='ExcelRows'?'Excel 分行表格':application)+' 副本',async()=>{
           if(!job.copy || active!==job || owner()!==job.owner)return;
           const {id}=job.copy;
           job.copy=null;
