@@ -964,11 +964,15 @@ function offerVerification(box,link,word){
         }
       }
       for(const check of r.origin_checks||[]){
-        const reason={unknown:'缺少逐页编辑出处',shared_upstream:'存在共同引用，暂不独立计数',cross_reference:'两页存在引用关系',distinct_editorial_sources:'两页指向不同编辑仓库，未发现共同链接'};
+        const reason={unknown:'缺少逐页编辑出处',shared_upstream:'两页有共同链接或标准编号，暂不独立计数',cross_reference:'两页存在引用关系',distinct_editorial_sources:'两页指向不同编辑仓库，未发现共同链接'};
         put(compareOut,'p',check.urls.join(' / ')+' · '+reason[check.status]+'。事实独立性未证实。');
         for(const source of check.editorial_sources)put(compareOut,'small',source);
+        if(check.directions?.length)put(compareOut,'p','按上方页面顺序，链接方向 '+check.directions.join('、'));
+        if(check.common_standards?.length)put(compareOut,'p','两页均提及 '+check.common_standards.join('、')+'，需另核对与陈述的关系。');
+        if(check.shared_link_count)put(compareOut,'small','共同链接路径 '+check.shared_link_count+' 个，最多展示三个路径指纹 '+check.link_fingerprints.join(' / '));
       }
-      for(const pair of r.overlapping_pairs)put(compareOut,'p','正文、摘录或命中句重复，已排除该对：'+pair.join(' / '));
+      const excluded={same_publisher:'同一发布方',same_body:'正文完全相同',same_excerpt:'摘录完全相同',shared_passage:'命中片段重合，可能转载'};
+      for(const item of r.exclusions||[])put(compareOut,'p',excluded[item.reason]+'，已排除该对：'+item.urls.join(' / '));
       if(r.review){
         const pick=put(put(compareOut,'label','对照来源'),'select','');
         for(const [i,pair] of r.candidate_pairs.entries())put(pick,'option',pair.join(' / ')).value=i;
@@ -989,7 +993,7 @@ function offerVerification(box,link,word){
             if(comparison!==c||!answer.isConnected)return;
             if(result.error){answer.textContent=result.error+' 请重新查看来源。';return;}
             const label={agree:'两页摘录均'+result.evidence[0]?.label+'该陈述',conflict:'两页摘录意见冲突',insufficient:'摘录不足，无法作双源判断'};
-            const caveat={shared_upstream:'两页有共同引用，不能作为两份独立证据。',cross_reference:'一页引用了另一页，不能独立计数。'};
+            const caveat={shared_upstream:'检测到共同链接或标准编号，不作为两份独立证据。',cross_reference:'一页引用了另一页，不能独立计数。'};
             answer.textContent='模型判断：'+label[result.verdict]+'。'+(caveat[result.origin_status]||'来源独立性及事实未核实。');
             for(const e of result.evidence){
               put(answer,'p',e.label+' · '+e.url);

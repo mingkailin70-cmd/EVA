@@ -36,6 +36,7 @@ class OriginSummaryTests(TestCase):
         self.assertFalse(result["semantic_agreement_evaluated"])
 
     def test_same_publisher_or_body_or_excerpt(self):
+        expected = iter(["same_publisher","same_body","same_excerpt"])
         for a,b in [
             (self.record("https://www.fuzhou.gov.cn/a", "a", "Python alpha"),
              self.record("https://wlj.fuzhou.gov.cn/b", "b", "Python beta")),
@@ -44,7 +45,10 @@ class OriginSummaryTests(TestCase):
             (self.record("https://docs.python.org/a", "a", "Python same", body=b"a"),
              self.record("https://developer.mozilla.org/b", "b", "Python same", body=b"b")),
         ]:
-            self.assertEqual(self.compare([a,b])["candidate_pairs"], [])
+            summary = self.compare([a,b])
+            self.assertEqual(summary["candidate_pairs"], [])
+            reason = summary["exclusions"][0]["reason"]
+            self.assertEqual(reason, next(expected))
 
     def test_proxy_remains_proxy(self):
         a = self.record("https://docs.python.org/a", "a", "Python alpha")

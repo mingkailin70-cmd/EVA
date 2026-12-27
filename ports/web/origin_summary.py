@@ -132,20 +132,26 @@ def summarize(owner, session, task, term, records, current):
     # 同发布方或同正文/相同摘录，不能作不同来源计数。
     matches = [o for o in observed if o["trust"] == "origin_tls" and o["excerpt_sha256"]]
     keys = {o["url"]: overlap_keys(o["excerpts"], term) for o in matches}
-    pairs, overlaps = [], []
+    pairs, overlaps, exclusions = [], [], []
     for i, a in enumerate(matches):
         for b in matches[i+1:]:
-            if a["publisher"] == b["publisher"]:
-                continue
             pair = (a["url"], b["url"])
-            if (a["body_sha256"] == b["body_sha256"]
-                    or set(a["excerpt_sha256"]) & set(b["excerpt_sha256"])
-                    or keys[pair[0]] & keys[pair[1]]):
-                overlaps.append(pair)
+            if a["publisher"] == b["publisher"]:
+                reason = "same_publisher"
+            elif a["body_sha256"] == b["body_sha256"]:
+                reason = "same_body"
+            elif set(a["excerpt_sha256"]) & set(b["excerpt_sha256"]):
+                reason = "same_excerpt"
+            elif keys[pair[0]] & keys[pair[1]]:
+                reason = "shared_passage"
             else:
                 pairs.append(pair)
+                continue
+            exclusions.append(dict(urls=pair, reason=reason))
+            if reason != "same_publisher":
+                overlaps.append(pair)
     guard()
-    return dict(origin_checks=[compare_origins(pair, records_by_url) for pair in pairs],
+    return dict(exclusions=exclusions, origin_checks=[compare_origins(pair, records_by_url) for pair in pairs],
                 status="distinct_publisher_origin_observations" if pairs else "insufficient_origin_observations",
                 term=term, observations=observed, candidate_pairs=pairs, overlapping_pairs=overlaps,
                 matching_origin_publisher_count=len({o["publisher"] for o in matches}),
@@ -179,16 +185,20 @@ def editorial_source(url, html, digest):
         pattern = "mdn/content/blob/main/files/en-us/" + re.escape(mdn[1].lower()) + "/index.md"
         repo = "mdn/content"
     else:
-        return None
+        pattern = repo = None
     links = _Links()
     links.feed(html)
     links.close()
-    if links.canonical != [url] or len(links.links) > 4096:
+    if len(links.links) > 4096:
         return None
-    sources = [x for x in links.links if re.fullmatch(
-        r"https://github\.com/" + pattern + r"(?:\?plain=1)?", x)]
-    if len(sources) != 1:
-        return None
+    source = None
+    if pattern and links.canonical == [url]:
+        sources = [x for x in links.links if re.fullmatch(
+            r"https://github\.com/" + pattern + r"(?:\?plain=1)?", x)]
+        if len(sources) == 1:
+            source = sources[0]
+    if not source:
+        repo = None
     # 只保留引用指纹，避免把未获准的外链或查询串交给模型和浏览器。
     refs = set()
     for link in links.links:
@@ -198,20 +208,34 @@ def editorial_source(url, html, digest):
             return None
         if target.scheme in ("http", "https") and target.hostname:
             refs.add(provenance.digest((target.hostname + target.path.rstrip("/").lower()).encode()))
-    refs.update("rfc"+n for n in re.findall(r"\brfc[\s-]*(\d+)\b", html, re.I))
-    return dict(url=url, digest=digest, repo=repo, source=sources[0], refs=sorted(refs))
+    # HTML 中的编号只表示页面提及，不证明该陈述由该标准直接支撑。
+    standards = {f"{kind.upper()} {n}" for kind, n in
+                 re.findall(r"\b(rfc|ecma)[\s-]*([0-9]{1,6})\b", html, re.I)}
+    if len(standards) > 512:
+        return None
+    return dict(url=url, digest=digest, repo=repo, source=source,
+                refs=sorted(refs), standards=sorted(standards))
 
 
 def compare_origins(pair, records):
-    """编辑出处与事实独立性分开报告，共用上游时保守降级。"""
+    """只判别可观察的联系，不以缺少链接推断独立原创。"""
     result = dict(urls=pair, editorial_sources=[], status="unknown", factual_independence_verified=False)
     a, b = (records.get(url) for url in pair)
-    if not a or not b or a["repo"] == b["repo"]:
+    if not a or not b:
         return result
-    result["editorial_sources"] = [a["source"], b["source"]]
-    shared = set(a["refs"]) & set(b["refs"])
-    for url, other in zip(pair, (b, a)):
+    result["editorial_sources"] = [r["source"] for r in (a, b) if r["source"]]
+    standards = sorted(set(a["standards"]) & set(b["standards"]))
+    shared = sorted(set(a["refs"]) & set(b["refs"]))
+    result.update(common_standards=standards[:8], shared_link_count=len(shared), link_fingerprints=shared[:3])
+    directions = []
+    for i, (url, other) in enumerate(zip(pair, (b, a))):
         u = urlsplit(url)
         if provenance.digest((u.hostname + u.path.rstrip("/").lower()).encode()) in other["refs"]:
-            return dict(result, status="cross_reference")
-    return dict(result, status="shared_upstream" if shared else "distinct_editorial_sources")
+            directions.append("B→A" if i == 0 else "A→B")
+    if directions:
+        return dict(result, status="cross_reference", directions=directions)
+    if standards or shared:
+        return dict(result, status="shared_upstream")
+    if a["repo"] and b["repo"] and a["repo"] != b["repo"]:
+        result["status"] = "distinct_editorial_sources"
+    return result
