@@ -163,15 +163,29 @@ class GeneralBingSession:
         if type(cache_retry) is not bool or (cache_retry and len(ids)!=1) or type(visual) is not bool or type(terms) not in (tuple,list) or not 1<=len(terms)<=4 or any(type(t) is not str or not 1<=len(t.strip())<=60 or any(ord(c)<32 for c in t) for t in terms) or type(topic) is not str or not 1<=len(topic.strip())<=200:raise ValueError("bounded_topic_terms")
         with self.lock:
             self.guard()
+            if self.proposal is not None or self.confirmed:raise PermissionError("selection_already_prepared")
             if any(i not in self.hits or not self.hits[i]["eligible"] for i in ids):raise PermissionError("source_not_observed_or_unapproved_host")
             if len({self.hits[i]["publisher"] for i in ids})!=len(ids):raise PermissionError("distinct_publishers_required")
             selected=tuple((i,self.hits[i]["url"],self.hits[i]["search_sha256"],self.hits[i]["query"],self.hits[i]["publisher"]) for i in ids)
             self.proposal=SourceProposal(secrets.token_urlsafe(16),self.owner,self.session,self.task,selected,tuple(t.strip() for t in terms),topic.strip(),visual,cache_retry)
             return self.proposal
-    def confirm_sources(self,owner,exact_user_confirmed_proposal):
+    def reselect_sources(self,owner,exact_proposal):
+        """Withdraw only an unsent source preview; retain the approved discovery."""
         self.guard()
-        if owner!=self.owner or exact_user_confirmed_proposal is not self.proposal or self.proposal is None or self.confirmed:raise PermissionError("separate_exact_source_consent_required")
-        self.confirmed=True;self.selected_urls=tuple(x[1] for x in self.proposal.selected);steps={}
+        with self.lock:
+            self.guard()
+            if (owner!=self.owner or exact_proposal is not self.proposal
+                    or self.proposal is None or self.confirmed or self.read_attempts):
+                raise PermissionError("source_preview_not_withdrawable")
+            self.proposal=None
+        return self.host_discovery()
+
+    def confirm_sources(self,owner,exact_user_confirmed_proposal):
+        with self.lock:
+            self.guard()
+            if owner!=self.owner or exact_user_confirmed_proposal is not self.proposal or self.proposal is None or self.confirmed:raise PermissionError("separate_exact_source_consent_required")
+            self.confirmed=True;self.selected_urls=tuple(x[1] for x in self.proposal.selected)
+        steps={}
         for j,entry in enumerate(self.proposal.selected,1):
             steps[f"web.general.read.{j}"]=((),lambda entry=entry:self._read(entry))
         names=tuple(steps)

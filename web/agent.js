@@ -485,7 +485,7 @@ for(const app of ['Word','Excel']){
         if(body.action==='prepare'&&r.id)send({id:r.id,action:'cancel'}).catch(()=>{});
         return;
       }
-      if(r.error)return reset(r.error,action==='cache_retry'&&!['network_changed','interrupted'].includes(r.state));
+      if(r.error)return reset(r.error);
       if(action==='cache_retry'){
         put(out,'p','原词未匹配；备用词 '+r.term+'（同页缓存、未联网、仅供参考）');
         for(const part of r.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
@@ -505,7 +505,7 @@ for(const app of ['Word','Excel']){
         put(sites,'p',r.readers.join('、'));
         put(sites,'p','搜索后仍需选择具体原页并确认。其他站点只展示链接，域名不同也可能来自同一发布方。');
         next.textContent='确认搜索';action='search';
-      }else if(action==='search'||action==='followup'){
+      }else if(action==='search'||action==='followup'||action==='reselect'){
         lastQuery=r.queries[r.queries.length-1];
         for(const q of r.queries)put(out,'p','已观察查询：'+q+' / 搜索响应 SHA-256 '+r.search_receipts[q].digest+'（未核代理）');
         more.hidden=r.rounds>=2;morePreview.disabled=false;
@@ -548,6 +548,12 @@ for(const app of ['Word','Excel']){
         status.textContent='只读取以下原页，查找「'+r.term+'」。';
         if(r.visual)status.textContent+=' 若正文未命中，允许同页离线后台截图与本机OCR；不发新网络请求，不产生正文引用。';
         for(const url of r.urls) put(out,'p',url);
+        const reselect=put(out,'button','返回候选，重新选择（不重新搜索）');
+        reselect.type='button';reselect.className='quiet';
+        reselect.onclick=()=>{
+          if(action!=='read'||next.disabled)return;
+          reselect.disabled=true;action='reselect';next.click();
+        };
         next.textContent='确认读取';action='read';
       }else{
         for(const page of r.pages){
@@ -972,7 +978,7 @@ function offerVerification(box,link,word){
       const r=await send({action:'compare_start',term:term.value.trim()});
       if(g!==generation){if(r.id)send({action:'compare_cancel',id:r.id}).catch(()=>{});return;}
       if(r.error){compareState.textContent=r.error;return;}
-      comparison=r;term.value=r.term;compareControls();
+      r.observed=0;comparison=r;term.value=r.term;compareControls();
       compareTimer=setTimeout(()=>{if(comparison===r)endCompare('比较已过期并清空。');},r.seconds*1000);
       compareState.textContent='比较任务已建立：'+r.term+'。每次输入一个原站网址并单独确认，不自动联网。';
     }catch{compareState.textContent='比较任务未建立。';}
@@ -981,16 +987,26 @@ function offerVerification(box,link,word){
   compareStop.onclick=()=>endCompare('已结束比较并清空。');
   compareReview.onclick=async()=>{
     if(!comparison||ticket)return;
-    const c=comparison;compareReview.disabled=true;
+    const c=comparison;
+    if(!c.observed){
+      compareState.textContent='当前尚未收到成功读取的原站页面。请先逐页确认读取，再查看比较；比较任务仍有效。';
+      return;
+    }
+    compareReview.disabled=true;
     try{
       const r=await send({action:'compare_review',id:c.id});
       if(comparison!==c)return;
       compareOut.replaceChildren();
       if(r.error){endCompare(r.error);return;}
       compareState.textContent='原站观察：'+r.observations.length+' 页；候选来源对 '+r.candidate_pairs.length+'。不同发布方并不证明来源独立，内容一致性和事实尚未核验。';
+      const matched=r.observations.filter(o=>o.trust==='origin_tls'&&o.excerpts.length).length;
+      if(matched<2)put(compareOut,'p',matched===0?'已读取页面，但没有匹配的原站摘录，证据不足。':'仅有一份匹配的原站摘录，证据不足，不能双源比较。');
+      else if(!r.candidate_pairs.length)put(compareOut,'p','已有两份或更多匹配摘录，可逐页对照；但下列排除依据使它们不能组成双源候选，不属于独立可信证据。');
+      else put(compareOut,'p','候选对只供比较摘录，来源独立性及事实均未证实。');
       for(const o of r.observations){
         put(compareOut,'p',o.publisher+' · '+o.url+' · '+o.trust);
         put(compareOut,'small','正文 SHA-256 '+o.body_sha256+' · '+o.observed_at);
+        if(!o.excerpts.length)put(compareOut,'p',o.trust==='origin_tls'?'本页未取得匹配的原站摘录。':'未取得经核对的原站摘录，不计入双源候选。');
         for(const [i,text] of o.excerpts.entries()){
           put(compareOut,'blockquote',text);
           put(compareOut,'small','摘录 SHA-256 '+o.excerpt_sha256[i]);
@@ -1075,6 +1091,7 @@ function offerVerification(box,link,word){
         return;
       }
       ticket=null;
+      if(comparison)comparison.observed++;
       reset(r.sources?.length?'已核对原站连接与摘录。仅单源，未核实结论。':r.trust==='origin_tls'?'原站核验完成，未命中关键词。':'公开原页观察，来源未经独立验证，不作为可信引用。');
       for(const page of r.pages){
         const a=put(out,'a',page.url);
@@ -1179,6 +1196,7 @@ function offerVerification(box,link,word){
           const result=r.result;
           state.textContent='未知发布方原站观察，非可信引用；事实未核验。';
           put(out,'p',result.url);
+          put(out,'p','本次为单页观察。同一平台的不同报告、共同通知或互相引用，不自动证明资料独立采集；未知发布方不计入可信双源判断。');
           if(result.data_selector==='first_two_fields_year_month')put(out,'p','按指定首两字段的年、月整数匹配，不判断字段真实含义。');
           if(result.data_observation==='literal_physical_lines')put(out,'p','仅展示数据文件的原始物理行，不解析表头、公式或跨行记录，也不认定来源可信。');
           for(const part of result.passages){

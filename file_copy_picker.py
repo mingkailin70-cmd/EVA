@@ -1,6 +1,7 @@
 """本机文件选择入口：仅本地手动弹窗可以提供路径，浏览器只有任务 ID。"""
 from pathlib import Path
 import secrets
+import os
 
 from file_copy_port import FileCopy
 from ports.desktop.native_picker import NativePicker
@@ -57,7 +58,7 @@ class NativeFilePicker(NativePicker):
             self._active(task)
             return {"id": task, "state": "await_native"}
 
-    def choose_local(self, task, path, new_name):
+    def choose_local(self, task, path, new_name, *, numeric=None):
         """仅可信本机 UI 调用。路径不接受 HTTP 或模型输入。"""
         with self.lock:
             self._active(task)
@@ -73,7 +74,11 @@ class NativeFilePicker(NativePicker):
             def live(who):
                 return (who == owner and task in self.pending() and current(owner, task)
                         and root_allowed(owner, root))
-            copying = FileCopy(owner, root, p.name, new_name, live)
+            if numeric is None:
+                copying = FileCopy(owner, root, p.name, new_name, live)
+            else:
+                from xlsx_numeric_copy import NumericXlsxCopy
+                copying = NumericXlsxCopy(owner, root, p.name, new_name, live, *numeric)
             preview = copying.preview(owner)
             self.selected[task] = (copying, preview["token"])
             return {k: v for k, v in preview.items() if k != "token"}
@@ -151,9 +156,17 @@ def choose_file_dialog(picker, task, parent):
         name = simpledialog.askstring("EVA 新副本", "输入同目录的新文件名（含原扩展名）", parent=parent)
         if not name:
             return
-        preview = picker.choose_local(task, path, name)
+        numeric=None
+        if os.environ.get("EVA_XLSX_NUMERIC_COPY")=="1" and Path(path).suffix.casefold()==".xlsx":
+            if messagebox.askyesno("EVA XLSX", "\u662f\u5426\u5728\u65b0\u526f\u672c\u4e2d\u9759\u6001\u66ff\u6362\u4e00\u4e2a\u5df2\u6709\u6570\u503c\u5355\u5143\u683c\uff1f\u4e0d\u542f\u52a8 Excel\uff0c\u4e0d\u4fee\u6539\u539f\u4ef6\u3002",parent=parent):
+                values=[simpledialog.askstring("EVA XLSX",label,parent=parent) for label in ("Worksheet name","Cell (e.g. B2)","New raw numeric value")]
+                if not all(values):return
+                numeric=tuple(values)
+        preview = picker.choose_local(task, path, name, numeric=numeric)
         text = (f"源文件：{path}\n新文件名：{preview['target']}\n大小：{preview['bytes']} 字节\n"
                 f"SHA-256：{preview['sha256']}\n不会覆盖原件或已有文件。确认创建？")
+        if numeric is not None:
+            text += "\nStatic XLSX, no Excel\nSheet: "+preview["sheet"]+" / "+preview["cell"]+"\nOld raw number: "+preview["old"]+"\nNew raw number: "+preview["new"]
         if messagebox.askyesno("EVA 单次副本确认", text, parent=parent):
             result = picker.confirm_local(task)
             messagebox.showinfo("EVA", "新副本已核对 SHA-256：" + result["sha256"], parent=parent)

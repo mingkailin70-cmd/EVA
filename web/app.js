@@ -287,6 +287,20 @@ function renderTodayFocus(focus){
       a.href=ref.kind==='task'?'#task-'+ref.id:ref.kind==='goal'?'#goal-'+ref.id:'#rule-'+ref.id
       a.className='quiet'
     }
+    if(item.kind==='conflict'){
+      const listed=(item.refs||[]).filter(ref=>Number.isInteger(ref.id)&&ref.id>0)
+      const tasks=new Set(listed.filter(ref=>ref.kind==='task').map(ref=>ref.id))
+      if(Number.isInteger(item.sourceCount)&&item.sourceCount>listed.length)
+        lifeNode(sources,'small','已展示 '+listed.length+' / '+item.sourceCount+' 条登记来源，未展示其余来源。')
+      const goals=(item.goalRefs||[]).filter(g=>tasks.has(g.task_id)&&Number.isInteger(g.goal_id)&&g.goal_id>0)
+      if(goals.length){
+        lifeNode(sources,'small','以下是已登记的目标归属，不代表项目关联：')
+        for(const g of goals){
+          const a=lifeNode(sources,'a','目标 #'+g.goal_id+' · '+g.title+'（待办 #'+g.task_id+'）')
+          a.href='#goal-'+g.goal_id;a.className='quiet'
+        }
+      }
+    }
     if(item.kind==='watch'&&item.sourceIds?.length)
       lifeNode(sources,'small','共 '+item.sourceIds.length+' 项登记待办') 
   }
@@ -863,6 +877,8 @@ async function previewMove(g,box){
     const reasons={not_scheduled:'原来未安排',past_slot:'原时段已过',registered_conflict_or_outside_window:'时间冲突或超出可用时段'}
     const format=t=>t?beijing(t).slice(0,16):'未安排'
     panel.textContent=data.items.length?'以下调整尚未保存，已完成的任务保持不变。':'没有可调整的任务。'
+    lifeNode(panel,'p','本预览仅根据本机已登记提醒计算未来七天 07:00–22:00 的时段，每项按 30 分钟估算；未核对外部日历或实际空闲时间。')
+    lifeNode(panel,'p','目标：'+data.title+' · 本次建议调整 '+data.items.length+' 项。确认后仅修改下列待办的提醒时间，其他待办和周期计划不变。')
     for(const item of data.items){
       lifeNode(panel,'p',item.title+'（'+(reasons[item.reason]||'调整时段')+'）')
       lifeNode(panel,'time',format(item.before)+' → '+format(item.due))

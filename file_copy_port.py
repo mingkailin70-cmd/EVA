@@ -135,6 +135,9 @@ class FileCopy:
                 raise PermissionError()
             self.token = None
 
+    def output_bytes(self, raw):
+        return raw
+
     def confirm(self, owner, token):
         with self.lock:
             if owner != self.owner or not self.token or token != self.token:
@@ -148,13 +151,17 @@ class FileCopy:
             with pinned_bytes(self.root, self.source) as (instance, raw):
                 if instance != self.source_id or hashlib.sha256(raw).hexdigest() != self.sha:
                     raise PermissionError("source_changed")
-                with staged(self.root, raw) as publish:
+                result_body=self.output_bytes(raw)
+                if type(result_body) is not bytes or len(result_body)>LIMIT:
+                    raise ValueError("copy_output_bound")
+                result_sha=hashlib.sha256(result_body).hexdigest()
+                with staged(self.root, result_body) as publish:
                     self.guard()
                     expected = publish(self.root / self.target)
                 # 同内容的替换文件也不能作为本次发布的回执。
                 actual, result = read_pinned(self.root, self.target)
-                if actual != expected or hashlib.sha256(result).hexdigest() != self.sha:
+                if actual != expected or hashlib.sha256(result).hexdigest() != result_sha:
                     raise OSError("copy_result_unknown")
-                return dict(state="copied", filename=self.target, sha256=self.sha, bytes=self.size, source_sha256=self.sha)
+                return dict(state="copied", filename=self.target, sha256=result_sha, bytes=len(result), source_sha256=self.sha)
         finally:
             Close(h)

@@ -55,3 +55,25 @@ class LocalRead(unittest.TestCase):
                 with self.assertRaises(PermissionError):picker.confirm('t',Mock(),identity,'id',None)
             cb.assert_not_called()
         finally:picker.shutdown()
+
+    def test_completed_read_local_revoke_and_shutdown(self):
+        picker=p.NativePicker();registry=r.PreviewRegistry(picker)
+        identity={"hwnd":42,"pid":1,"started":20,"image":"fixture"}
+        try:
+            with patch.object(r,"SelectedDesktop",SyntheticSelection),patch.object(h,"SelectedDesktop",SyntheticSelection),patch.object(p.native,"window_identity",return_value=identity):
+                first=registry.request("alice",{"action":"confirm"})["id"]
+                old=picker.confirm(first,Mock(),identity,"id",None)
+                old.valid()
+                self.assertNotIn(old.text,repr(picker.reads))
+                self.assertTrue(picker.cancel_pending(first))
+                self.assertFalse(picker.cancel_pending(first))
+                self.assertEqual(registry.request("alice",{"action":"status","id":first}),{"state":"cancelled","writes":0})
+                with self.assertRaises(PermissionError):old.valid()
+                second=registry.request("alice",{"action":"confirm"})["id"]
+                current=picker.confirm(second,Mock(),identity,"id",None)
+                picker.shutdown()
+                self.assertEqual(registry.request("alice",{"action":"status","id":second}),{"state":"cancelled","writes":0})
+                with self.assertRaises(PermissionError):current.valid()
+                self.assertEqual(picker.reads,{})
+                self.assertEqual(registry.jobs,{})
+        finally:picker.shutdown()

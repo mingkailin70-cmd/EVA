@@ -37,12 +37,13 @@ class NativePicker:
         self.lock = RLock()
         self.jobs = {}
         self.writes = {}
+        self.reads = {}
         self.inflight = {}
         self.closed = False
 
     def offer(self, task, callback, cancel=None):
         with self.lock:
-            if self.closed or task in self.jobs or task in self.inflight or task in self.writes or not callable(callback) or (cancel is not None and not callable(cancel)):
+            if self.closed or task in self.jobs or task in self.inflight or task in self.writes or task in self.reads or not callable(callback) or (cancel is not None and not callable(cancel)):
                 raise PermissionError("picker_unavailable")
             self.jobs[task] = (callback, time.monotonic() + 60, cancel)
 
@@ -50,6 +51,7 @@ class NativePicker:
         with self.lock:
             self.jobs.pop(task, None)
             self.writes.pop(task, None)
+            self.reads.pop(task, None)
             self.inflight.pop(task, None)
 
     def cancel_pending(self, task):
@@ -57,10 +59,11 @@ class NativePicker:
         with self.lock:
             entry = self.jobs.pop(task, None)
             write = self.writes.pop(task, None)
+            read = self.reads.pop(task, None)
             active = self.inflight.pop(task, None)
-        if entry is None and write is None and active is None:
+        if entry is None and write is None and read is None and active is None:
             return False
-        cancel = entry[2] if entry is not None else (write[1] if write is not None else active[1])
+        cancel = entry[2] if entry is not None else (write[1] if write is not None else read[1] if read is not None else active[1])
         if cancel is not None:
             cancel()
         return True
@@ -122,6 +125,9 @@ class NativePicker:
                         raise PermissionError("picker_cancelled")
                     if type(result) is LocalReadObservation:
                         result.valid()
+                        # Keep only the bounded revoke callback; the content remains local UI.
+                        del self.inflight[task]
+                        self.reads[task] = token
                         return result
                     if type(result) is LocalWriteConsent:
                         result.valid()
@@ -167,9 +173,11 @@ class NativePicker:
             self.jobs.clear()
             writes = tuple(self.writes.values())
             self.writes.clear()
+            reads = tuple(self.reads.values())
+            self.reads.clear()
             active = tuple(self.inflight.values())
             self.inflight.clear()
-        for _, cancel in (*writes, *active):
+        for _, cancel in (*writes, *reads, *active):
             if cancel is not None:
                 cancel()
         for _, _, cancel in jobs:
@@ -245,12 +253,13 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 for text in (old_text,new_text):
                     text.configure(state="normal");text.delete("1.0","end");text.configure(state="disabled")
         def clear_read():
-            if read_state:
-                # Only the local chooser retains the transient value.
-                read_state.clear()
+            # Clear local text first, even if host revocation reports an error.
+            read_task=read_state.pop("task",None)
+            read_state.clear()
             if read_frame is not None:
                 read_frame.pack_forget()
                 read_text.configure(state="normal");read_text.delete("1.0","end");read_text.configure(state="disabled")
+            if read_task is not None:picker.cancel_pending(read_task)
         def reset(*_):
             nonlocal pending
             if pending is not None:
@@ -386,8 +395,11 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
         def reject():
             chosen = task.get()
             running = operation is not None and operation[0] == chosen and operation[2] is not None
+            read_done=read_state.get("task")==chosen
             reset()
-            if running:
+            if read_done:
+                message.set("\u672c\u673a\u8bfb\u53d6\u6388\u6743\u5df2\u64a4\u56de\uff0c\u5185\u5bb9\u5df2\u6e05\u9664\u3002")
+            elif running:
                 message.set("本次授权已撤回；若写入已开始，请核对目标，不自动重试。")
             elif picker.cancel_pending(chosen):
                 message.set("本次待选择授权已撤回。")

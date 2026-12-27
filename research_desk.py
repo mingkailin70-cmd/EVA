@@ -299,6 +299,17 @@ class ResearchDesk:
             del self.jobs[key]
         job["scope"].cancel()
 
+    @staticmethod
+    def _discovery_result(scope, found):
+        hits=[]
+        for h in found["hits"]:
+            item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256","truncated")}
+            item["seen_queries"]=[q for q,rows in found["parsed_candidates_by_query"].items()
+                                  if any(row["url"]==h["url"] for row in rows)]
+            hits.append(item)
+        return dict(hits=hits,sources=[],rounds=len(scope.queries),
+                    queries=list(scope.queries),search_receipts=found["search_receipts"])
+
     def request(self, owner, payload):
         action = payload.get("action")
         if action=="compare_start" and set(payload)=={"action","term"}:
@@ -314,7 +325,7 @@ class ResearchDesk:
             return self.prepare(owner, payload["query"])
         if action in ("prepare_url","prepare_origin") and set(payload)=={"action","url","term"}:
             return self.prepare_url(owner,payload["url"],payload["term"],verify=action=="prepare_origin")
-        fields = {"cache_retry":{"nonce","term"},"followup_prepare":{"query"},"followup":{"nonce"},"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
+        fields = {"cache_retry":{"nonce","term"},"followup_prepare":{"query"},"followup":{"nonce"},"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "reselect":{"nonce"}, "cancel":set(),
                   "office":{"nonce","application"}, "save":{"nonce","application"}}
         if action=="select" and "visual" in payload:
             if type(payload["visual"]) is not bool:raise ValueError()
@@ -344,6 +355,10 @@ class ResearchDesk:
                 del self.jobs[key]
                 c=self.compares.get(job.get("compare_key"))
                 if c and c["pending"]==key:c["pending"]=None
+            elif action in ("read","reselect"):
+                if job["state"]!="read" or not job.get("proposal") or payload["nonce"]!=job["proposal"].nonce:
+                    raise PermissionError()
+                job["state"]="running"
             elif action=="followup_prepare" and job["state"] in ("select","baidu"):
                 if len(job["scope"].queries)!=1:raise PermissionError()
                 job["state"]="running"
@@ -405,19 +420,17 @@ class ResearchDesk:
                     if payload["nonce"]!=job["followup"].nonce:raise PermissionError()
                     found=execute(scope.confirm_followup(owner,job["followup"]),"web.general.search.2")["web.general.discovery"]
                 # 重复URL只展示一次，保留首次命中及每轮观察，不增正文权限。
-                hits=[]
-                for h in found["hits"]:
-                    item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256","truncated")}
-                    item["seen_queries"]=[q for q,rows in found["parsed_candidates_by_query"].items()
-                                          if any(row["url"]==h["url"] for row in rows)]
-                    hits.append(item)
-                result=dict(hits=hits,sources=[],rounds=len(scope.queries),
-                            queries=list(scope.queries),search_receipts=found["search_receipts"])
+                result=self._discovery_result(scope,found)
+                hits=result["hits"]
                 if not any(h["eligible"] for h in hits):
                     proposal=baidu_fallback.prepare(scope,owner,scope.queries[-1])
                     job["baidu_proposal"]=proposal
                     job["baidu_nonce"]=secrets.token_urlsafe(24)
                     result["fallback"]=dict(engine=proposal.engine,query=proposal.query,nonce=job["baidu_nonce"])
+            elif action == "reselect":
+                scope=job["scope"]
+                found=scope.reselect_sources(owner,job.pop("proposal"))
+                result=self._discovery_result(scope,found)
             elif action == "baidu":
                 scope = job["scope"]
                 if payload["nonce"] != job["baidu_nonce"]:
@@ -477,7 +490,7 @@ class ResearchDesk:
                 elif action == "baidu":
                     del self.jobs[key]
                 else:
-                    if action in ("search","followup"):job["state"]="baidu" if result.get("fallback") else "select"
+                    if action in ("search","followup","reselect"):job["state"]="baidu" if result.get("fallback") else "select"
                     elif action=="followup_prepare":job["state"]="followup"
                     else:job["state"]="read"
             if action == "baidu" or action=="read" and not result.get("cache_retry"):

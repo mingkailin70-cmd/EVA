@@ -242,6 +242,35 @@ def terms(query):
     return words
 
 
+def source_version_counts(matched, shown):
+    # 仅当前已授权检索的原始文件 SHA；不同字节版本不代表独立来源。
+    digests=[r.get("content_sha256") for r in matched]
+    if not digests or any(not isinstance(x,str) or len(x)!=64 or any(c not in "0123456789abcdef" for c in x) for x in digests):
+        return {}
+    return {"matchedContentVersions":len(set(digests)),
+            "shownContentVersions":len({r["content_sha256"] for r in shown})}
+
+
+def partial_term_evidence(words, partial):
+    """Only literal, individually located evidence; never a complete match or export."""
+    items={};terms_found=[]
+    for word in words:
+        candidates=[(score,row) for score,row,covered in partial if word in covered]
+        if not candidates:continue
+        _,row=min(candidates,key=lambda x:(-x[0],x[1]["file"],x[1].get("page",0),
+                   x[1]["number"],x[1]["start"],x[1]["ref"]))
+        # Actual registered rows have a verified digest and coordinates; no fabricated citation.
+        digest=row.get("content_sha256")
+        if (not isinstance(digest,str) or len(digest)!=64 or
+                any(c not in "0123456789abcdef" for c in digest) or
+                not isinstance(row.get("locator"),str) or not isinstance(row.get("file_id"),str)):
+            continue
+        items.setdefault(row["ref"],row);terms_found.append({"term":word,"refs":[row["ref"]]})
+    if not items:return {}
+    # At most one citation per bounded query term (<=6); omitted from regular items.
+    return {"partialEvidence":{"items":list(items.values()),"termEvidence":terms_found}}
+
+
 def search(rows,query):
     words=terms(query)
     matches=[];partial=[]
@@ -272,7 +301,8 @@ def search(rows,query):
         if row["ref"] in chosen or counts.get(row["file"],0)>=3:continue
         counts[row["file"]]=counts.get(row["file"],0)+1;found.append(row)
     result={"items":found,"matchedPassages":len(matches),"matchedFiles":len(by_file),
-            "truncated":len(found)<len(matches),"method":"lexical_and"}
+            "truncated":len(found)<len(matches),"method":"lexical_and",
+            **source_version_counts([row for _,row in matches],found)}
     if len({r.get('content_sha256') for r in found if r.get('content_sha256')})>1:
         # 只显示本次回传的原文引用；不推断文字相等、冲突或来源独立性。
         groups={}
@@ -287,7 +317,8 @@ def search(rows,query):
     present={w for _,_,covered in partial for w in covered}
     missing=[w for w in words if w not in present]
     if missing:
-        return {**result,"coverage":{"state":"incomplete","missingTerms":missing,"termEvidence":[]}}
+        return {**result,"coverage":{"state":"incomplete","missingTerms":missing,"termEvidence":[],
+                    **partial_term_evidence(words,partial)}}
     chosen=[];remaining=set(words)
     while remaining:
         options=[(score,row,covered) for score,row,covered in partial if remaining.intersection(covered)]
@@ -311,10 +342,12 @@ def search(rows,query):
                     selected.append((row,covered));remaining.difference_update(covered)
             chosen=selected
     if remaining or len(chosen)>MAX_RESULTS or len({row["file"] for row,_ in chosen})<2:
-        return {**result,"coverage":{"state":"no_cross_file_evidence","missingTerms":[],"termEvidence":[]}}
+        return {**result,"coverage":{"state":"no_cross_file_evidence","missingTerms":[],"termEvidence":[],
+                    **partial_term_evidence(words,partial)}}
     return {"items":[row for row,_ in chosen],"matchedPassages":len(partial),
             "matchedFiles":len({row["file"] for _,row,_ in partial}),
             "truncated":len(chosen)<len(partial),"method":"lexical_cross_document_evidence",
+            **source_version_counts([row for _,row,_ in partial],[row for row,_ in chosen]),
             "coverage":{"state":"terms_only_not_joined","missingTerms":[],
                         "termEvidence":[{"term":w,"refs":[row["ref"] for row,covered in chosen if w in covered]} for w in words]}}
 

@@ -223,6 +223,33 @@ try{
 }catch(_){clearLaunch()}
 
 function put(parent,tag,text){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
+function kbLocation(item){
+ return (item.locator==='csv_cell'?item.file+' · CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 ':item.locator==='docx_table_cell_paragraph'?'正文直系表格 '+item.table+' · XML行 '+item.row+' · XML单元格 '+item.cell+' · 格内段落 '+item.cellParagraph+' · 正文全局段落 ':item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number)+
+     ' · 字符 '+item.start+'–'+item.end
+}
+function kbSourceLink(parent,by,ref,prefix='kb-source-'){
+ const item=by.get(ref);if(!item)return;
+ const a=put(parent,'a','查看 '+kbLocation(item)+' ');a.href='#'+prefix+ref
+}
+function showPartialEvidence(box,coverage){
+ const partial=coverage?.partialEvidence;
+ if(!['incomplete','no_cross_file_evidence'].includes(coverage?.state)||!partial?.items?.length)return;
+ const by=new Map(partial.items.map(item=>[item.ref,item]));
+ put(box,'h3',coverage.state==='incomplete'?'仅部分词项有原文定位':'词项分别有原文定位（未形成联合证据）');
+ put(box,'p','以下只显示各词项的字面命中。没有满足全部条件的结果，不支持完整结论或跨文档关系，也不提供摘录保存。');
+ const terms=put(box,'ul','');
+ for(const entry of partial.termEvidence){
+  const row=put(terms,'li',entry.term+'：');
+  for(const ref of entry.refs)kbSourceLink(row,by,ref,'kb-partial-')
+ }
+ const detail=put(box,'ol','');
+ for(const item of partial.items){
+  const row=put(detail,'li',kbLocation(item));row.id='kb-partial-'+item.ref;
+  put(row,'small','文件 '+item.file_id+' · 内容版本 SHA-256 '+item.content_sha256+' · 来源 '+item.ref);
+  put(row,'blockquote',item.quote).className='kb-quote';
+  if(item.ocr)put(row,'small','OCR机器识别，未经人工核对；引擎未提供置信度。');
+ }
+}
 let reportTicket=null;
 async function reportPost(s,action,token){
  const res=await fetch('/api/agent/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:s,action,token})});
@@ -298,23 +325,25 @@ $('project-confirm').onclick=async()=>{
    return
   }
   if(x.completion==='registered_project_kb_search'){
-   const d=x.observations.find(o=>o.tool==='project.search_passages').data,box=$('project-results');
+   const d=x.observations.find(o=>o.tool==='project.search_passages').data,box=$('project-results'),by=new Map(d.items.map(item=>[item.ref,item]));
    put(box,'h3','本次关键词检索 · 已登记原文');
    put(box,'p',(d.method==='lexical_cross_document_evidence'?'跨文件词项证据：':'词法 AND 匹配：')+d.matchedFiles+' 个文件、'+d.matchedPassages+' 段，展示 '+d.items.length+' 段；索引 '+d.indexedPassages+' 段。'+(d.truncated?' 结果有界，未展示全部。':''));
-   put(box,'p','出处是本次实际读取的文件快照，不代表文档内容已经核实。若原文变更或删除，须重新索引和检索；这里不启动Office或打开外链。');
+   if(Number.isInteger(d.matchedContentVersions)&&Number.isInteger(d.shownContentVersions)&&d.matchedContentVersions>0&&d.matchedContentVersions<=d.matchedFiles&&d.shownContentVersions<=d.matchedContentVersions){
+     put(box,'p','命中文件按原始 SHA-256 区分为 '+d.matchedContentVersions+' 种字节版本，展示 '+d.shownContentVersions+' 种。相同摘要的文件副本不作为额外独立来源，不同摘要也不证明来源独立。');
+    }
+    put(box,'p','出处是本次实际读取的文件快照，不代表文档内容已经核实。若原文变更或删除，须重新索引和检索；这里不启动Office或打开外链。');
    if(d.method==='lexical_cross_document_evidence'){
-    put(box,'p','没有单段包含所有词项；以下是各词项的独立原文证据，不表示同一对象或跨文档结论。');
-    const map=put(box,'ul','');for(const entry of d.coverage.termEvidence){const row=put(map,'li',entry.term+'：');for(const ref of entry.refs){const a=put(row,'a','查看原文 ');a.href='#kb-source-'+ref}}
-   }else if(!d.items.length){put(box,'p','没有同时包含所有关键词的段落，也未找到完整的跨文件词项证据。');if(d.coverage?.missingTerms?.length)put(box,'p','未匹配词项：'+d.coverage.missingTerms.join('、'))}
+    put(box,'p','没有单段包含所有词项；以下是各词项分别定位的原文证据，不表示来源独立、同一对象或跨文档结论。');
+    const map=put(box,'ul','');for(const entry of d.coverage.termEvidence){const row=put(map,'li',entry.term+'：');for(const ref of entry.refs)kbSourceLink(row,by,ref)}
+   }else if(!d.items.length){put(box,'p','没有同时包含所有关键词的段落，也未找到完整的跨文件词项证据。');if(d.coverage?.missingTerms?.length)put(box,'p','未匹配词项：'+d.coverage.missingTerms.join('、'));showPartialEvidence(box,d.coverage)}
    if(d.comparison?.state==='parallel_evidence_only'){
     put(box,'p','同主题跨文件原文并列：优先每份文件一段；不自动判定一致、冲突或独立来源。');
     const groups=put(box,'ul','');
-    for(const file of d.comparison.files){const row=put(groups,'li',file.file+' · 匹配 '+file.matchedPassages+' 段 ');for(const ref of file.refs){const a=put(row,'a','查看原文 ');a.href='#kb-source-'+ref}}
+    for(const file of d.comparison.files){const row=put(groups,'li',file.file+' · 匹配 '+file.matchedPassages+' 段 ');for(const ref of file.refs)kbSourceLink(row,by,ref)}
    }
    const hits=put(box,'ol',''),detail=put(box,'ol','');
    for(const item of d.items){
-    const where=(item.locator==='csv_cell'?item.file+' · CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 ':item.locator==='docx_table_cell_paragraph'?'正文直系表格 '+item.table+' · XML行 '+item.row+' · XML单元格 '+item.cell+' · 格内段落 '+item.cellParagraph+' · 正文全局段落 ':item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number)+
-     ' · 字符 '+item.start+'–'+item.end;
+    const where=kbLocation(item);
     const row=put(hits,'li',where+' '),link=put(row,'a','查看对应原文快照');link.href='#kb-source-'+item.ref;
     const source=put(detail,'li',where);source.id='kb-source-'+item.ref;
     put(source,'small','文件 '+item.file_id+' · 内容版本 SHA-256 '+item.content_sha256+' · 来源 '+item.ref);
