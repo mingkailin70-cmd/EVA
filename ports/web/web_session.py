@@ -2,7 +2,8 @@
 Do not expose prepare/confirm directly to an untrusted planner."""
 import threading,time,secrets,re
 from .static_blocks import StaticBlocks
-from urllib.parse import urlsplit,quote
+from urllib.parse import urlsplit,urljoin,quote
+from html.parser import HTMLParser
 import public_web as web
 import source_receipt as provenance
 
@@ -23,6 +24,61 @@ def checked(url):
     if not u or web.truncated_url(u) or not u.isascii() or urlsplit(u).query or not web.readable(urlsplit(u).hostname):
         raise ValueError("unsupported_public_url")
     return u
+
+class NavigationLinks(HTMLParser):
+    """同源候选只用于界面提示，不授权读取，也不返回网页指令。"""
+    def __init__(self, url, explicit_host=None):
+        super().__init__()
+        self.url, self.links, self.base = url, [], False
+        self.explicit_host = explicit_host
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "base" or (tag=="meta" and (fields.get("http-equiv") or "").lower()=="refresh"):
+            self.base = True
+        href = fields.get("href")
+        if (tag != "a" or not href or len(self.links) >= 6 or "download" in fields
+                or any(k.startswith("on") for k in fields)
+                or href.startswith(("#", "//")) or re.search(r"[\x00-\x20\\%?#]", href)):
+            return
+        try:
+            target = urljoin(self.url, href)
+            u = urlsplit(target)
+            if self.explicit_host is not None:
+                import origin_reader
+                if (web.normalized(target)!=target or u.hostname!=self.explicit_host
+                        or not origin_reader.explicit_public_host(u.hostname) or u.hostname in web.READERS
+                        or web.truncated_url(target)):
+                    return
+            elif target != checked(target):
+                return
+            if (u.netloc != urlsplit(self.url).netloc
+                    or target == self.url or target in self.links
+                    or not re.fullmatch(r"/[A-Za-z0-9_/-]+(?:\.html?)?/?", u.path)
+                    or re.search(r"(?:^|/)(?:download[s]?|redirect|go|out|login|logout|signin|signout)(?:/|$)", u.path, re.I)):
+                return
+            self.links.append(target)
+        except ValueError:
+            return
+
+
+def navigation_candidates(url, html, receipt, *, explicit_host=None):
+    if (receipt.get("trust") != "origin_tls" or receipt.get("url") != url
+            or receipt.get("redirects") != 0
+            or not provenance.valid(dict(receipt, trust="unverified_proxy"),url,"article")
+            or provenance.digest(html.encode()) != receipt.get("digest")):
+        return []
+    # 拒绝挑战页、错误页和未校验的正文，避免把异常页面当作导航依据。
+    from .unknown_reader import ChallengeArticle
+    article = ChallengeArticle()
+    article.feed(html); article.close()
+    title = next((value for tag,value in article.blocks if tag=="title"),"")
+    if (article.challenge or not title or re.search(r"404|403|500|not found|error|unavailable|captcha|access denied|just a moment|sign[ -]?in|log[ -]?in|登录|验证|错误",title,re.I)):
+        return []
+    parser = NavigationLinks(url,explicit_host)
+    parser.feed(html); parser.close()
+    return [] if parser.base else parser.links
+
 
 class WebTools:
     def __init__(self):
@@ -142,7 +198,7 @@ class WebTools:
                                                  origin=origin,sources=[],trust=e['trust']))
         finally:
             with self._lock:j['busy']=False
-    def passages(self,owner,key,page_id,terms):
+    def passages(self,owner,key,page_id,terms,*,include_navigation=False):
         j,g=self._begin(owner,key)
         try:
             g()
@@ -166,13 +222,15 @@ class WebTools:
             if hits and e["trust"] == "origin_tls":
                 from .origin_summary import editorial_source
                 meta = editorial_source(url, html, e["digest"])
-            return self._finish(owner,key,j,g,{"editorial":meta,"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":e["trust"],"sources":[]})
+            result={"editorial":meta,"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":e["trust"],"sources":[]}
+            if include_navigation:result["navigation"]=navigation_candidates(url,html,e)
+            return self._finish(owner,key,j,g,result)
         finally:
             with self._lock:j['busy']=False
 
     def observe_visual(self,owner,key,page_id,terms,scope_guard):
         """仅宿主明确授权同次原页且正文未命中时，离线截图+本机OCR。"""
-        import background_view,image_ocr,subprocess
+        import background_view
         j,g=self._begin(owner,key)
         def guard():
             g();scope_guard()
@@ -183,25 +241,8 @@ class WebTools:
                 raise PermissionError("visual_scope_or_replay")
             j["visual_attempts"].add(page_id)
             url,html,e=j["pages"][page_id]
-            result=dict(url=url,body_sha256=e["digest"],channel="offline_background_ocr",
-                        state="visual_unavailable",trust="visual_unreviewed",lines=[],sources=[])
-            try:
-                png=background_view.screenshot(html)
-            except (OSError,ValueError,subprocess.SubprocessError):
-                guard();return self._finish(owner,key,j,g,result)
-            guard()
-            try:
-                observed=image_ocr.capture(png)
-            except (OSError,ValueError,subprocess.SubprocessError):
-                guard();return self._finish(owner,key,j,g,result)
-            guard()
-            # 显示机器辅助文字，不拼接、不生成正文引用、没有置信度。
-            normalize=lambda text:"".join(text.casefold().split())
-            lines=[dict(text=x["text"],box=x["box"]) for x in observed["lines"]
-                   if all(normalize(t) in normalize(x["text"]) for t in terms)][:8]
-            result.update(state="visual_observed" if lines else "visual_no_match",
-                          lines=lines,width=observed["width"],height=observed["height"],
-                          screenshot_sha256=provenance.digest(png),confidence_available=False)
+            result=background_view.observe(html,terms,guard)
+            result.update(url=url,body_sha256=e["digest"])
             return self._finish(owner,key,j,g,result)
         finally:
             with self._lock:j["busy"]=False

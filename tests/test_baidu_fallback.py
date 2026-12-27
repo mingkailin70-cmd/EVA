@@ -74,6 +74,26 @@ class BaiduFallbackTests(TestCase):
             with self.assertRaisesRegex(BaiduSearchStopped, "challenge_or_unreadable"):
                 confirm(self.s, "alice", p)
 
+    def test_challenge_markup_and_title_do_not_discover_or_retry(self):
+        markers = (
+            "<title>验证码</title>",
+            "<title>Search</title><form><input name='g-re&#99;aptcha-response'></form>",
+            "<title>Search</title><input type='pass&#119;ord'>",
+            "<title>Search</title><iframe class='challenge-form'></iframe>",
+        )
+        for markup in markers:
+            with self.subTest(markup=markup):
+                self.setUp()
+                p=prepare(self.s,"alice","测试")
+                def challenged(url,route,guard,events):
+                    self.fake_fetch(url,route,guard,events)
+                    return markup+'<h3><a href="https://docs.python.org/3/">Valid-looking candidate</a></h3>'
+                with patch("public_web.fetch",side_effect=challenged) as fetch:
+                    with self.assertRaisesRegex(BaiduSearchStopped,"challenge_or_unreadable"):
+                        confirm(self.s,"alice",p)
+                    with self.assertRaises(PermissionError):confirm(self.s,"alice",p)
+                    fetch.assert_called_once()
+
     def test_revoked(self):
         p = prepare(self.s, "alice", "测试")
         def revoked(url, route, guard, events):

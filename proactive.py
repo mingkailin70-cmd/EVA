@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from itertools import groupby
+from heapq import merge
 
 import life
 
@@ -45,39 +46,69 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
 
+def _rule_points(db, cutoff, horizon):
+    # 与每日计划使用同一周期发生规则，只按实际发送分钟分组；保留原计划发生时点。
+    start, end = map(datetime.fromisoformat, (cutoff, horizon))
+    rows=[]
+    for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
+        for scheduled,delivery in life.occurrences(rule,start):
+            if start <= delivery < end:
+                due=delivery.astimezone(life.UTC)
+                rows.append(dict(kind="rule",ruleKind=rule["kind"],id=rule["id"],
+                    content=rule["label"],created=rule["created"],due=due.isoformat(),
+                    scheduled=scheduled.isoformat(),slot=due.strftime("%Y-%m-%d %H:%M")))
+    return sorted(rows,key=lambda r:r["slot"])
+
+
 def _select_conflict(db, cutoff, horizon, migrate):
     """每次选一个尚未处理的时点；已读的首项不遮住后续冲突。"""
     legacy = db.execute("SELECT signature FROM proactive_cards WHERE kind='conflict' AND seen=1").fetchone()
     acknowledged = dict(db.execute("SELECT slot,signature FROM proactive_conflict_seen"))
     if legacy and legacy[0] in acknowledged.values():legacy=None
     selected=None
-    # 与原有逻辑一致：只看未来已登记的单次待办，不推断活动时长。
-    # ID、实际分钟和完整成员决定是否属于同一冲突；正文编辑不重复提醒。
-    rows=db.execute("""SELECT id,content,due,created,strftime('%Y-%m-%d %H:%M',due) AS slot
+    # 未来登记的单次待办及周期发送点；不推断活动时长或日历忙闲。
+    # 保留纯待办签名及旧回执。混合组用类型、记录 ID 和发生时点防止编号重叠。
+    tasks=db.execute("""SELECT 'task' AS kind,id,content,due,created,strftime('%Y-%m-%d %H:%M',due) AS slot
         FROM entries WHERE kind='task' AND done=0 AND julianday(due)>=julianday(?)
         AND julianday(due)<julianday(?)
         ORDER BY slot,julianday(due),id""",(cutoff,horizon))
+    rows=merge(tasks,_rule_points(db,cutoff,horizon),key=lambda r:r["slot"])
     for slot,group in groupby(rows,key=lambda row:row['slot']):
-        preview=[]; count=0; members=[]
+        preview=[]; members=[]; typed=[]; mixed=False
         for r in group:
-            count+=1
-            members.append((r["id"],r["created"]))
-            if len(preview)<3:preview.append({k:r[k] for k in ("id","content","due","created")})
+            if r["kind"]=="rule":
+                mixed=True
+                typed.append(("rule",r["id"],r["created"],r["scheduled"]))
+            else:
+                members.append((r["id"],r["created"]))
+                typed.append(("task",r["id"],r["created"],slot))
+            if len(preview)<3:preview.append(dict(r))
+        count=len(typed)
         if count<2:continue
-        signature=_digest(["conflict-v2",slot,sorted(members)])
+        signature=(_digest(["conflict-v3",slot,sorted(typed)]) if mixed else
+                   _digest(["conflict-v2",slot,sorted(members)]))
         if acknowledged.get(slot)==signature:continue
         # 旧版只记录前三项，<=3项的旧已读可精确继承。
         # >3项无法证明其未展示成员，升级时允许重新核对一次。
-        if legacy and count<=3 and legacy[0]==_digest(["conflict",count,preview]):
+        if legacy and not mixed and count<=3 and legacy[0]==_digest(["conflict",count,
+                [{k:r[k] for k in ("id","content","due","created")} for r in preview]]):
             if migrate:
                 db.execute("""INSERT INTO proactive_conflict_seen(slot,signature) VALUES(?,?)
                     ON CONFLICT(slot) DO UPDATE SET signature=excluded.signature""",(slot,signature))
             legacy=None
             if selected:return selected
             continue
-        if selected is None:selected=dict(kind="conflict",signature=signature,title="同分钟提醒冲突",count=count,
-                    sources=[dict(id=r["id"],due=r["due"],title=r["content"][:100]) for r in preview],
-                    reason="建议先核对这些登记提醒，再决定日期。只提示同分钟，不判断实际忙闲。")
+        if selected is None:
+            sources=[]
+            for r in preview:
+                source=dict(id=r["id"],due=r["due"],title=r["content"][:100])
+                if mixed:
+                    source["kind"]=r["kind"]
+                    if r["kind"]=="rule":source.update(ruleKind=r["ruleKind"],scheduled=r["scheduled"])
+                sources.append(source)
+            selected=dict(kind="conflict",signature=signature,title="同分钟提醒冲突",count=count,
+                sources=sources,reason=("建议先核对这些登记提醒，再决定日期。只提示同分钟，不判断实际忙闲。" if not mixed else
+                    "同一分钟的登记待办或周期消息发送时点重叠；建议核对，不判断活动时长或实际忙闲。"))
         if not migrate or not legacy:return selected
     return selected
 

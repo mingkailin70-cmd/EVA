@@ -17,6 +17,9 @@ from project_files import Close, Open, api, identity, open_checked
 from project_report import TempOutput
 from file_copy_port import read_pinned
 from project_documents import docx_segments
+from project_xlsx import read as read_xlsx
+from project_pptx import read as read_pptx
+from pdf_ocr import capture as capture_pdf
 
 
 _set_info = api("SetFileInformationByHandle",wt.BOOL,wt.HANDLE,wt.DWORD,wt.LPVOID,wt.DWORD)
@@ -134,6 +137,7 @@ class ExcerptCopy:
                 if any(ref not in by_ref for ref in refs):
                     raise Denied()
                 self.sources = []
+                verified_pdf = None
                 for ref in refs:
                     r = by_ref[ref]
                     name = r["file"]
@@ -153,6 +157,79 @@ class ExcerptCopy:
                         if paragraphs.get(r["number"],"")[r["start"]-1:r["end"]] != r["quote"]:
                             raise Denied()
                         loc = f'{name} 段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
+                    elif name.lower().endswith(".xlsx") and r["locator"] == "xlsx_cell":
+                        pin = self.project.files.pin
+                        grant = pin.xlsx_grant
+                        if grant != {"name":name,"sheet":r["sheet"]}:
+                            raise Denied()
+                        instance, raw = read_pinned(pin.root,name)
+                        if (instance != pin.sources[name]["instance"]
+                                or sha256(raw).hexdigest() != r["content_sha256"]):
+                            raise Denied()
+                        try:
+                            sheet = read_xlsx(raw,grant)
+                        except ValueError:
+                            raise Denied() from None
+                        # 导出只接受所授权工作表的原始常量，不导出公式或缓存结果。
+                        cell = next((c for c in sheet["cells"] if c["cell"]==r["cell"]),None)
+                        if (sheet["omittedFormulas"] or sheet["omittedErrors"] or cell is None
+                                or cell["row"]!=r["number"] or cell["valueType"]!=r["valueType"]
+                                or r["start"]!=1 or r["end"]!=len(cell["quote"]) or cell["quote"]!=r["quote"]):
+                            raise Denied()
+                        loc = f'{name} 工作表 {r["sheet"]} 单元格 {r["cell"]} 原始值 {r["valueType"]}'
+                    elif name.lower().endswith(".pptx"):
+                        # Only the existing explicitly approved, visible slide may be excerpted.
+                        pin = self.project.files.pin
+                        grant = pin.pptx_grant
+                        if (not grant or grant["name"] != name or grant["sha256"] != r["content_sha256"]
+                                or r["locator"] != f"pptx_slide_{grant['slide']}_paragraph"):
+                            raise Denied()
+                        instance, raw = read_pinned(pin.root,name)
+                        if (instance != pin.sources[name]["instance"]
+                                or sha256(raw).hexdigest() != grant["sha256"]):
+                            raise Denied()
+                        try:
+                            segments = read_pptx(raw,grant)
+                        except ValueError:
+                            raise Denied() from None
+                        text = next((text for kind,n,text in segments
+                                     if kind==r["locator"] and n==r["number"]),None)
+                        if (text is None or not 1<=r["start"]<=r["end"]<=len(text)
+                                or text[r["start"]-1:r["end"]]!=r["quote"]):
+                            raise Denied()
+                        loc = f'{name} 幻灯片 {grant["slide"]} 静态段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
+                    elif name.lower().endswith(".pdf") and r["locator"] == "pdf_ocr_line":
+                        # Fresh sealed rendering/OCR: a cached observation alone is never an export witness.
+                        pin = self.project.files.pin
+                        grant = pin.pdf_grant
+                        if not grant or grant["name"] != name or not grant["first"] <= r["page"] <= grant["last"]:
+                            raise Denied()
+                        if verified_pdf is None:
+                            instance, raw = read_pinned(pin.root,name)
+                            if (instance != pin.sources[name]["instance"]
+                                    or sha256(raw).hexdigest() != r["content_sha256"]):
+                                raise Denied()
+                            try:
+                                fresh = capture_pdf(raw,grant)
+                            except ValueError:
+                                raise Denied() from None
+                            cached = pin.sources[name]["pdf_ocr"]
+                            if fresh["pages"] != cached["pages"] or fresh["pageCount"] != cached["pageCount"]:
+                                raise Denied()
+                            verified_pdf = fresh
+                        page = next((p for p in verified_pdf["pages"] if p["page"] == r["page"]),None)
+                        if not page or not 1 <= r["number"] <= len(page["lines"]):
+                            raise Denied()
+                        line = page["lines"][r["number"]-1]
+                        if (line["text"] != r["quote"] or r["start"] != 1 or r["end"] != len(line["text"])
+                                or line["box"] != r["ocr"]["box"] or page["render_sha256"] != r["ocr"]["render_sha256"]):
+                            raise Denied()
+                        box = ",".join(str(x) for x in line["box"])
+                        loc = (f'{name} PDF \u7b2c{r["page"]}\u9875 OCR \u7b2c{r["number"]}\u884c; '
+                               f'\u683c\u6805{page["width"]}x{page["height"]}, \u6846 {box}; '
+                               f'\u673a\u5668\u8f6c\u5f55\u672a\u4eba\u5de5\u6838\u5bf9, \u65e0\u7f6e\u4fe1\u5ea6')
+                        # The exact raster digest is preserved separately in the same locator.
+                        loc += "; renderSHA256="+page["render_sha256"]
                     else:
                         raise Denied()
                     self.sources.append(dict(ref=ref,quote=r["quote"],locator=loc,content_sha256=r["content_sha256"]))

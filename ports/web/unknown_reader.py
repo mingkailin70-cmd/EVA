@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import origin_reader
 import public_web as web
 from source_receipt import digest, valid
-from ports.web.web_session import TextBlocks
+from ports.web.web_session import TextBlocks, navigation_candidates
 
 
 @dataclass(eq=False,frozen=True)
@@ -19,11 +19,25 @@ class UnknownProposal:
     network_path:str="Google Public DNS via existing proxy; direct TLS to pinned public IPv4"
     notice:str="目标站点将看到本机出口地址；未知发布方，非可信引用；仅本次明确确认，不自动跳转。"
     seconds:int=60
+    visual:bool=False
+
+
+class ChallengeArticle(web.Article):
+    # HTML parser decodes attribute entities, unlike the raw-markup fallback below.
+    challenge = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "input" and any(k == "type" and (v or "").strip().lower() == "password" for k,v in attrs):
+            self.challenge = True
+        if tag in ("form", "iframe", "div", "input", "textarea") and any(
+                re.search(r"captcha|challenge-form|cf-chl|geetest", v or "", re.I) for _,v in attrs):
+            self.challenge = True
+        super().handle_starttag(tag, attrs)
 
 
 class UnknownRead:
     """单次用户本机输入；宿主必须显示完整 proposal 并获得独立明确同意。"""
-    def __init__(self,owner,session,task,current,url,term):
+    def __init__(self,owner,session,task,current,url,term,*,visual=False):
         if current(owner,session,task) is not True:
             raise PermissionError()
         if (type(url) is not str or not url.isascii() or not url.isprintable() or
@@ -35,8 +49,9 @@ class UnknownRead:
                 or u.query or u.fragment or u.username or u.password or u.port is not None
                 or re.search(r"%0[0-9a-f]|%1[0-9a-f]|%7f",u.path,re.I)):
             raise PermissionError("unsupported_new_host")
+        if type(visual) is not bool:raise ValueError("visual_option")
         self.owner,self.session,self.task,self.current=owner,session,task,current
-        self.proposal=UnknownProposal(url,u.hostname,term.strip())
+        self.proposal=UnknownProposal(url,u.hostname,term.strip(),visual=visual)
         self.route=web.network()
         self.end=time.monotonic()+60
         self.lock=Lock()
@@ -68,10 +83,10 @@ class UnknownRead:
         if (r.get("trust")!="origin_tls" or r.get("redirects")!=0
                 or not valid(dict(r,trust="unverified_proxy"),proposal.url,"article")):
             raise OSError("new_host_receipt")
-        a=web.Article();a.feed(html)
+        a=ChallengeArticle();a.feed(html);a.close()
         title=next((t for tag,t in a.blocks if tag=="title"),"")
         challenge=re.search(r"<(?:form|iframe|div)\b[^>]{0,2048}(?:captcha|challenge-form|cf-chl|geetest)",html,re.I)
-        if challenge or not title or re.search(r"captcha|access denied|just a moment|sign in|人机验证|安全验证|登录|验证中心",title,re.I):
+        if a.challenge or challenge or not title or re.search(r"captcha|access denied|just a moment|sign in|人机验证|安全验证|登录|验证中心",title,re.I):
             raise OSError("new_host_challenge")
         parser=TextBlocks();parser.feed(html);parser.flush()
         hits=[]
@@ -83,5 +98,17 @@ class UnknownRead:
             if len(hits)>=4:break
         self.guard()
         # 原站连接身份并不证明发布方独立或内容真实，不加入九域来源列表。
-        return dict(url=proposal.url,publisher=proposal.publisher,receipt=r,passages=hits,sources=[],
-                    trust="origin_tls_unknown_publisher",publisher_independence_verified=False,claim_proven=False)
+        result=dict(url=proposal.url,publisher=proposal.publisher,receipt=r,passages=hits,sources=[],
+                    trust="origin_tls_unknown_publisher",publisher_independence_verified=False,claim_proven=False,
+                    navigation=navigation_candidates(proposal.url,html,r,explicit_host=proposal.host))
+        if proposal.visual and not hits:
+            # Only UTF-8 bytes that reproduce the original receipt may be rendered.
+            # Other encodings deliberately remain text-only.
+            if digest(html.encode("utf8")) != r["digest"]:
+                result["visual"]=dict(state="visual_unavailable",trust="visual_unreviewed",lines=[],sources=[])
+            else:
+                import background_view
+                result["visual"]=background_view.observe(html,[proposal.term],self.guard)
+            result["visual"].update(url=proposal.url,body_sha256=r["digest"])
+        self.guard()
+        return result

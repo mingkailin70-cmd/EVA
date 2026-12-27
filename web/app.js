@@ -572,7 +572,7 @@ async function refreshProactive(){
     for(const card of d.cards){
       const row=lifeNode(list,'li',''),body=lifeNode(row,'span','');body.className='proactive-body'
       lifeNode(body,'strong',card.title+' · '+card.count+' 项')
-      for(const source of card.sources)lifeNode(body,'small',source.id+'号待办 · '+source.title+(source.due?' · '+beijing(source.due).slice(0,16):''))
+      for(const source of card.sources)lifeNode(body,'small',source.id+(source.kind==='rule'?('号周期'+({reminder:'提醒',brief:'简报',evening:'回顾',plan:'行动建议'})[source.ruleKind]):'号待办')+' · '+source.title+(source.due?' · '+beijing(source.due).slice(0,16):''))
       lifeNode(body,'small',card.reason+(card.count>card.sources.length?'（仅展示前 '+card.sources.length+' 项）':''))
       const actions=lifeNode(row,'div','');actions.className='proactive-actions'
       if(card.kind==='conflict'){
@@ -903,6 +903,7 @@ function renderGoalWatch(box,g){
     }
     if(w.summary){
       const a=w.summary
+      if(a.recordsChanged===true)lifeNode(panel,'p','较上次复查，登记记录已变化（待办成员、完成状态或时间）；不等同于完成进度增加。').className='muted'
       lifeNode(panel,'p','上次复查 '+fmt(w.checked)+'：完成 '+a.done+'/'+a.total+'、逾期 '+a.overdue+'、未定时间 '+a.undated+'。'+(a.sincePreviousDone===null?'':(' 较上次完成数 '+(a.sincePreviousDone>=0?'+':'')+a.sincePreviousDone+'。'))).className='muted'
       lifeNode(panel,'p','依据本目标已登记待办 ID：'+a.sourceIds.join('、')+'。仅为检查时快照。').className='muted'
     }

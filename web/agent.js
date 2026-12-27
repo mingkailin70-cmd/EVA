@@ -8,8 +8,8 @@ const writeStatus = text => { $('agent-status').textContent = text; };
 function put(parent, kind, text){
   const n=document.createElement(kind); n.textContent=text; parent.append(n); return n;
 }
-async function post(path,payload){
-  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,...payload}),redirect:'error'});
+async function post(path,payload,keepalive=false){
+  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,...payload}),redirect:'error',keepalive});
   return res.json();
 }
 function report(result){
@@ -353,9 +353,25 @@ for(const app of ['Word','Excel']){
 {
   const query=$('desk-query'), status=$('desk-status'), out=$('desk-output');
   const next=$('desk-next'), cancel=$('desk-cancel'), term=$('desk-term'), terms=$('desk-terms');
-  const send=body=>post('/api/agent/research-desk',body);
-  let id, nonce, version=0, action='prepare', lastQuery='';
+  const send=body=>post('/api/agent/research-desk',body,body.action==='cancel');
+  let id, nonce, version=0, action='prepare', lastQuery='', readers=[];
   const more=$('desk-more'),moreQuery=$('desk-more-query'),morePreview=$('desk-more-preview');
+  const suggestions=$('desk-suggestions');
+  function offerQueries(q){
+    suggestions.replaceChildren();
+    // 只根据已确认的原始用户词与宿主批准的域名生成建议，不读取搜索结果文本。
+    if(/(?:site:|:\/\/|\bOR\b|[|])/i.test(q))return;
+    const words=q.toLowerCase().split(/[^a-z0-9.-]+/);
+    const aliases={'developer.mozilla.org':['mdn'],'www.w3.org':['w3c']};
+    const candidates=readers.filter(host=>words.includes(host)||(aliases[host]||[]).some(word=>words.includes(word)))
+      .map(host=>q+' site:'+host).filter(value=>value.length<=100).slice(0,2);
+    if(!candidates.length)return;
+    put(suggestions,'p','按原词中的站点限定 Bing（仅填入，可编辑，不发送）：');
+    for(const candidate of candidates){
+      const button=put(suggestions,'button',candidate);button.type='button';button.className='quiet';
+      button.onclick=()=>{if(['select','baidu'].includes(action)&&!morePreview.disabled)moreQuery.value=candidate;};
+    }
+  }
   let discardDraft=null;
   function revokeDraft(){
     if(discardDraft)discardDraft();
@@ -369,7 +385,7 @@ for(const app of ['Word','Excel']){
     const buttons=[];
     if(result.copies)msg.textContent='检查草稿不保存。另存会在宿主指定目录生成一个新文件，关闭后重新打开核对。只能选择一次。';
     for(const [application,save] of [['Word',false],['Excel',false],...Object.keys(result.copies||{}).map(app=>[app,true])]){
-      const button=put(box,'button',save?'确认另存 '+(application==='ExcelRows'?'Excel 分行表格':application)+' 副本':'确认用 '+application+' 检查草稿');
+      const button=put(box,'button',save?'确认另存 '+(application==='ExcelRows'?'Excel 分行表格':application==='ExcelTable'?'Excel 三列摘录':application)+' 副本':'确认用 '+application+' 检查草稿');
       buttons.push(button);
       button.onclick=async()=>{
         if(button.disabled || !box.isConnected)return;
@@ -408,18 +424,20 @@ for(const app of ['Word','Excel']){
     query.disabled=next.disabled=false;
     next.textContent='预览搜索词';
     terms.hidden=cancel.hidden=more.hidden=true;
-    moreQuery.value='';morePreview.disabled=false;lastQuery='';
+    moreQuery.value='';morePreview.disabled=false;lastQuery='';readers=[];suggestions.replaceChildren();
     term.value='';
     $('desk-visual').checked=false;$('desk-cache-retry').checked=false;
   }
-  function revokeCache(){if(action==='cache_retry'&&id)cancel.onclick();}
-  window.addEventListener('pagehide',revokeCache);
-  window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')revokeCache();});
-  cancel.onclick=()=>{
+  // 页面离开或会话切换时，使用当前页面原有session撤销旧任务；已发请求无法撤回。
+  function revokeResearch(message){
     const old=id;
-    reset('本页已取消。已发出的请求无法撤回。');
-    if(old) send({id:old,action:'cancel'}).catch(()=>{});
-  };
+    revokeDraft();
+    reset(message);
+    if(old)send({id:old,action:'cancel'}).catch(()=>{});
+  }
+  window.addEventListener('pagehide',()=>revokeResearch('页面已离开。已发出的请求无法撤回。'));
+  window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')revokeResearch('会话已切换。已发出的请求无法撤回。');});
+  cancel.onclick=()=>revokeResearch('本页已取消。已发出的请求无法撤回。');
   morePreview.onclick=async()=>{
     if(!id||!['select','baidu'].includes(action))return;
     const q=moreQuery.value.trim().replace(/\s+/g,' ');
@@ -463,7 +481,10 @@ for(const app of ['Word','Excel']){
     status.textContent=action==='search'?'正在检索…':action==='read'?'正在读取已选原页…':'正在核对范围…';
     try{
       const r=await send(body);
-      if(stamp!==version)return;
+      if(stamp!==version){
+        if(body.action==='prepare'&&r.id)send({id:r.id,action:'cancel'}).catch(()=>{});
+        return;
+      }
       if(r.error)return reset(r.error,action==='cache_retry'&&!['network_changed','interrupted'].includes(r.state));
       if(action==='cache_retry'){
         put(out,'p','原词未匹配；备用词 '+r.term+'（同页缓存、未联网、仅供参考）');
@@ -478,15 +499,17 @@ for(const app of ['Word','Excel']){
       if(action==='prepare'){
         id=r.id;query.value=r.query;
         status.textContent='将发送到 Bing 的内容为「'+r.query+'」。60 秒内有效。';
-        const readers=put(out,'details','');
-        put(readers,'summary','可申请读取正文的站点（'+r.readers.length+'）');
-        put(readers,'p',r.readers.join('、'));
-        put(readers,'p','搜索后仍需选择具体原页并确认。其他站点只展示链接，域名不同也可能来自同一发布方。');
+        readers=r.readers;
+        const sites=put(out,'details','');
+        put(sites,'summary','可申请读取正文的站点（'+r.readers.length+'）');
+        put(sites,'p',r.readers.join('、'));
+        put(sites,'p','搜索后仍需选择具体原页并确认。其他站点只展示链接，域名不同也可能来自同一发布方。');
         next.textContent='确认搜索';action='search';
       }else if(action==='search'||action==='followup'){
         lastQuery=r.queries[r.queries.length-1];
         for(const q of r.queries)put(out,'p','已观察查询：'+q+' / 搜索响应 SHA-256 '+r.search_receipts[q].digest+'（未核代理）');
         more.hidden=r.rounds>=2;morePreview.disabled=false;
+        if(r.rounds===1)offerQueries(lastQuery);else suggestions.replaceChildren();
         for(const hit of r.hits){
           const label=put(out,'label','');
           if(hit.eligible){
@@ -681,8 +704,16 @@ for(const app of ['Word','Excel']){
       if(job.copy){
         put(panel,'p','可选 · 仅保存下方公开摘录，不包含项目或日程。60 秒内有效。');
         put(panel,'pre',job.copy.draft).style.whiteSpace='pre-wrap';
-        for(const [application,nonce] of Object.entries({Excel:job.copy.nonce,ExcelRows:job.copy.rowsNonce,PowerPoint:job.copy.pptNonce,Word:job.copy.wordNonce}).filter(([,token])=>token)){
-        button('确认另存为新 '+(application==='ExcelRows'?'Excel 分行表格':application)+' 副本',async()=>{
+        if(job.copy.tableNonce && job.copy.table){
+          put(panel,'p','Excel 结构化摘录（3 列，逐格文本）精确预览：');
+          const table=put(panel,'table','');
+          for(const row of JSON.parse(job.copy.table)){
+            const tr=put(table,'tr','');
+            for(const value of row)put(tr,'td',value).style.whiteSpace='pre-wrap';
+          }
+        }
+        for(const [application,nonce] of Object.entries({Excel:job.copy.nonce,ExcelRows:job.copy.rowsNonce,ExcelTable:job.copy.tableNonce,PowerPoint:job.copy.pptNonce,Word:job.copy.wordNonce}).filter(([,token])=>token)){
+        button('确认另存为新 '+(application==='ExcelRows'?'Excel 分行表格':application==='ExcelTable'?'Excel 三列摘录':application)+' 副本',async()=>{
           if(!job.copy || active!==job || owner()!==job.owner)return;
           const {id}=job.copy;
           job.copy=null;
@@ -1049,6 +1080,20 @@ function offerVerification(box,link,word){
         if(page.receipt.peer)put(out,'p','对端 '+page.receipt.peer+' · '+page.receipt.observed_at+' · 无跳转');
         for(const part of page.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
         put(out,'p','原页 SHA-256 '+page.receipt.digest+' / '+page.receipt.tls);
+        if(page.navigation?.length){
+          put(out,'p','同源候选链接（目标内容未核验；只填入新的原站读取预览，不自动访问）：');
+          const anchorGeneration=generation, anchorOwner=localStorage.getItem('eva.activeSession');
+          for(const link of page.navigation){
+            const button=put(out,'button',link);
+            button.onclick=()=>{
+              if(generation!==anchorGeneration||anchorOwner!==localStorage.getItem('eva.activeSession')||comparison)return;
+              url.value=link;
+              url.dispatchEvent(new Event('input'));
+              verify.checked=true;
+              url.focus();
+            };
+          }
+        }
         if(!page.passages.length)put(out,'p','没有匹配段落。');
       }
     }catch{if(g===generation)reset('读取未核实，不自动重试。');}
@@ -1134,12 +1179,40 @@ function offerVerification(box,link,word){
           put(out,'p',result.url);
           for(const part of result.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
           put(out,'small','原页 SHA-256 '+result.receipt.digest+' / '+result.receipt.tls);
+          if(result.navigation?.length){
+            put(out,'p','同源候选地址（未访问）：选择后必须在新的本机窗口内重新输入关键词并确认。');
+            result.navigation.forEach((link,index)=>{
+              const button=put(out,'button',link);
+              button.onclick=()=>offerNavigation(job,index);
+            });
+          }
           if(!result.passages.length)put(out,'p','没有匹配段落。');
+          if(result.visual){
+            const v=result.visual;
+            const labels={visual_unavailable:'离线视觉读取未完成，不自动重试。',visual_no_match:'同页离线OCR没有匹配行。',visual_observed:'同页离线OCR视觉辅助，机器识别未复核，不作为原文或可信引用。'};
+            put(out,'p',labels[v.state]||labels.visual_unavailable);
+            for(const line of v.lines)put(out,'blockquote',line.text);
+            if(v.screenshot_sha256)put(out,'small','截图 SHA-256 '+v.screenshot_sha256);
+          }
         }
         setTimeout(()=>poll(job),1000);return;
       }
       stop(r.error||'读取未完成，不自动重试。');
     }catch{if(task===job)stop('状态未核实；不自动重试。');}
+  }
+  async function offerNavigation(job,index){
+    if(task!==job||document.hidden)return;
+    const stamp=++gen;
+    task={id:job.id}; // 旧轮询失效，取消按钮在新任务返回之前仍然有效。
+    out.replaceChildren();state.textContent='正在准备新的本机确认，未访问目标页。';
+    try{
+      const r=await post(endpoint,{action:'offer_navigation',id:job.id,index});
+      if(stamp!==gen||document.hidden){if(r.id)revoke(r.id);return;}
+      if(r.state!=='await_native'||!r.id){stop(r.error||'本机选择器未授权。');return;}
+      task={id:r.id};cancel.hidden=false;
+      state.textContent='请手动打开本机选择器，选择任务 '+r.id+'，重新输入关键词并明确确认候选地址。';
+      poll(task);
+    }catch{if(stamp===gen)stop('候选未核实，不自动重发。');}
   }
   start.onclick=async()=>{
     if(task||document.hidden)return;
@@ -1188,15 +1261,27 @@ function offerVerification(box,link,word){
 
 // 只提交本次已展示的引用编号。原文与本机输出目录均由宿主核对。
 function offerExcerpt(row,job,offer,items,current,api){
-  const allowed=items.filter(item=>/\.(txt|md)$/i.test(item.file)||(/\.docx$/i.test(item.file)&&item.locator==='paragraph'));
+  function position(item){
+    const ext=item.file.split('.').pop().toLowerCase();
+    if(ext==='txt'||ext==='md')return '行 '+item.number;
+    if(ext==='docx'&&item.locator==='paragraph')return '段落 '+item.number;
+    if(ext==='xlsx'&&item.locator==='xlsx_cell')return [item.sheet,item.cell,item.valueType].join(' · ');
+    if(ext==='pdf'&&item.locator==='pdf_ocr_line')
+      return 'PDF 第 '+item.page+' 页 OCR (机器转录未核对,无置信度) 行 '+item.number;
+    const slide=/^pptx_slide_([1-9][0-9]*)_paragraph$/.exec(item.locator);
+    if(ext==='pptx'&&slide)
+      return '幻灯片 '+slide[1]+' 页 静态段落 '+item.number+' 字符 '+item.start+'-'+item.end;
+    return '';
+  }
+  const allowed=items.map(item=>({item,location:position(item)})).filter(x=>x.location);
   if(!allowed.length)return;
   const box=put(row,'fieldset','');
   put(box,'legend','另存本机 DOCX 摘录（选 1–3 条）');
-  const choices=allowed.map(item=>{
+  const choices=allowed.map(({item,location})=>{
     const label=put(box,'label','');
     const check=put(label,'input','');
     check.type='checkbox';
-    put(label,'span',item.file+(item.locator==='paragraph'?' · 段落 ':' · 行 ')+item.number+' · '+item.quote);
+    put(label,'span',[item.file,location,item.quote].join(' · '));
     return {check,ref:item.ref};
   });
   const status=put(box,'p','仅限本次资料，60 秒内有效。');

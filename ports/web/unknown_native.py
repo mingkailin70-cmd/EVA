@@ -22,14 +22,30 @@ class NativeUnknownPicker:
 
     def request(self,owner,data):
         # HTTP只接受短时任务ID，绝不接收URL、关键词、确认或记录。
-        if data=={"action":"offer"}:
+        if data=={"action":"offer"} or (set(data)=={"action","id","index"} and data["action"]=="offer_navigation"):
+            followup= data["action"]=="offer_navigation"
+            if followup and (type(data["id"]) is not str or type(data["index"]) is not int):
+                raise ValueError()
+
             route=web.network()
             with self.lock:
                 self.jobs={k:j for k,j in self.jobs.items() if self._live(j)}
+                target=None
+                if followup:
+                    # 只接受本次已经观察到的候选序号，不允许浏览器传入地址。
+                    old=self.jobs.get(data["id"])
+                    if (not old or old["owner"]!=owner or old["state"]!="observed"
+                            or old["route"]!=route):
+                        raise PermissionError()
+                    candidates=old["result"].get("navigation",[])
+                    if not 0<=data["index"]<len(candidates):
+                        raise PermissionError()
+                    target=candidates[data["index"]]
+                    self._discard(data["id"],old)
                 if self.closed or len(self.jobs)>=16 or any(j["owner"]==owner for j in self.jobs.values()):
                     raise PermissionError()
                 key=token_urlsafe(24);now=time.monotonic()
-                self.jobs[key]=dict(owner=owner,state="await_native",end=now+60,lease=now+12,route=route,reader=None)
+                self.jobs[key]=dict(owner=owner,state="await_native",end=now+60,lease=now+12,route=route,reader=None,navigation_url=target)
                 return dict(id=key,state="await_native")
         if set(data)!={"action","id"} or data["action"] not in ("status","cancel") or type(data["id"]) is not str:
             raise ValueError()
@@ -59,17 +75,26 @@ class NativeUnknownPicker:
             j=self.jobs.get(key)
             if j:self._discard(key,j)
 
-    def choose_local(self,key,url,term):
+    def selected_url(self,key):
+        with self.lock:
+            j=self.jobs.get(key)
+            if not j or not self._live(j) or j["state"]!="await_native":
+                raise PermissionError()
+            return j.get("navigation_url")
+
+    def choose_local(self,key,url,term,*,visual=False):
         with self.lock:
             j=self.jobs.get(key)
             if not j or not self._live(j) or j["state"]!="await_native" or j["reader"]:
+                raise PermissionError()
+            if j.get("navigation_url") is not None and url!=j["navigation_url"]:
                 raise PermissionError()
             if web.network()!=j["route"]:self._discard(key,j);raise PermissionError()
             def current(owner,session,task):
                 with self.lock:
                     return (owner==session==j["owner"] and task==key and self.jobs.get(key) is j
                             and self._live(j) and j["state"] in ("await_native","reading"))
-            reader=UnknownRead(j["owner"],j["owner"],key,current,url,term)
+            reader=UnknownRead(j["owner"],j["owner"],key,current,url,term,visual=visual)
             if reader.route!=j["route"]:
                 self._discard(key,j);raise PermissionError()
             j["reader"]=reader
@@ -109,14 +134,14 @@ def choose_unknown_dialog(picker,task,parent):
     success=False
     try:
         if task not in picker.pending():raise PermissionError()
-        url=simpledialog.askstring("EVA 新公开网址","请输入完整 HTTPS 公开原页地址（未知发布方）",parent=parent)
+        url=picker.selected_url(task) or simpledialog.askstring("EVA 新公开网址","请输入完整 HTTPS 公开原页地址（未知发布方）",parent=parent)
         if not url:return
         term=simpledialog.askstring("EVA 关键词","输入要匹配的关键词",parent=parent)
         if not term:return
-        proposal=picker.choose_local(task,url,term)
+        proposal=picker.choose_local(task,url,term,visual=True)
         text=(f"网址：{proposal.url}\n域名：{proposal.host}\n关键词：{proposal.term}\n"
               "路径：现有代理向 Google Public DNS 查询该域名，再直接 TLS 连接固定公网 IPv4。\n"
-              f"{proposal.notice}\n仅此页一次，确定发送？")
+              f"{proposal.notice}\n文字未命中时允许同一原页离线无脚本后台截图和本机OCR，不会发出新的网络请求，不作为可信引用。\n仅此页一次，确定发送？")
         if messagebox.askyesno("EVA 本机单次新域确认",text,parent=parent):
             picker.confirm_local(task,proposal)
             success=True

@@ -100,6 +100,8 @@ def fetch(url,route,guard,events):
         target=urlunsplit(("","",u.path or "/",u.query,""))
         c.request("GET",target,headers={"User-Agent":"EVA-local/1.8","Accept-Encoding":"identity"})
         res=c.getresponse()
+        # 响应头晚到时先核对取消状态，避免继续读取已撤销任务的正文。
+        guard()
         if u.hostname=="www.baidu.com" and res.status in (301,302,303,307,308):
             raise BaiduSearchStopped("redirect")
         if res.status!=200 or res.headers.get_content_type()!="text/html":

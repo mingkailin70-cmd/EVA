@@ -13,6 +13,29 @@ def screenshot(html):
     return proc.stdout
 
 
+def observe(html, terms, guard):
+    """Render only the approved bytes; callers bind the body digest and scope."""
+    import image_ocr
+    from source_receipt import digest
+    guard()
+    result = dict(channel="offline_background_ocr", state="visual_unavailable",
+                  trust="visual_unreviewed", lines=[], sources=[])
+    try:
+        png = screenshot(html)
+        guard()
+        observed = image_ocr.capture(png)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        guard()
+        return result
+    guard()
+    normalize = lambda text: "".join(text.casefold().split())
+    lines = [dict(text=x["text"], box=x["box"]) for x in observed["lines"]
+             if all(normalize(t) in normalize(x["text"]) for t in terms)][:8]
+    return dict(result, state="visual_observed" if lines else "visual_no_match",
+                lines=lines, width=observed["width"], height=observed["height"],
+                screenshot_sha256=digest(png), confidence_available=False)
+
+
 if __name__ == "__main__":
     from playwright.sync_api import sync_playwright
     html = sys.stdin.buffer.read().decode()

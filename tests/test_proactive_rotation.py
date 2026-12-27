@@ -1,6 +1,9 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import sqlite3
+import subprocess
+import sys
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,6 +65,102 @@ class ConflictRotation(unittest.TestCase):
         with closing(self.connect()) as db,db:
             db.execute('BEGIN IMMEDIATE')
             return proactive.dismiss(db,kind,card['signature'],self.now)
+
+    def rule(self, label, clock, *, kind='reminder', quiet=True, cadence='daily'):
+        with closing(self.connect()) as db,db:
+            return life.change(db,dict(label=label,clock=clock,kind=kind,quiet=quiet,cadence=cadence),
+                               self.now-timedelta(days=1))["id"]
+
+    def test_recurring_mixed_id_and_rotation(self):
+        task=self.insert('09:00')[0]
+        rule=self.rule('synthetic reminder','09:00')
+        self.assertEqual(task,rule)  # 不同表的首个编号相同，不得合并。
+        self.rule('synthetic next reminder','10:30')
+        self.rule('unused label','10:30',kind='brief')
+        before=self.get('SELECT * FROM life_rules ORDER BY id')
+        a=self.conflict()
+        self.assertIsNotNone(a)
+        self.assertEqual([(x['kind'],x['id']) for x in a['sources']],[('task',task),('rule',rule)])
+        self.assertTrue(self.ack(a))
+        b=self.conflict()  # 另一时点：两条周期规则，无单次待办。
+        self.assertEqual({x['ruleKind'] for x in b['sources']},{'reminder','brief'})
+        self.assertTrue(self.ack(b))
+        c=self.conflict()  # 明日同一对周期规则是新的发生点。
+        self.assertNotEqual(b['signature'],c['signature'])
+        self.assertEqual({x['scheduled'] for x in c['sources']},{'2026-12-27T10:30:00+08:00'})
+        self.assertTrue(self.ack(c))
+        self.assertIsNone(self.conflict())
+        # 新 Python 进程从同一 SQLite 文件重新读取；没有进程内去重缓存。
+        program = """import json,sqlite3,sys,proactive
+from datetime import datetime
+def connect():
+    conn=sqlite3.connect(sys.argv[1]);conn.row_factory=sqlite3.Row;return conn
+now=datetime.fromisoformat(sys.argv[2])
+proactive.collect(connect,now)
+with connect() as db: print(json.dumps(proactive.view(db,now)))
+"""
+        result=subprocess.run([sys.executable,"-B","-c",program,str(self.path),self.now.isoformat()],
+                              check=True,capture_output=True,text=True,timeout=15)
+        self.assertEqual(json.loads(result.stdout)['cards'],[])
+        self.assertEqual(len(self.get('SELECT * FROM proactive_conflict_seen')),3)
+        self.assertEqual(self.get('SELECT * FROM life_rules ORDER BY id'),before)
+        for table in ('reminder_inbox','life_inbox','desktop_sent'):
+            self.assertEqual(self.get('SELECT * FROM '+table),[])
+
+    def test_recurring_quiet_delivered_slot_and_deletion(self):
+        self.now=self.now.replace(hour=6)
+        # Due yesterday 22:00 -> today 07:00 with quiet. One rule also has today's 22:00
+        # -> tomorrow 07:00, which must remain a distinct occurrence.
+        shifted=self.rule('synthetic shifted','22:00')
+        normal=self.rule('synthetic usual','07:00')
+        self.assertTrue(self.tick()['quiet'])
+        self.assertEqual(self.tick()['cards'],[])
+        self.now=self.now.replace(hour=7)
+        a=self.conflict()
+        self.assertIsNotNone(a)
+        self.assertEqual(a['count'],2)
+        rows={r['id']:r for r in a['sources']}
+        self.assertEqual(rows[shifted]['scheduled'],'2026-12-25T22:00:00+08:00')
+        self.assertEqual(rows[normal]['scheduled'],'2026-12-26T07:00:00+08:00')
+        self.assertEqual(rows[shifted]['due'],rows[normal]['due'])
+        self.assertTrue(self.ack(a))
+        b=self.conflict()
+        self.assertNotEqual(a['signature'],b['signature'])
+        self.assertEqual({x['scheduled'] for x in b['sources']},
+                         {'2026-12-26T22:00:00+08:00','2026-12-27T07:00:00+08:00'})
+        self.update('DELETE FROM life_rules WHERE id=?',(shifted,))
+        self.assertFalse(self.ack(b))  # 删除规则后旧建议不可确认。
+        self.assertIsNone(self.conflict())
+
+    def test_recurring_hidden_membership_preserves_v2_task_receipt(self):
+        ids=self.insert('09:00','09:00','09:00')
+        old=self.conflict()
+        original=self.get("SELECT id,created FROM entries ORDER BY id")
+        self.assertEqual(old['signature'],proactive._digest(['conflict-v2','2026-12-26 01:00',original]))
+        self.assertTrue(self.ack(old));self.assertIsNone(self.conflict())
+        rule=self.rule('synthetic hidden','09:00')
+        mixed=self.conflict()
+        self.assertEqual(mixed['count'],4)
+        self.assertEqual([x['id'] for x in mixed['sources']],ids)
+        self.assertNotEqual(mixed['signature'],old['signature'])
+        self.assertTrue(self.ack(mixed));self.assertIsNone(self.conflict())
+        self.update('DELETE FROM life_rules WHERE id=?',(rule,))
+        self.rule('synthetic hidden replacement','09:00')
+        fresh=self.conflict()
+        self.assertEqual(fresh['sources'],mixed['sources'])
+        self.assertNotEqual(fresh['signature'],mixed['signature'])
+        self.assertTrue(self.ack(fresh));self.assertIsNone(self.conflict())
+
+    def test_legacy_task_receipt_migrates_behind_periodic_conflict(self):
+        ids=self.insert('10:00','10:00')
+        self.old_receipt('2026-12-26 02:00')
+        self.rule('synthetic period one','09:00',cadence=str(self.now.weekday()))
+        self.rule('synthetic period two','09:00',cadence=str(self.now.weekday()))
+        first=self.conflict()
+        self.assertTrue(all(x['kind']=='rule' for x in first['sources']))
+        self.assertTrue(self.ack(first))
+        self.assertIsNone(self.conflict())
+        self.assertEqual(len(self.get('SELECT * FROM proactive_conflict_seen')),2)
 
     def test_two_groups_not_blocked_by_dismissal(self):
         ids=self.insert('09:00','09:00','10:30','10:30')

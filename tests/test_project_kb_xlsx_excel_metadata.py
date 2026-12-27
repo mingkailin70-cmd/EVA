@@ -50,6 +50,18 @@ class NativeExcelMetadata(unittest.TestCase):
         self.assertEqual(result,x.read(fixture(),GRANT))
         self.assertEqual(result["omittedFormulas"],1)
         self.assertNotIn("SyntheticFixture",str(result))
+    def test_native_ncr_revision_id_preserves_literal_selection(self):
+        doc="13_ncr:1_{00000000-0000-0000-0000-000000000001}"
+        raw=mutate(self.data,"xl/workbook.xml",lambda r:r.find(x.XR+"revisionPtr").set("documentId",doc))
+        self.assertEqual(x.read(raw,GRANT),x.read(fixture(),GRANT))
+
+    def test_unknown_ncr_revision_variants_refused(self):
+        guid="{00000000-0000-0000-0000-000000000001}"
+        for doc in ("13_ncr:2_"+guid,"13_ncr:1_extra_"+guid,"13_ncr:1_ncr:1_"+guid):
+            with self.subTest(doc=doc):
+                raw=mutate(self.data,"xl/workbook.xml",lambda r:r.find(x.XR+"revisionPtr").set("documentId",doc))
+                self.assertRaises(docs.ParseRefused,x.read,raw,GRANT)
+
     def test_unknown_guid_feature_or_revision_attribute_refused(self):
         for fn in (
            lambda root:root.find(x.S+"extLst")[0].set("uri","{00000000-0000-0000-0000-000000000000}"),

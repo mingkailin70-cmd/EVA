@@ -33,7 +33,7 @@
 <div id="desk-output"></div>
 <div id="desk-terms" hidden><label>正文关键词<input id="desk-term" maxlength="60"></label>
 <label><input id="desk-visual" type="checkbox"> 若所选原页正文未命中，允许离线后台截图与本机OCR（不联网，不作为引用）。</label><label><input id="desk-cache-retry" type="checkbox"> 单页未命中时允许在本次剩余授权时间内手动再查一个词（不联网）</label></div>
-<div id="desk-more" hidden><label>第二轮公开检索词（手动输入）<input id="desk-more-query" maxlength="100"></label>
+<div id="desk-more" hidden><div id="desk-suggestions"></div><label>第二轮公开检索词（手动输入或选择建议）<input id="desk-more-query" maxlength="100"></label>
 <button id="desk-more-preview" type="button">预览第二轮查询（不联网）</button></div>
 <button id="desk-next" type="button">预览搜索词</button>
 <button id="desk-cancel" type="button" class="quiet" hidden>取消</button>
@@ -63,6 +63,7 @@
 <section class="panel" id="native-panel" hidden>
 <h2 id="native-heading">本机窗口只读预览</h2>
 <p id="native-description">确认后请在 60 秒内通过本机选择器选择自有草稿。保持目标窗口在前台，网页只显示状态，不写入内容。</p>
+<p id="native-tool-hint">通用窗口选择器仅面向受支持的记事本和 EVA 测试程序。Office 请使用独立的新建文档工具（Word、Excel）或跨工具任务的另存副本（含 PowerPoint）；浏览器请使用联网查资料或直接读取指定公开网页。各工具需另行确认，不会自动操作现有窗口。</p>
 <button id="native-start">确认发起预览</button>
 <button id="native-cancel" hidden>取消请求</button>
 <p id="native-state" role="status"></p>

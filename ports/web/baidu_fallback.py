@@ -5,6 +5,7 @@ import re
 
 import public_web as web
 import source_receipt as provenance
+from .unknown_reader import ChallengeArticle
 
 
 @dataclass(eq=False, frozen=True)
@@ -51,10 +52,11 @@ def confirm(scope, owner, exact_confirmed_proposal):
     receipt["phase"] = "search"
     if not provenance.valid(receipt, expected, "search"):
         raise OSError("baidu_search_receipt")
-    article = web.Article()
-    article.feed(html)
+    # 复用未知域的表单/属性实体解码，只识别并暂停，不处理验证。
+    article = ChallengeArticle()
+    article.feed(html); article.close()
     title = next((s for tag, s in article.blocks if tag == "title"), "")
-    if not title or re.search(r"captcha|access denied|just a moment|sign in|人机验证|安全验证|百度验证|登录|验证中心", title, re.I):
+    if article.challenge or not title or re.search(r"captcha|access denied|just a moment|sign[ -]?in|log[ -]?in|人机验证|安全验证|百度验证|登录|验证中心|验证码", title, re.I):
         raise web.BaiduSearchStopped("challenge_or_unreadable")
     page = web.SearchPage()
     page.feed(html)

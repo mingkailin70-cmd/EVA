@@ -208,7 +208,7 @@ async function checkLaunch(hint,initial=false){
   launchHint=hint;const panel=$('review-launch-panel'),list=$('review-launch-sources');
   panel.hidden=false;list.replaceChildren();
   $('review-launch-status').textContent='来自刚核对的本地主动冲突建议。此处仅作导航线索，非本次复盘证据；结果以独立确认后重新读取为准。尚未读取项目原文或长期记忆。';
-  for(const source of card.sources)put(list,'li',source.id+'号待办 · '+source.title+' · '+new Date(Date.parse(source.due)+8*3600000).toISOString().slice(0,16).replace('T',' ')+' 北京时间');
+  for(const source of card.sources)put(list,'li',source.id+(source.kind==='rule'?('号周期'+({reminder:'提醒',brief:'简报',evening:'回顾',plan:'行动建议'})[source.ruleKind]):'号待办')+' · '+source.title+' · '+new Date(Date.parse(source.due)+8*3600000).toISOString().slice(0,16).replace('T',' ')+' 北京时间');
   if(initial&&!$('project-review-question').value.trim()&&!ticket){
    $('project-review-question').value='结合我的项目分歧偏好与所选日程，核对登记项目和提醒冲突，给出下一步只读建议。';
    $('project-review-scope').value='未来7天';

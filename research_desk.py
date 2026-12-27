@@ -1,5 +1,6 @@
 """两段式公开检索。搜索确认与原页确认分别消费，模型不接收票据和 URL。"""
 from copy import deepcopy
+import json
 import office_preview
 import public_web
 import secrets
@@ -47,14 +48,19 @@ class ResearchDesk:
         try:office_preview.rows_count(draft)
         except ValueError:pass
         else:copies["ExcelRows"]=secrets.token_urlsafe(24)
+        # 保留原始摘录内容；表格预览和最终写入绑定同一份 JSON。
+        table=json.dumps([["Query","Source URL","Excerpt"],*[ [query,page["url"],part] for part in page["passages"]]], ensure_ascii=False)
+        try:office_preview.table_count(table)
+        except ValueError:table=None
+        else:copies["ExcelTable"]=secrets.token_urlsafe(24)
         with self.lock:
             now = time.monotonic()
             self.jobs = {k:j for k,j in self.jobs.items() if j["until"] > now}
             if len(self.jobs) >= 16:
                 return None
             self.jobs[key] = dict(owner=owner, state="office", draft=draft, nonce=None,
-                                  copies=copies, route=route, until=now+60)
-        return dict(id=key, nonce=nonce, pptNonce=ppt, wordNonce=word, rowsNonce=copies.get("ExcelRows"), draft=draft)
+                                  copies=copies, table=table, route=route, until=now+60)
+        return dict(id=key, nonce=nonce, pptNonce=ppt, wordNonce=word, rowsNonce=copies.get("ExcelRows"), tableNonce=copies.get("ExcelTable"), table=table, draft=draft)
 
     def prepare(self, owner, query):
         key = secrets.token_urlsafe(24)
@@ -246,7 +252,8 @@ class ResearchDesk:
             if (page["url"] != url or page["origin"] != {"kind":"explicit_url","url":url}
                     or (not job["verify"] and not public_web.provenance.valid(receipt,url,"article"))):
                 raise ValueError("direct_receipt")
-            parts = tool.passages(owner,ticket["id"],page["page_id"],[job["term"]])
+            parts = tool.passages(owner,ticket["id"],page["page_id"],[job["term"]],
+                                  include_navigation=compare_key is None and job["verify"])
             if (parts["url"] != url or parts["body_sha256"] != receipt["digest"]
                     or any(public_web.provenance.digest(p["text"].encode()) != p["sha256"]
                            for p in parts["passages"])):
@@ -258,7 +265,8 @@ class ResearchDesk:
                 sources.append(dict(url=url,body_sha256=receipt["digest"],observed_at=receipt["observed_at"],
                                     excerpt_sha256=[p["sha256"] for p in parts["passages"]]))
             result=dict(status="explicit_url_observed",trust=receipt["trust"],sources=sources,
-                        pages=[dict(url=url,passages=parts["passages"],receipt=receipt)])
+                        pages=[dict(url=url,passages=parts["passages"],receipt=receipt,
+                                     navigation=parts.get("navigation",[]) if compare_key is None and job["verify"] else [])])
             with self.lock:
                 if self.jobs.get(key) is not job or job["until"] <= time.monotonic():
                     raise PermissionError()
@@ -325,7 +333,7 @@ class ResearchDesk:
                 raise PermissionError()
             if action in ("office", "save"):
                 app = payload["application"]
-                if job["state"] != "office" or app not in (("Word","Excel") if action=="office" else ("Excel","PowerPoint","Word","ExcelRows")):
+                if job["state"] != "office" or app not in (("Word","Excel") if action=="office" else ("Excel","PowerPoint","Word","ExcelRows","ExcelTable")):
                     raise PermissionError()
                 expected = job["nonce"] if action == "office" else job["copies"].get(app)
                 if not expected or payload["nonce"] != expected:
@@ -377,7 +385,7 @@ class ResearchDesk:
                     raise PermissionError()
             before_open()
             if action == "save":
-                return office_preview.save_copy(payload["application"], job["draft"], before_open, self.copy_dir)
+                return office_preview.save_copy(payload["application"], job["table"] if payload["application"]=="ExcelTable" else job["draft"], before_open, self.copy_dir)
             return office_preview.check_draft(payload["application"], job["draft"], before_open)
         try:
             query = job["ticket"]["queries"][0]

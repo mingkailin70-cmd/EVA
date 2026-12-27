@@ -109,6 +109,8 @@ def excel_metadata(root):
         attrs={"revIDLastSave","documentId",XR6+"coauthVersionLast",XR6+"coauthVersionMax",XR10+"uidLastSave"}
         if not clean_leaf(node,attrs):fail("xlsx_active_or_unknown_workbook")
         doc=node.get("documentId","");prefix,_,guid=doc.partition("_")
+        # Exact inert revision ID variant emitted by installed Excel when creating a new xlsx.
+        if guid.startswith("ncr:1_"):guid=guid.removeprefix("ncr:1_")
         if not re.fullmatch(r"[0-9]{1,8}",prefix) or not GUID.fullmatch(guid):fail("xlsx_active_or_unknown_workbook")
         for name in ("revIDLastSave",XR6+"coauthVersionLast",XR6+"coauthVersionMax"):
             if name in node.attrib and not re.fullmatch(r"[0-9]{1,12}",node.get(name,"")):fail("xlsx_active_or_unknown_workbook")

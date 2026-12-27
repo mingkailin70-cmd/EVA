@@ -277,7 +277,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 try:
                     pin = future.result()
                 except Exception:
-                    message.set("无法核实程序，请检查安装或手动选择。")
+                    message.set("程序身份未通过校验，未读取窗口。Office 和浏览器请使用工作台专用工具。")
                     return
                 if chosen != task.get() or chosen not in picker.pending():
                     return fail()
