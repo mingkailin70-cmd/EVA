@@ -179,6 +179,31 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
 
         # 切换任务或重新选窗时，作废旧倒计时和草稿确认。
         pending = None
+        operation = None
+        from concurrent.futures import Future
+        def run_operation(chosen, action, finish):
+            nonlocal operation
+            if operation is not None:
+                raise PermissionError("picker_busy")
+            future = Future()
+            operation = [chosen, future, finish]
+            def work():
+                try:
+                    future.set_result(action())
+                except Exception as exc:
+                    future.set_exception(exc)
+            Thread(target=work, name="eva-native-action", daemon=True).start()
+            def poll():
+                nonlocal operation
+                if not future.done():
+                    root.after(25, poll)
+                    return
+                _, _, complete = operation
+                operation = None
+                if complete is not None:
+                    complete(future)
+            root.after(25, poll)
+
         write_state = {}
         write_frame = None
         def clear_write():
@@ -194,6 +219,10 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
             if pending is not None:
                 root.after_cancel(pending)
                 pending = None
+            if operation is not None:
+                # 本机撤权时丢弃后台结果，不能复活旧预览或报告成功。
+                operation[2] = None
+                picker.cancel_pending(operation[0])
             clear_write()
             draft.set("")
             owned.set(False)
@@ -208,6 +237,8 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
 
         def capture():
             nonlocal pending
+            if operation is not None:
+                return
             reset()
             if task.get() not in picker.pending():
                 return fail()
@@ -237,6 +268,8 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
 
         def preview():
             nonlocal pending
+            if operation is not None:
+                return
             chosen = controls.curselection()
             if not owned.get() or len(chosen) != 1 or state.get("task") != task.get():
                 return fail()
@@ -248,8 +281,11 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
             def done():
                 nonlocal pending
                 pending = None
-                try:
-                    offer=picker.confirm(snap["task"], snap["pin"], snap["identity"], control, proposal)
+                def finish(future):
+                    try:
+                        offer=future.result()
+                    except Exception:
+                        return fail()
                     if allow_write and type(offer) is LocalWriteConsent:
                         write_state.update(task=snap["task"], offer=offer)
                         for text,value in ((old_text,offer.old),(new_text,offer.new)):
@@ -259,8 +295,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                         message.set("请自行回到本机授权窗，核对完整旧值和新值；未写入。")
                     else:
                         message.set("预览完成，请回浏览器查看状态（没有写入）。")
-                except Exception:
-                    fail()
+                run_operation(snap["task"], lambda:picker.confirm(snap["task"], snap["pin"], snap["identity"], control, proposal), finish)
             pending = root.after(5000, done)
 
         if file_picker is not None:
@@ -283,8 +318,11 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
         ttk.Button(root, text="明确确认并切回目标", command=preview).pack(pady=3)
         def reject():
             chosen = task.get()
+            running = operation is not None and operation[0] == chosen and operation[2] is not None
             reset()
-            if picker.cancel_pending(chosen):
+            if running:
+                message.set("本次授权已撤回；若写入已开始，请核对目标，不自动重试。")
+            elif picker.cancel_pending(chosen):
                 message.set("本次待选择授权已撤回。")
             else:
                 message.set("当前没有待选择授权；已开始请求请在工作台取消。")
@@ -302,6 +340,8 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
             new_text.pack(fill="x")
             def commit():
                 nonlocal pending
+                if operation is not None:
+                    return
                 if not write_state or pending is not None:
                     return fail()
                 snap=dict(write_state)
@@ -310,13 +350,15 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 def done():
                     nonlocal pending
                     pending=None
-                    try:
-                        result=picker.commit(snap["task"],snap["offer"])
-                        reset()
-                        message.set("已写入一次并读回核对。" if result.get("writes")==1 else "结果未知，请核对目标；不自动重试。")
-                    except Exception:
-                        reset()
-                        message.set("未取得写回确认，请核对目标；不自动重试。")
+                    def finish(future):
+                        try:
+                            result=future.result()
+                            reset()
+                            message.set("已写入一次并读回核对。" if result.get("writes")==1 else "结果未知，请核对目标；不自动重试。")
+                        except Exception:
+                            reset()
+                            message.set("未取得写回确认，请核对目标；不自动重试。")
+                    run_operation(snap["task"], lambda:picker.commit(snap["task"],snap["offer"]), finish)
                 pending=root.after(5000,done)
             write_button=ttk.Button(write_frame,text="确认把上方新值写入所选控件（一次）",command=commit)
             write_button.pack(pady=3)
@@ -329,9 +371,9 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 file_tasks.configure(values=file_picker.pending())
             if url_picker is not None:
                 url_tasks.configure(values=url_picker.pending())
-            if state and state["task"] not in picker.pending():
+            if operation is None and state and state["task"] not in picker.pending():
                 fail()
-            if write_state and not picker.has_write(write_state["task"],write_state["offer"]):
+            if operation is None and write_state and not picker.has_write(write_state["task"],write_state["offer"]):
                 fail()
             root.after(300, refresh)
         def close():

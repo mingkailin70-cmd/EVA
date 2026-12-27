@@ -61,3 +61,21 @@ class StaticBlocksTests(TestCase):
         self.assertEqual(result["sources"],[])
         self.assertEqual(len(result["passages"]),4)
         self.assertFalse(any("fake" in t["text"] or "Suffix" in t["text"] for t in result["passages"]))
+
+    def test_css_comments_do_not_hide_visibility_declarations_from_parser(self):
+        html='<title>Guide</title><p style="display:/**/none">Hidden fake Python source.</p><div style="visibility /* rule */ : hidden"><p>Hidden fake Python container.</p></div><p style="opacity:/**/0">Hidden fake Python opacity.</p><p>Visible Python reference remains in ordinary paragraph.</p>'
+        for parser in (web.Article(),TextBlocks()):
+            parser.feed(html);parser.flush()
+            lines=parser.lines if isinstance(parser,TextBlocks) else [s for t,s in parser.blocks if t=="p"]
+            self.assertEqual(lines,["Visible Python reference remains in ordinary paragraph."])
+        def fetch(url,route,guard,events):
+            guard()
+            events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"cert",2))
+            return html
+        with patch.object(web,"network",return_value=1),patch.object(web,"fetch",side_effect=fetch):
+            tool=WebTools();t=tool.prepare("owner",(),("https://docs.python.org/a",))
+            link=next(iter(tool.confirm("owner",t)["links"]))
+            page=tool.read("owner",t["id"],link)
+            result=tool.passages("owner",t["id"],page["page_id"],["Python"])
+        self.assertEqual([p["text"] for p in result["passages"]],["Visible Python reference remains in ordinary paragraph."])
+        self.assertEqual(result["sources"],[])

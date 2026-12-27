@@ -51,9 +51,13 @@ def occupied_slots(db, monday):
     end = monday + timedelta(days=7)
     busy = []
     for (due,) in db.execute("SELECT due FROM entries WHERE kind='task' AND done=0 AND due IS NOT NULL"):
-        at = datetime.fromisoformat(due).astimezone(life.BJ).replace(second=0, microsecond=0)
-        if monday <= at < end:
-            busy.append(Span(at, at + SESSION_LENGTH))
+        at = datetime.fromisoformat(due).astimezone(life.BJ)
+        # 保留真实起点，结束向上取整到分钟，不与其他目标重叠。
+        finish = at + SESSION_LENGTH
+        if finish.second or finish.microsecond:
+            finish = finish.replace(second=0, microsecond=0) + timedelta(minutes=1)
+        if at < end and finish > monday:
+            busy.append(Span(at, finish))
     for rule in db.execute("SELECT * FROM life_rules"):
         for _, at in life.occurrences(rule, monday):
             if monday <= at < end:

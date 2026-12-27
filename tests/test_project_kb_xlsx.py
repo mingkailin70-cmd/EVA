@@ -87,6 +87,15 @@ class StrictWorksheet(unittest.TestCase):
             with self.subTest(sheet=sheet[:80]):self.assertRaises(docs.ParseRefused,x.read,fixture(sheet=sheet),GRANT)
         sheet='<sheetData>'+''.join('<row r="'+str(i)+'">'+''.join('<c r="'+chr(65+j)+str(i)+'"><v>7</v></c>' for j in range(16))+'</row>' for i in range(1,14))+'</sheetData>'
         self.assertRaises(docs.ParseRefused,x.read,fixture(sheet=sheet),GRANT)
+    def test_array_and_data_table_cached_members_never_literal(self):
+        for formula in ('<f t="array" ref="A1:B1">ROW(A1:B1)</f>',
+                        '<f t="dataTable" ref="A1:B1" dt2D="1" r1="A2" r2="B2"/>'):
+            sheet = ('<sheetData><row r="1"><c r="A1">'+formula+'<v>111111</v></c>'
+                     '<c r="B1"><v>987654</v></c><c r="C1"><v>7</v></c></row></sheetData>')
+            with self.subTest(formula=formula):
+                with self.assertRaisesRegex(docs.ParseRefused,"xlsx_range_formula_refused"):
+                    x.read(fixture(sheet=sheet),GRANT)
+
     def test_active_sheet_component_refused(self):
         sheet='<sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" location="external"/></hyperlinks>'
         self.assertRaises(docs.ParseRefused,x.read,fixture(sheet=sheet),GRANT)
@@ -150,6 +159,16 @@ class ActualXlsxKB(unittest.TestCase):
         self.assertEqual(new["cell"],"A1");self.assertEqual(new["sheet"],old["sheet"])
         self.assertNotEqual(new["ref"],old["ref"]);self.assertNotEqual(new["content_sha256"],old["content_sha256"])
         self.assertEqual(new["content_sha256"],digest(self.workbook))
+    def test_ntfs_array_cache_update_refuses_refresh_and_stale_receipt(self):
+        rid=self.prepare("45292")
+        sheet=('<sheetData><row r="1"><c r="A1"><f t="array" ref="A1:B1">ROW(A1:B1)</f><v>1</v></c>'
+               '<c r="B1"><v>987654</v></c><c r="C1"><v>7</v></c></row></sheetData>')
+        fixture(self.workbook,sheet=sheet)
+        with self.assertRaises(Refused):self.store.refresh("alice",self.project)
+        body,code=self.confirm(rid)
+        self.assertNotEqual(code,200)
+        self.assertEqual(body["observations"],[])
+
     def test_changed_sheet_fails_refresh_and_old_source_previews(self):
         rid=self.prepare("预算");fixture(self.workbook,selected_name="重命名")
         with self.assertRaises(Refused):self.store.refresh("alice",self.project)

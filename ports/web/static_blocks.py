@@ -8,9 +8,11 @@ HIDDEN_STYLE=re.compile(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hi
 
 
 def hidden(tag,attrs):
+    # CSS 注释可以出现在属性、冒号或值之间，先识别明确隐藏声明。
+    style=re.sub(r"/\*.*?\*/", " ", attrs.get("style") or "", flags=re.S)
     return ("hidden" in attrs or "inert" in attrs
             or (attrs.get("aria-hidden") or "").strip().lower()=="true"
-            or HIDDEN_STYLE.search(attrs.get("style") or "") is not None
+            or HIDDEN_STYLE.search(style) is not None
             or tag in ("details","dialog") and "open" not in attrs)
 
 

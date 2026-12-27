@@ -241,6 +241,11 @@ def cells(root,shared):
             formulas=cell.findall(S+"f")
             if formulas:
                 if len(formulas)!=1 or len(formulas[0]):fail("xlsx_cell_structure")
+                # 数组/数据表公式的范围成员可能只有缓存值，不是字面常量。
+                # 未证实完整范围前保守拒绝，避免把计算结果引用为原值。
+                formula_type=formulas[0].get("t","normal")
+                if formula_type not in ("normal","shared") or (formula_type=="normal" and "ref" in formulas[0].attrib):
+                    fail("xlsx_range_formula_refused")
                 # Never evaluate or expose formulas. Obvious external-link/DDE
                 # notation or network/process-style formulas are declined as well.
                 f=formulas[0].text or ""
