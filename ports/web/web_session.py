@@ -162,7 +162,11 @@ class WebTools:
                 if len(hits)>=4:break
             if hits:j["passage_misses"].pop(page_id,None)
             else:j["passage_misses"][page_id]=tuple(terms)
-            return self._finish(owner,key,j,g,{"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":e["trust"],"sources":[]})
+            meta = None
+            if hits and e["trust"] == "origin_tls":
+                from .origin_summary import editorial_source
+                meta = editorial_source(url, html, e["digest"])
+            return self._finish(owner,key,j,g,{"editorial":meta,"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":e["trust"],"sources":[]})
         finally:
             with self._lock:j['busy']=False
 

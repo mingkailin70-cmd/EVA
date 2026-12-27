@@ -961,6 +961,11 @@ function offerVerification(box,link,word){
           put(compareOut,'small','摘录 SHA-256 '+o.excerpt_sha256[i]);
         }
       }
+      for(const check of r.origin_checks||[]){
+        const reason={unknown:'缺少逐页编辑出处',shared_upstream:'存在共同引用，暂不独立计数',cross_reference:'两页存在引用关系',distinct_editorial_sources:'两页指向不同编辑仓库，未发现共同链接'};
+        put(compareOut,'p',check.urls.join(' / ')+' · '+reason[check.status]+'。事实独立性未证实。');
+        for(const source of check.editorial_sources)put(compareOut,'small',source);
+      }
       for(const pair of r.overlapping_pairs)put(compareOut,'p','正文、摘录或命中句重复，已排除该对：'+pair.join(' / '));
       if(r.review){
         const pick=put(put(compareOut,'label','对照来源'),'select','');

@@ -1,5 +1,7 @@
 """只汇总宿主已经分别确认的读取回执，不联网、不授予权限。"""
 from dataclasses import dataclass
+from html.parser import HTMLParser
+from urllib.parse import urljoin
 from urllib.parse import urlsplit
 import ipaddress
 import re
@@ -80,6 +82,7 @@ def summarize(owner, session, task, term, records, current):
             or term != term.strip() or any(ord(c) < 32 for c in term)
             or not isinstance(records, (list, tuple)) or not 1 <= len(records) <= 4):
         raise ValueError("bounded_read_records")
+    records_by_url = {}
     observed, seen_requests, seen_urls = [], set(), set()
     for consent, result in records:
         guard()
@@ -121,6 +124,9 @@ def summarize(owner, session, task, term, records, current):
                       excerpt_sha256=hashes)
         if result["sources"] != ([source] if origin and hashes else []):
             raise ValueError("source_summary_binding")
+        meta = page.get("editorial")
+        if origin and meta and meta["url"] == url and meta["digest"] == receipt["digest"]:
+            records_by_url[url] = meta
         observed.append(dict(source, publisher=publisher, trust=receipt["trust"],
                              excerpts=[p["text"] for p in passages] if origin else []))
     # 同发布方或同正文/相同摘录，不能作不同来源计数。
@@ -139,7 +145,73 @@ def summarize(owner, session, task, term, records, current):
             else:
                 pairs.append(pair)
     guard()
-    return dict(status="distinct_publisher_origin_observations" if pairs else "insufficient_origin_observations",
+    return dict(origin_checks=[compare_origins(pair, records_by_url) for pair in pairs],
+                status="distinct_publisher_origin_observations" if pairs else "insufficient_origin_observations",
                 term=term, observations=observed, candidate_pairs=pairs, overlapping_pairs=overlaps,
                 matching_origin_publisher_count=len({o["publisher"] for o in matches}),
                 publisher_independence_verified=False, semantic_agreement_evaluated=False, claim_proven=False)
+
+
+class _Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.canonical, self.links = [], set()
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        url = fields.get("href") or ""
+        if tag == "link" and "canonical" in (fields.get("rel") or "").lower().split():
+            self.canonical.append(url)
+        if tag == "a" and url:
+            self.links.add(url)
+
+
+def editorial_source(url, html, digest):
+    """只认回执对应的原站 HTML 和逐页匹配的编辑仓库，不请求页面中的链接。"""
+    if provenance.digest(html.encode()) != digest:
+        return None
+    py = re.fullmatch(r"https://docs\.python\.org/3/library/([\w.-]+)\.html", url)
+    mdn = re.fullmatch(r"https://developer\.mozilla\.org/en-US/docs/([A-Za-z0-9_/-]+)", url)
+    if py:
+        pattern = r"python/cpython/blob/(?:main|3\.\d+)/Doc/library/" + re.escape(py[1]) + r"\.rst"
+        repo = "python/cpython"
+    elif mdn:
+        pattern = "mdn/content/blob/main/files/en-us/" + re.escape(mdn[1].lower()) + "/index.md"
+        repo = "mdn/content"
+    else:
+        return None
+    links = _Links()
+    links.feed(html)
+    links.close()
+    if links.canonical != [url] or len(links.links) > 4096:
+        return None
+    sources = [x for x in links.links if re.fullmatch(
+        r"https://github\.com/" + pattern + r"(?:\?plain=1)?", x)]
+    if len(sources) != 1:
+        return None
+    # 只保留引用指纹，避免把未获准的外链或查询串交给模型和浏览器。
+    refs = set()
+    for link in links.links:
+        try:
+            target = urlsplit(urljoin(url, link))
+        except ValueError:
+            return None
+        if target.scheme in ("http", "https") and target.hostname:
+            refs.add(provenance.digest((target.hostname + target.path.rstrip("/").lower()).encode()))
+    refs.update("rfc"+n for n in re.findall(r"\brfc[\s-]*(\d+)\b", html, re.I))
+    return dict(url=url, digest=digest, repo=repo, source=sources[0], refs=sorted(refs))
+
+
+def compare_origins(pair, records):
+    """编辑出处与事实独立性分开报告，共用上游时保守降级。"""
+    result = dict(urls=pair, editorial_sources=[], status="unknown", factual_independence_verified=False)
+    a, b = (records.get(url) for url in pair)
+    if not a or not b or a["repo"] == b["repo"]:
+        return result
+    result["editorial_sources"] = [a["source"], b["source"]]
+    shared = set(a["refs"]) & set(b["refs"])
+    for url, other in zip(pair, (b, a)):
+        u = urlsplit(url)
+        if provenance.digest((u.hostname + u.path.rstrip("/").lower()).encode()) in other["refs"]:
+            return dict(result, status="cross_reference")
+    return dict(result, status="shared_upstream" if shared else "distinct_editorial_sources")

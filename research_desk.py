@@ -268,7 +268,9 @@ class ResearchDesk:
                     # 原子绑定实际服务器完成结果，不接收客户端证据或任意记录。
                     consent=ConfirmedRead(owner,owner,compare_key,key,url,job["term"],True)
                     summarize(owner,owner,compare_key,c["term"],[(consent,result)],lambda *_:True)
-                    c["records"].append((consent,deepcopy(result)))
+                    record = deepcopy(result)
+                    record["pages"][0]["editorial"] = parts.get("editorial")
+                    c["records"].append((consent,record))
                     c["pending"]=None
                 del self.jobs[key]
             return result
