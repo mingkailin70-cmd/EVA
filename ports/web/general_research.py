@@ -36,6 +36,7 @@ class SourceProposal:
     selected:tuple
     terms:tuple
     topic:str
+    visual:bool=False
 class NamesStage:
     """Thin outer host view of actual existing ToolRun, no model raw arguments/results."""
     def __init__(self,session,steps,kind):
@@ -123,16 +124,16 @@ class GeneralBingSession:
         if set(self.searches)!=set(self.queries):raise PermissionError("discovery_incomplete")
         with self.lock:
             return {"hits":[{k:v for k,v in x.items() if k!="provider_opaque"} for x in self.hits.values()],"search_receipts":deepcopy(self.searches),"parsed_candidates_by_query":deepcopy(self.parsed_by_query),"trust":"unverified_proxy","sources":[]}
-    def prepare_sources(self,owner,ids,terms,topic):
+    def prepare_sources(self,owner,ids,terms,topic,*,visual=False):
         self.guard()
         if owner!=self.owner or self.proposal is not None or set(self.searches)!=set(self.queries) or type(ids) not in (tuple,list) or not 1<=len(ids)<=2 or len(set(ids))!=len(ids):raise PermissionError("host_source_selection_required")
-        if type(terms) not in (tuple,list) or not 1<=len(terms)<=4 or any(type(t) is not str or not 1<=len(t.strip())<=60 or any(ord(c)<32 for c in t) for t in terms) or type(topic) is not str or not 1<=len(topic.strip())<=200:raise ValueError("bounded_topic_terms")
+        if type(visual) is not bool or type(terms) not in (tuple,list) or not 1<=len(terms)<=4 or any(type(t) is not str or not 1<=len(t.strip())<=60 or any(ord(c)<32 for c in t) for t in terms) or type(topic) is not str or not 1<=len(topic.strip())<=200:raise ValueError("bounded_topic_terms")
         with self.lock:
             self.guard()
             if any(i not in self.hits or not self.hits[i]["eligible"] for i in ids):raise PermissionError("source_not_observed_or_unapproved_host")
             if len({self.hits[i]["publisher"] for i in ids})!=len(ids):raise PermissionError("distinct_publishers_required")
             selected=tuple((i,self.hits[i]["url"],self.hits[i]["search_sha256"],self.hits[i]["query"],self.hits[i]["publisher"]) for i in ids)
-            self.proposal=SourceProposal(secrets.token_urlsafe(16),self.owner,self.session,self.task,selected,tuple(t.strip() for t in terms),topic.strip())
+            self.proposal=SourceProposal(secrets.token_urlsafe(16),self.owner,self.session,self.task,selected,tuple(t.strip() for t in terms),topic.strip(),visual)
             return self.proposal
     def confirm_sources(self,owner,exact_user_confirmed_proposal):
         self.guard()
@@ -154,8 +155,15 @@ class GeneralBingSession:
         if x["url"]!=url or x["page_id"]!=p["page_id"] or x["body_sha256"]!=r["digest"] or x.get("sources")!=[] or x.get("trust")!="unverified_proxy":raise ValueError("passage_scope")
         parts=x["passages"]
         if len(parts)>4 or any(not isinstance(z["text"],str) or not 0<len(z["text"])<=600 or digest(z["text"])!=z["sha256"] or not all(t.casefold() in z["text"].casefold() for t in self.proposal.terms) for z in parts):raise ValueError("passage_digest_or_terms")
+        visual=None
+        if not parts and self.proposal.visual:
+            visual=self.tool.observe_visual(self.owner,self.key,p["page_id"],self.proposal.terms,self.guard)
+            self.guard()
+            if visual["url"]!=url or visual["body_sha256"]!=r["digest"] or visual["sources"]!=[]:
+                raise ValueError("visual_observation_binding")
         with self.lock:
             self.guard();self.reads[url]={"url":url,"publisher":publisher,"query":q,"search_sha256":search_sha,"body_sha256":r["digest"],"receipt":deepcopy(r),"passages":deepcopy(parts),"trust":"unverified_proxy"};self.read_attempts[url]="complete"
+            if visual is not None:self.reads[url]["visual"]=visual
         return {"state":"body_observed","matching_passages":len(parts)}
     def _compare(self):
         self.guard()

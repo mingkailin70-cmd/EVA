@@ -294,6 +294,9 @@ class ResearchDesk:
             return self.prepare_url(owner,payload["url"],payload["term"],verify=action=="prepare_origin")
         fields = {"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
                   "office":{"nonce","application"}, "save":{"nonce","application"}}
+        if action=="select" and "visual" in payload:
+            if type(payload["visual"]) is not bool:raise ValueError()
+            fields["select"].add("visual")
         if not isinstance(action,str) or action not in fields or set(payload) != {"action","id"} | fields[action]:
             raise ValueError()
         key = payload["id"]
@@ -365,9 +368,9 @@ class ResearchDesk:
                 ids = payload["ids"]
                 if type(ids) is not list or not all(type(x) is str for x in ids):
                     raise ValueError()
-                proposal = scope.prepare_sources(owner,ids,[payload["term"]],query)
+                proposal = scope.prepare_sources(owner,ids,[payload["term"]],query,visual=payload.get("visual",False))
                 job["proposal"] = proposal
-                result = dict(nonce=proposal.nonce, urls=[s[1] for s in proposal.selected],term=proposal.terms[0])
+                result = dict(nonce=proposal.nonce, urls=[s[1] for s in proposal.selected],term=proposal.terms[0],visual=proposal.visual)
             else:
                 scope = job["scope"]
                 if payload["nonce"] != job["proposal"].nonce:
@@ -381,6 +384,8 @@ class ResearchDesk:
                                        search_sha256=o["search_sha256"], body_sha256=o["body_sha256"],
                                        excerpt_sha256=[p["sha256"] for p in o["passages"]]))
                     for o in review["observations"]])
+                for page,observed in zip(result["pages"],review["observations"]):
+                    if "visual" in observed:page["visual"]=observed["visual"]
                 draft = office_draft(query, result["pages"])
                 if draft:
                     if self.copy_dir:

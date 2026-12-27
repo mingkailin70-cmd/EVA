@@ -407,6 +407,7 @@ for(const app of ['Word','Excel']){
     next.textContent='预览搜索词';
     terms.hidden=cancel.hidden=true;
     term.value='';
+    $('desk-visual').checked=false;
   }
   cancel.onclick=()=>{
     const old=id;
@@ -430,6 +431,7 @@ for(const app of ['Word','Excel']){
       }
       body.ids=selected.map(n=>n.value);
       body.term=term.value.trim();
+      if($('desk-visual').checked)body.visual=true;
     }else body.nonce=nonce;
     next.disabled=query.disabled=true;
     status.textContent=action==='search'?'正在检索…':action==='read'?'正在读取已选原页…':'正在核对范围…';
@@ -484,6 +486,7 @@ for(const app of ['Word','Excel']){
         terms.hidden=true;
         nonce=r.nonce;
         status.textContent='只读取以下原页，查找「'+r.term+'」。';
+        if(r.visual)status.textContent+=' 若正文未命中，允许同页离线后台截图与本机OCR；不发新网络请求，不产生正文引用。';
         for(const url of r.urls) put(out,'p',url);
         next.textContent='确认读取';action='read';
       }else{
@@ -493,6 +496,12 @@ for(const app of ['Word','Excel']){
           offerVerification(out,page.url,term.value);
           if(!page.passages.length) put(out,'p','没有匹配的正文段落。');
           for(const text of page.passages) put(out,'blockquote',text);
+          if(page.visual){
+            const observation=page.visual;
+            put(out,'p','后台同页OCR辅助：'+(observation.state==='visual_observed'?'机器识别，未核实':observation.state==='visual_no_match'?'未匹配':'不可用')+'；不作为正文或可信引用。');
+            for(const line of observation.lines)put(out,'p',line.text);
+            if(observation.screenshot_sha256)put(out,'small','截图 SHA-256 '+observation.screenshot_sha256);
+          }
           if(page.evidence){
             const e=page.evidence;
             const info=put(out,'div','');

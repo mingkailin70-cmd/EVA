@@ -38,7 +38,7 @@ class WebTools:
             for k,j in list(self._sessions.items()):
                 if j['end']<=time.monotonic():del self._sessions[k]
             if len(self._sessions)>=16:raise ValueError("capacity")
-            self._sessions[key]={'owner':owner,'ticket':ticket.copy(),'route':web.network(),'end':time.monotonic()+60,'active':False,'busy':False,'queries':set(),'reads':0,'links':dict((secrets.token_urlsafe(12),x) for x in urls),'events':[],'origins':{},'pages':{}}
+            self._sessions[key]={'owner':owner,'ticket':ticket.copy(),'route':web.network(),'end':time.monotonic()+60,'active':False,'busy':False,'queries':set(),'reads':0,'links':dict((secrets.token_urlsafe(12),x) for x in urls),'events':[],'origins':{},'pages':{},'passage_misses':{},'visual_attempts':set()}
             self._sessions[key]['ticket']['queries']=list(queries)
             self._sessions[key]['ticket']['urls']=list(urls)
         return ticket
@@ -142,6 +142,44 @@ class WebTools:
                 if all(x.casefold() in piece.casefold() for x in terms):
                     hits.append({"text":piece,"sha256":provenance.digest(piece.encode())})
                 if len(hits)>=4:break
+            if hits:j["passage_misses"].pop(page_id,None)
+            else:j["passage_misses"][page_id]=tuple(terms)
             return self._finish(owner,key,j,g,{"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":e["trust"],"sources":[]})
         finally:
             with self._lock:j['busy']=False
+
+    def observe_visual(self,owner,key,page_id,terms,scope_guard):
+        """仅宿主明确授权同次原页且正文未命中时，离线截图+本机OCR。"""
+        import background_view,image_ocr,subprocess
+        j,g=self._begin(owner,key)
+        def guard():
+            g();scope_guard()
+        try:
+            guard()
+            if (page_id not in j["pages"] or j["passage_misses"].get(page_id)!=tuple(terms)
+                    or page_id in j["visual_attempts"]):
+                raise PermissionError("visual_scope_or_replay")
+            j["visual_attempts"].add(page_id)
+            url,html,e=j["pages"][page_id]
+            result=dict(url=url,body_sha256=e["digest"],channel="offline_background_ocr",
+                        state="visual_unavailable",trust="visual_unreviewed",lines=[],sources=[])
+            try:
+                png=background_view.screenshot(html)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                guard();return self._finish(owner,key,j,g,result)
+            guard()
+            try:
+                observed=image_ocr.capture(png)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                guard();return self._finish(owner,key,j,g,result)
+            guard()
+            # 显示机器辅助文字，不拼接、不生成正文引用、没有置信度。
+            normalize=lambda text:"".join(text.casefold().split())
+            lines=[dict(text=x["text"],box=x["box"]) for x in observed["lines"]
+                   if all(normalize(t) in normalize(x["text"]) for t in terms)][:8]
+            result.update(state="visual_observed" if lines else "visual_no_match",
+                          lines=lines,width=observed["width"],height=observed["height"],
+                          screenshot_sha256=provenance.digest(png),confidence_available=False)
+            return self._finish(owner,key,j,g,result)
+        finally:
+            with self._lock:j["busy"]=False

@@ -25,7 +25,8 @@
 <label>公开搜索词<input id="desk-query" maxlength="100" placeholder="例如 pathlib"></label>
 <p role="status" id="desk-status">预览不会发送查询。</p>
 <div id="desk-output"></div>
-<label id="desk-terms" hidden>正文关键词<input id="desk-term" maxlength="60"></label>
+<div id="desk-terms" hidden><label>正文关键词<input id="desk-term" maxlength="60"></label>
+<label><input id="desk-visual" type="checkbox"> 若所选原页正文未命中，允许离线后台截图与本机OCR（不联网，不作为引用）。</label></div>
 <button id="desk-next" type="button">预览搜索词</button>
 <button id="desk-cancel" type="button" class="quiet" hidden>取消</button>
 </details>
