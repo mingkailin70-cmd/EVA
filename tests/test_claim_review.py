@@ -21,7 +21,7 @@ class ClaimReview(TestCase):
             ("Python sample handles input.",["不足",None],"insufficient")]:
             b=self.fixture.record("https://developer.mozilla.org/b","b",text)
             summary=self.fixture.compare([self.a,b])
-            def infer(prompt,raw):
+            def infer(prompt,raw, *, label=label, text=text):
                 self.assertNotIn("https://",raw)
                 self.assertEqual(json.loads(raw)["groups"][1]["B1"],text)
                 return json.dumps([["支持","A1"],label])
@@ -34,7 +34,7 @@ class ClaimReview(TestCase):
         summary=self.fixture.compare([self.a,self.b])
         for item in [["支持","B1"],["支持","A2"],["不足","A1"],["支持","A1","fake"]]:
             with self.assertRaises(ValueError):
-                compare(summary,0,self.claim,lambda *_:json.dumps([item,["反对","B1"]]))
+                compare(summary,0,self.claim,lambda *_, item=item:json.dumps([item,["反对","B1"]]))
         summary["observations"][0]["excerpts"][0]="fake"
         with self.assertRaises(PermissionError):
             compare(summary,0,self.claim,lambda *_:self.fail())
@@ -63,7 +63,7 @@ class ClaimReview(TestCase):
             key=desk.compare_start("alice","Python")["id"]
             scope=desk.compares[key]
             rows=scope["records"]=[(replace(c,session="alice",task=key),r) for c,r in (self.a,self.b)]
-            def change():
+            def change(*, rows=rows, desk=desk, stage=stage):
                 with desk.lock:
                     if stage=="direct":
                         rows.append(rows[0])
@@ -82,7 +82,7 @@ class ClaimReview(TestCase):
             payload=dict(action="compare_claim",id=key,review=ticket["review"],pair=0,claim=self.claim)
             if stage=="before":
                 change()
-            def infer(*args):
+            def infer(*args, stage=stage, change=change):
                 self.assertEqual(stage,"during")
                 change()
                 return json.dumps([["支持","A1"],["反对","B1"]])
@@ -97,7 +97,7 @@ class ClaimReview(TestCase):
         self.assertEqual(compare(summary,0,self.claim,lambda *_:block)["verdict"],"conflict")
         for unsafe in (block+" extra",block+block,block.replace("A1","B1")):
             with self.assertRaises(ValueError):
-                compare(summary,0,self.claim,lambda *_:unsafe)
+                compare(summary,0,self.claim,lambda *_, unsafe=unsafe:unsafe)
 
     def test_shared_upstream_does_not_verify_facts(self):
         summary=self.fixture.compare([self.a,self.b])

@@ -85,7 +85,7 @@ class BaiduFallbackTests(TestCase):
             with self.subTest(markup=markup):
                 self.setUp()
                 p=prepare(self.s,"alice","测试")
-                def challenged(url,route,guard,events):
+                def challenged(url,route,guard,events, *, markup=markup):
                     self.fake_fetch(url,route,guard,events)
                     return markup+'<h3><a href="https://docs.python.org/3/">Valid-looking candidate</a></h3>'
                 with patch("public_web.fetch",side_effect=challenged) as fetch:

@@ -103,7 +103,7 @@ class KnowledgeStageTest(unittest.TestCase):
         sent=[]
         for mode in ('switch','regrant','valid'):
             rid=self.prepare()
-            def deliver(raw,code,first):
+            def deliver(raw,code,first, *, mode=mode):
                 if mode=='switch':
                     other.select('alice',b)
                     other.select('alice',a)

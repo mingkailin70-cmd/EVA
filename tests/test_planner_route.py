@@ -90,5 +90,5 @@ class Routing(unittest.TestCase):
         frame = {"completed":["web.search"], "available":["desktop.inspect","web.read"]}
         for invalid in (", web.read", "web.search", "web.read()", "web.read, desktop.inspect"):
             with self.subTest(reply=invalid):
-                self.assertEqual(choose(frame, lambda _: invalid), ("desktop.inspect","fallback"))
+                self.assertEqual(choose(frame, lambda _, invalid=invalid: invalid), ("desktop.inspect","fallback"))
         self.assertEqual(choose(frame, lambda _: "web.read"), ("web.read","model"))

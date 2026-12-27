@@ -20,7 +20,7 @@ class OutlineTests(unittest.TestCase):
         for reply in (["plan.review"]*2, ["desktop.write"], [{"name":"web.search"}],
                       {"steps":["plan.review"],"approved":True}, ["web.search","plan.write"]):
             with self.subTest(reply=reply), self.assertRaises(ValueError):
-                outline({"question":"复盘"}, lambda *_:json.dumps(reply))
+                outline({"question":"复盘"}, lambda *_, reply=reply:json.dumps(reply))
 
     def test_reject_client_grants_before_inference(self):
         for data in ({"question":"查网页","approved":True},{"question":""},{"question":"x"*361}):
@@ -35,7 +35,7 @@ class OutlineTests(unittest.TestCase):
         self.assertEqual(outline(data, infer)["steps"], list(TOOLS[:0:-1]))
         for reply in [TOOLS, TOOLS[1:2], [], [TOOLS[0],TOOLS[2]], [TOOLS[1]]*2]:
             with self.assertRaises(ValueError):
-                outline(data, lambda *_:json.dumps(reply))
+                outline(data, lambda *_, reply=reply:json.dumps(reply))
 
     def test_reject_result_payloads(self):
         for row in [dict(state="ok",count=3,text="private"),dict(state="failed",count=1),
@@ -49,4 +49,4 @@ class OutlineTests(unittest.TestCase):
         self.assertEqual(outline(data, lambda *_:answer)["steps"], list(TOOLS[:0:-1]))
         for bad in (answer+" run", answer+answer, answer.replace("plan.review","web.search")):
             with self.assertRaises(ValueError):
-                outline(data, lambda *_:bad)
+                outline(data, lambda *_, bad=bad:bad)

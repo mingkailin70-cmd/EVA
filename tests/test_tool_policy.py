@@ -48,7 +48,7 @@ class Policy(unittest.TestCase):
                 return '["tasks.list"]'
             self.assertFalse(w.run(server.connect,'a',q,cancel,stop=stop)['tools'])
             for raw in ('["tasks.list"]','["tasks.preview_reschedule"]','["memory.recall"]','[]'):
-                self.assertEqual(w.run(server.connect,'a',q,lambda *_:raw)['state'],'incomplete')
+                self.assertEqual(w.run(server.connect,'a',q,lambda *_, raw=raw:raw)['state'],'incomplete')
             self.assertFalse(w.run(server.connect,'a','明天15点后的待办',plan)['tools'])
 
     def test_restart_and_expiry(self):

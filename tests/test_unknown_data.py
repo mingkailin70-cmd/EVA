@@ -87,7 +87,7 @@ class DataTests(TestCase):
             for status,typ,disposition in [(302,"text/csv",""),(200,"text/html",""),(200,"application/octet-stream",""),
                                           (200,"text/csv","attachment")]:
                 r.status=status;r.headers.get_content_type.return_value=typ
-                r.getheader.side_effect=lambda name,default:disposition if name=="Content-Disposition" else default
+                r.getheader.side_effect=lambda name,default,disposition=disposition:disposition if name=="Content-Disposition" else default
                 with self.assertRaises(OSError):origin._read(URL,(123,),lambda:None,explicit_host=HOST)
             self.assertEqual(r.read1.call_count,2)
 

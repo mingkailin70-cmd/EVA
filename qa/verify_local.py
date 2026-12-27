@@ -37,7 +37,7 @@ check('corrected goal','读英语' in w.run(s.connect,'a','学习目标')['text'
 check('permission',w.run(s.connect,'b','学习目标')['state']=='incomplete')
 check('planner',w.run(s.connect,'a','请帮我看看',lambda _,frame:'[]' if json.loads(frame)['observations'] else '["today.brief","goals.progress"]')['tools']==['today.brief','goals.progress'])
 for answer in ('["shell.run"]','["today.brief","today.brief"]','["memory.goals"]','not json'):
- check('refused '+answer,w.run(s.connect,'b','请帮我看看',lambda *_:answer)['state']=='incomplete')
+ check('refused '+answer,w.run(s.connect,'b','请帮我看看',lambda *_, answer=answer:answer)['state']=='incomplete')
 check('explicit read only',w.run(s.connect,'a','删除目标进度')['state']=='incomplete')
 with closing(s.connect()) as db,db:
  db.execute("delete from memory_access")

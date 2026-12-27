@@ -127,6 +127,6 @@ class ConfirmationTests(unittest.TestCase):
             source.write_bytes(b"item,1")
             for value in ("no", 1, None):
                 result = register_chosen_csv(factory, "alice", "sample", d,
-                    choose=lambda _: source, confirm=lambda *_: value)
+                    choose=lambda _: source, confirm=lambda *_, value=value: value)
                 self.assertIsNone(result)
         factory.assert_not_called()

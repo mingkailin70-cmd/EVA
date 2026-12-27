@@ -66,8 +66,13 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
     assert not errors
     assert not stale, 'previous project excerpt remains visible after confirmed selection'
     def select(id):
+     # 等登记请求及界面更新完毕，防止旧状态文本提前满足断言。
+     expect(page.locator('#project-select')).to_be_enabled()
      page.select_option('#project-picker',id)
-     page.click('#project-select')
+     with page.expect_response(lambda r:r.url.endswith('/api/projects') and r.request.post_data_json.get('action')=='select') as selected:
+      page.click('#project-select')
+     assert selected.value.status==200
+     expect(page.locator('#project-select')).to_be_enabled()
      expect(page.locator('#project-registry-status')).to_contain_text('synthetic' if id==project else 'second')
     def preview():
      page.fill('#outline-question','搜项目并复盘')
@@ -77,7 +82,9 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
     # 在切换请求到达后端前创建任务，覆盖成功、拒绝、提交后丢响应三条路径。
     for mode in ('reject','lost','success'):
      select(project)
-     def switch(route):
+     # 每轮单独保存票据，迟到的浏览器回调不能改写下一轮。
+     held=[]
+     def switch(route, *, mode=mode, held=held):
       if route.request.post_data_json.get('action')!='select':
        route.continue_()
        return
@@ -103,7 +110,6 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
        route.abort()
       else:
        route.continue_()
-     held=[]
      page.route('**/api/projects',switch)
      page.select_option('#project-picker',project2)
      with page.expect_response(lambda r:r.url.endswith('/research-desk') and r.request.post_data_json.get('action')=='cancel') as cancelled:
