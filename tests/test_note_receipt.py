@@ -35,11 +35,11 @@ class NoteReceiptTests(unittest.TestCase):
         with patch.object(n,"_notepad",return_value=("notepad.exe",124)),patch.object(n,"_write") as write:
             self.assertRaises(ValueError,n.undo,"alice","new-receipt");write.assert_not_called()
     def test_synthetic_deliver_receipt_generated_after_readback(self):
-        with patch.object(n.tempfile,"gettempdir",return_value=self.tmp.name),patch.object(n,"_windows",side_effect=[{},{101:202}]),patch.object(n,"_text",side_effect=lambda *a:next(Path(self.tmp.name).glob("EVA-*.txt")).stem),patch.object(n,"_editor",return_value=303),patch.object(n,"_notepad",return_value=("notepad.exe",123)),patch.object(n.subprocess,"Popen") as launch,patch.object(n,"_write") as write:
+        with patch.object(n.tempfile,"gettempdir",return_value=self.tmp.name),patch.object(n,"_windows",side_effect=[{},{101:202}]),patch.object(n,"_text",side_effect=lambda *a:Path(launch.call_args.args[0][1]).stem),patch.object(n,"_editor",return_value=303),patch.object(n,"_notepad",return_value=("notepad.exe",123)),patch.object(n.subprocess,"Popen") as launch,patch.object(n,"_write") as write:
             result=n.deliver("alice",self.text)
             self.assertEqual(result["state"],"read_back");self.assertEqual(result["value_sha256"],self.digest)
             self.assertEqual(n._pending["alice"][4],result["receipt"])
             self.assertEqual(n._pending["alice"][1][-1],("notepad.exe",123));launch.assert_called_once();write.assert_called_once()
         n._pending.clear()
-        with patch.object(n.tempfile,"gettempdir",return_value=self.tmp.name),patch.object(n,"_windows",side_effect=[{},{101:202}]),patch.object(n,"_text",side_effect=lambda *a:sorted(Path(self.tmp.name).glob("EVA-*.txt"),key=lambda x:x.stat().st_mtime_ns)[-1].stem),patch.object(n,"_editor",return_value=303),patch.object(n,"_notepad",return_value=("notepad.exe",123)),patch.object(n.subprocess,"Popen"),patch.object(n,"_write",side_effect=OSError("read-back failed")):
+        with patch.object(n.tempfile,"gettempdir",return_value=self.tmp.name),patch.object(n,"_windows",side_effect=[{},{101:202}]),patch.object(n,"_text",side_effect=lambda *a:Path(launch.call_args.args[0][1]).stem),patch.object(n,"_editor",return_value=303),patch.object(n,"_notepad",return_value=("notepad.exe",123)),patch.object(n.subprocess,"Popen") as launch,patch.object(n,"_write",side_effect=OSError("read-back failed")):
             self.assertRaises(OSError,n.deliver,"alice",self.text);self.assertNotIn("alice",n._pending)

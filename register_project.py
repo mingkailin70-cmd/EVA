@@ -10,6 +10,8 @@ def main():
  p.add_argument('--session',required=True,help='从当前对话工作台取得的登记会话码')
  p.add_argument('--name',required=True)
  p.add_argument('--ocr-image',help='单张明确批准的非敏感PNG文件名（不自动扫描其他图片）')
+ p.add_argument('--csv-file',help='明确批准一个 UTF-8 CSV 文件')
+ p.add_argument('--csv-sha256',help='原始 CSV 文件 SHA-256')
  p.add_argument('--xlsx-file',help='明确批准一个静态 XLSX 文件名，不自动扫描表格')
  p.add_argument('--pptx-file',help='仅批准一个 PPTX 文件名')
  p.add_argument('--pptx-slide',type=int,help='原始页序号（从 1 开始，隐藏页计入序号但不可选）')
@@ -19,6 +21,11 @@ def main():
  p.add_argument('--pdf-pages',help='明确授权页范围，例如 2 或 1-3；最多3页')
  g=p.add_mutually_exclusive_group(required=True);g.add_argument('--directory');g.add_argument('--choose',action='store_true')
  args=p.parse_args()
+ csv_grant=None
+ if args.csv_file is not None or args.csv_sha256 is not None:
+  from project_csv import grant_ok
+  csv_grant={"name":args.csv_file,"sha256":args.csv_sha256}
+  if not grant_ok(csv_grant):p.error("CSV 需同时提供文件名和原始 SHA-256")
  pptx_grant=None
  provided=[args.pptx_file is not None,args.pptx_slide is not None,args.pptx_sha256 is not None]
  if any(provided):
@@ -65,13 +72,18 @@ def main():
   confirm=xlsx_grant['name']+':'+xlsx_grant['sheet']
   print('仅索引明确批准的可见工作表字面值；跳过公式及错误缓存，数值保持存储原值，不读取其他工作表正文。')
   if input('再次输入文件名:工作表名确认 XLSX：').strip()!=confirm:print('未批准表格范围，不登记。');return
+ if csv_grant:
+  confirm=f"{args.csv_file}:{args.csv_sha256}"
+  print("只读取指定 UTF-8 CSV 的字面值，保留物理行列位置；不执行公式，不自动导出；文件变化需重新明确批准。")
+  if input("再次输入 文件名:SHA-256 确认：").strip()!=confirm:
+   print("未批准 CSV 范围，未登记。");return
  if pptx_grant:
   confirm=f"{args.pptx_file}:{args.pptx_slide}:{args.pptx_sha256}"
   print("只索引这页普通文本框的静态文字，不解析备注、图片或表格，不判断实际渲染可见性。文件变化须重新批准。")
   print(confirm)
   if input("再次输入 文件名:页码:SHA-256 确认：").strip()!=confirm:
    print("未批准幻灯片范围，不登记。");return
- try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant)
+ try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant,csv_grant=csv_grant)
  except Refused as e:
   print('登记拒绝，未建立该项目索引：'+str(e));raise SystemExit(2) from None
  print('已登记项目：'+key+'。返回工作台刷新已登记项目。')

@@ -141,6 +141,14 @@ def passages(project,generation,pin):
     result=[]
     for name,x in sorted(pin.sources.items()):
         fid=sha((project+"\0"+name).encode())[:24]
+        if 'csv' in x:
+            for cell in x['csv']:
+                quote=cell['quote'];row=cell['row'];col=cell['column']
+                ref=sha("\0".join((project,generation,fid,x['instance'],x['sha256'],'csv_cell',str(row),str(col),quote)).encode())
+                result.append(dict(ref=ref,file=name,file_id=fid,content_sha256=x['sha256'],locator='csv_cell',
+                    row=row,column=col,valueType='literal_text',number=row,start=1,end=len(quote),quote=quote))
+                if len(result)>MAX_PASSAGES:raise ParseRefused("project_passage_bound")
+            continue
         if 'xlsx' in x:
             sheet=x['xlsx']['sheet']
             for cell in x['xlsx']['cells']:

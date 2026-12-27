@@ -810,7 +810,7 @@ for(const app of ['Word','Excel']){
           if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
           for(const item of data.items){
-            const where=item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell:
+            const where=item.locator==='csv_cell'?'CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell:
               item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 '+item.number:
               item.locator==='ocr_line'?'OCR 行 '+item.number:
               /^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段 '+item.number:
