@@ -84,6 +84,13 @@ class GoalHost:
                 return (tuple(row) if use_experience else row[0]) if row else None
             return 1 if db.execute("SELECT 1 FROM memory_access WHERE session=?",(owner,)).fetchone() else None
 
+    def knowledge_stamp(self,owner,project):
+        with closing(self.connect()) as db:
+            grant=db.execute("""SELECT coalesce((SELECT rev FROM memory_acl_epoch WHERE session=?),0)
+                WHERE EXISTS(SELECT 1 FROM memory_access WHERE session=?)""",(owner,owner)).fetchone()
+        if not grant or project.owner!=owner:raise Denied()
+        return grant[0],project.knowledge_version()
+
     def check(self,key,phase):
         r=self.rows.get(key)
         if key[0] in self.access_pending or not r or r[0]!=phase or self.clock()>=r[1] :
@@ -95,6 +102,8 @@ class GoalHost:
                 except PermissionError:raise Denied() from None
         rev=self.version(key[0],r[3].goal in pp.REVIEW_GOALS,
                          r[3].goal==pp.PERSONAL_REVIEW_GOAL,r[3].use_experience)
+        if r[3].goal==pp.KB_GOAL and self.fence_connect:
+            if self.knowledge_stamp(key[0],r[3].project)!=r[4]:raise Denied()
         if r[3].use_experience and (rev is None or rev[-1]!=r[4]):raise Denied()
         if rev is None or (phase=="active" and rev!=r[2]) or self.clock()>=r[1]:
             raise Denied()
@@ -129,7 +138,10 @@ class GoalHost:
             bound=replace(b,goal=goal,question=question,scope=scope,use_experience=use_experience)
             version=self.version(owner,review,personal,use_experience)
             if version is None:raise Denied()
-            self.rows[owner,rid]=["ready",now+60,None,bound,version[-1] if use_experience else None]
+            scope_version=version[-1] if use_experience else None
+            if kb and self.fence_connect:
+                scope_version=self.knowledge_stamp(owner,b.project)
+            self.rows[owner,rid]=["ready",now+60,None,bound,scope_version]
             note=(question+"；仅本次读取登记项目 "+b.project.name+" 与北京时间 "+scope+" 的本机提醒。"+
                   ("并读取与本目标相关、已由本人确认的长期记忆（最多3条），最多5个只读工具；" if personal else "最多4个只读工具；")+
                   "不外发、不写入。" if review
@@ -195,7 +207,15 @@ class GoalHost:
             def commit_first(send_one):
                 # 不反向调用核心；锁内只允许一次非阻塞、单字节的内核发送。
                 with self.lock, (b.commit_guard() if project else nullcontext()):
-                    if b.goal in pp.REVIEW_GOALS:
+                    if b.goal==pp.KB_GOAL and self.fence_connect:
+                        # 最后复核与首字节提交间不能再切换项目或重授权限。
+                        with closing(sqlite3.connect(b.project.store.path,timeout=0)) as registry, closing(self.fence_connect()) as db:
+                            try:
+                                registry.execute("BEGIN IMMEDIATE")
+                                db.execute("BEGIN IMMEDIATE")
+                                self._send_current(key,send_one)
+                            except sqlite3.Error:raise Denied() from None
+                    elif b.goal in pp.REVIEW_GOALS:
                         # Nonwaiting SQLite reservation closes the schedule-version/send gap.
                         # No rows are written. If an unrelated writer is active, reject rather than wait.
                         db=self.fence_connect()

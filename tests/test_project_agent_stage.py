@@ -89,3 +89,33 @@ class KnowledgeStageTest(unittest.TestCase):
             first(lambda: self.fail("stale data emitted"))
         with self.assertRaises(Denied):
             confirm_knowledge(self.host, "alice", rid, 20, self.dispatch, changed)
+
+    def test_delivery_rechecks_registry_and_regrant(self):
+        self.host.fence_connect=self.connect
+        with closing(self.connect()) as db,db:
+            db.executescript("CREATE TABLE memory_acl_epoch(session TEXT PRIMARY KEY,rev INTEGER); INSERT INTO memory_acl_epoch VALUES('alice',1);")
+        other=LocalProjects(self.store.path)
+        a=other.selected('alice')
+        folder=self.root/'second'
+        folder.mkdir()
+        (folder/'b.txt').write_text('other',encoding='utf8')
+        b=other.register('alice','second',str(folder))
+        sent=[]
+        for mode in ('switch','regrant','valid'):
+            rid=self.prepare()
+            def deliver(raw,code,first):
+                if mode=='switch':
+                    other.select('alice',b)
+                    other.select('alice',a)
+                elif mode=='regrant':
+                    with closing(self.connect()) as db,db:
+                        db.execute("DELETE FROM memory_access WHERE session='alice'")
+                        db.execute("INSERT INTO memory_access VALUES('alice')")
+                        db.execute("UPDATE memory_acl_epoch SET rev=rev+2 WHERE session='alice'")
+                first(lambda:sent.append(mode) or 1)
+            if mode=='valid':
+                confirm_knowledge(self.host,'alice',rid,20,self.dispatch,deliver)
+            else:
+                with self.assertRaises(Denied):
+                    confirm_knowledge(self.host,'alice',rid,20,self.dispatch,deliver)
+        self.assertEqual(sent,['valid'])

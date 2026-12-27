@@ -199,7 +199,16 @@ class RegisteredProject:
   self.store,self.owner,self.key,self.name,self.generation=store,owner,row["id"],row["name"],row["gen"]
   self.lock=threading.RLock();self.closed=False;self.ticket=Ticket(time.monotonic()+ttl)
   self.files=StoreFiles(self);self.rows=None;self.excluded=0;self.kb_rows=None
+  self.kb_observer=None
   self.timer=threading.Timer(ttl,self.close);self.timer.daemon=True;self.timer.start()
+ def knowledge_version(self):
+  # 同一只读连接观察登记库提交。任何登记变化都保守要求重新授权。
+  with self.lock,self.store.lock:
+   if self.closed:raise PermissionError()
+   if self.kb_observer is None:
+    uri=self.store.path.resolve().as_uri()+"?mode=ro"
+    self.kb_observer=sqlite3.connect(uri,uri=True,timeout=0,check_same_thread=False)
+   return self.kb_observer.execute("PRAGMA data_version").fetchone()[0]
  def guard(self,t):
   if not self.files.catalog(t):raise Refused("project_not_current")
  def ensure_source(self,t):
@@ -259,5 +268,6 @@ class RegisteredProject:
   with self.lock,self.store.lock:
    if self.closed:return
    self.closed=True;self.timer.cancel()
+   if self.kb_observer is not None:self.kb_observer.close()
    if self.files.pin:self.files.pin.close()
 
