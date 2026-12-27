@@ -1,8 +1,19 @@
 """Browser confirmation and separately explicit native foreground gesture."""
 from threading import RLock
+from dataclasses import dataclass
 import time
 from .selected_host import SelectedDesktop
+from .desktop_port import VerifyRequired
 from host_run import HostRun
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class LocalWriteConsent:
+    # Never serialized by the browser or sent to the model.
+    old: str
+    new: str
+    commit: object
+    valid: object
 
 
 class NativePreviewHandoff:
@@ -18,6 +29,8 @@ class NativePreviewHandoff:
         self.claimed = False
         self.selection = None
         self.review = None
+        self.offer = None
+        self.writes = 0
 
     def _check(self, binding):
         if tuple(binding) != self.binding or time.monotonic() >= self.end or self.current(*self.binding) is not True:
@@ -32,7 +45,7 @@ class NativePreviewHandoff:
             self.state = 'await_native'
             return {'state': self.state, 'writes': 0}
 
-    def native_preview(self, binding, selection):
+    def native_preview(self, binding, selection, *, allow_write=False):
         # 仅可信本机控制器响应用户显式前台手势，不能作为 HTTP 入参。
         with self.lock:
             self._check(binding)
@@ -60,9 +73,27 @@ class NativePreviewHandoff:
                 if review.get('writes') != 0 or review.get('state') != 'await_user_confirmation':
                     raise PermissionError('unexpected_preview')
                 review = {k: review[k] for k in ('state','writes','changed') if k in review}
+                spec = None
+                if allow_write and review.get('changed') is True:
+                    preview = selection.port.preview_for_host()
+                    if preview is None or type(preview.old) is not str or type(preview.new) is not str:
+                        raise PermissionError('native_preview_unavailable')
+                    spec = (dict(selection.identity), selection.pin, selection.port.root,
+                            selection.port.target, preview.old, preview.new)
             with self.lock:
                 guard()
                 self.review = review
+                if spec is not None:
+                    # Close preview port before the local user returns to review. Freshly bind at commit.
+                    def valid():
+                        with self.lock:
+                            self._check(binding)
+                            if self.state != 'await_local_write' or self.offer is not offer:
+                                raise PermissionError('native_write_expired')
+                    offer = LocalWriteConsent(spec[4], spec[5], lambda: self._native_write(binding, offer, spec), valid)
+                    self.offer = offer
+                    self.state = 'await_local_write'
+                    return offer
                 self.state = 'complete'
         except BaseException:
             with self.lock:
@@ -71,11 +102,73 @@ class NativePreviewHandoff:
             raise
         finally:
             selection.close()
+            with self.lock:
+                if self.selection is selection:self.selection = None
+
+    def _native_write(self, binding, offer, spec):
+        # Only the local controller receives this one-shot object. No HTTP action can commit.
+        identity, pin, root, target, old, new = spec
+        with self.lock:
+            self._check(binding)
+            if self.state != 'await_local_write' or self.offer is not offer:
+                raise PermissionError('native_write_expired')
+            self.offer = None
+            self.state = 'checking_write'
+        selection = None
+        try:
+            selection = SelectedDesktop(*binding, self.current, identity['hwnd'], pin)
+            with self.lock:
+                self._check(binding)
+                if self.state != 'checking_write':
+                    raise PermissionError('native_write_cancelled')
+                self.selection = selection
+            selection.guard()
+            if selection.identity != identity or selection.port.root != root:
+                raise PermissionError('native_target_changed')
+            selection.select(target, new, owned_draft=True)
+            observed = selection.port.read()
+            if observed.get('text') != old:
+                raise PermissionError('native_value_changed')
+            selection.port.preview(observed)
+            fresh = selection.port.preview_for_host()
+            if fresh is None or fresh.old != old or fresh.new != new:
+                raise PermissionError('native_value_changed')
+            with self.lock:
+                self._check(binding)
+                if self.state != 'checking_write':
+                    raise PermissionError('native_write_cancelled')
+                self.state = 'writing'
+                self.writes = None  # Once submitted, cancellation may not retract a mutation.
+            selection.guard()
+            result = selection.port.confirm(fresh)
+            if result.get('writes') != 1 or result.get('text') != new or result.get('state') != 'read_back':
+                raise VerifyRequired('native_write_readback_uncertain')
+            with self.lock:
+                self._check(binding)
+                if self.state != 'writing':
+                    raise VerifyRequired('native_write_cancelled_after_submit')
+                self.state = 'read_back'
+                self.writes = 1
+                self.review = {'state':'read_back','writes':1}
+            return {'state':'read_back','writes':1}
+        except BaseException:
+            with self.lock:
+                if self.state == 'writing' or self.writes is None:
+                    self.state = 'write_uncertain'
+                elif self.state != 'cancelled':
+                    self.state = 'failed'
+                self.review = None
+            raise
+        finally:
+            if selection is not None:
+                selection.close()
+                with self.lock:
+                    if self.selection is selection:self.selection = None
 
     def status(self, binding):
         with self.lock:
             self._check(binding)
-            return {'state': self.state, 'writes': 0, 'review': self.review}
+            return {'state': self.state, 'writes': self.writes, 'review': self.review}
 
     def cancel(self, binding):
         with self.lock:
@@ -83,6 +176,9 @@ class NativePreviewHandoff:
                 raise PermissionError('handoff_scope_changed')
             selection = self.selection
             self.review = None
+            self.offer = None
             self.state = 'cancelled'
+            writes = self.writes
         if selection:
             selection.cancel()
+        return {'state':'cancelled','writes':writes}

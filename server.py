@@ -468,7 +468,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reminders":
             return self.output({"reminders": reminders.pending(connect)})
         if self.path == "/api/agent/combined":
-            return self.output({"desktopPreview": workbench.desktop is not None, "nativePreview": native_previews is not None})
+            return self.output({"desktopPreview": workbench.desktop is not None, "nativePreview": native_previews is not None,
+                                "nativeWrite": native_previews is not None and native_previews.allow_write})
         if self.path == "/api/health":
             return self.output({"version":"1.16-local","semantic":life.semantic_local.status,"generation":GENERATION.status(),"modelMode":"on-demand" if DEMAND is not None else "warm","models":{"deep":{"name":NAME,"ready":engine.ready(),"status":"exited" if engine.status == "ready" and not engine.ready() else engine.status}}})
         return self.output({"error":"页面不存在"}, 404)
@@ -1254,8 +1255,9 @@ def _run_service():
         file_picker = NativeFilePicker()
         from ports.web.unknown_native import NativeUnknownPicker
         unknown_native=NativeUnknownPicker()
-        picker = start_picker(file_picker=file_picker,url_picker=unknown_native)
-        native_previews = PreviewRegistry(picker)
+        native_write = os.environ.get("EVA_NATIVE_WRITE") == "1"
+        picker = start_picker(file_picker=file_picker,url_picker=unknown_native,allow_write=native_write)
+        native_previews = PreviewRegistry(picker,allow_write=native_write)
         file_copies = FileCopyRegistry(file_picker, PROJECTS, acl)
     initialize()
     with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as server:

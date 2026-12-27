@@ -280,6 +280,10 @@ for(const app of ['Word','Excel']){
   fetch(endpoint,{redirect:'error',cache:'no-store'}).then(r=>r.json()).then(cap=>{
     $('combined-test').hidden=cap.desktopPreview!==true;
     $('native-panel').hidden=cap.nativePreview!==true;
+    if(cap.nativeWrite===true){
+      $('native-heading').textContent='本机窗口预览与明确写入';
+      $('native-description').textContent='仅限本机选择自有草稿控件，网页只发起预览。写入必须在本机授权窗核对旧值和新值，再明确确认一次并切回原目标；网页不能授权写入。';
+    }
   }).catch(()=>{});
   const start=$('combined-start'), cancel=$('combined-cancel');
   const status=$('combined-state'), result=$('combined-result');
@@ -514,7 +518,7 @@ for(const app of ['Word','Excel']){
 {
   const start=$('native-start'), cancel=$('native-cancel'), status=$('native-state');
   const send=body=>post('/api/agent/native-preview',body);
-  let task=null;
+  let task=null, generation=0;
   function finish(message){
     const id=task;
     task=null;
@@ -523,12 +527,38 @@ for(const app of ['Word','Excel']){
     status.textContent=message;
     if(id)send({action:'cancel',id}).catch(()=>{});
   }
-  cancel.onclick=()=>finish('已取消，未写入。');
+  cancel.onclick=async()=>{
+    const id=task;
+    if(!id)return;
+    task=null;cancel.hidden=true;start.disabled=true;
+    status.textContent='正在撤回，若已提交写入请自行核对。';
+    try{
+      const r=await send({action:'cancel',id});
+      if(r.state!=='cancelled')throw Error();
+      status.textContent=r.writes===0?'已撤回，未写入。':'请求已撤回；已提交的变更无法撤回，请核对目标。';
+    }catch{status.textContent='撤回结果未知，请核对目标。';}
+    finally{start.disabled=false;}
+  };
+  window.addEventListener('storage',e=>{if(e.key&&e.key!=='eva.activeSession')return;
+    generation++;
+    if(task)cancel.onclick();});
+  window.addEventListener('pagehide',()=>{
+    generation++;
+    const id=task;task=null;start.disabled=false;cancel.hidden=true;
+    if(id)fetch('/api/agent/native-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,action:'cancel',id}),keepalive:true,redirect:'error'}).catch(()=>{});
+  });
   start.onclick=async()=>{
     start.disabled=true;
+    const rev=++generation;
     let id;
     try{
       const grant=await send({action:'confirm'});
+      // 申请返回前可能已经切换会话，迟到的授权只能撤销。
+      if(rev!==generation){
+        if(grant.id)send({action:'cancel',id:grant.id}).catch(()=>{});
+        if(!task)finish('会话已变化，原申请已失效。');
+        return;
+      }
       if(grant.state!=='await_native'||!grant.id)return finish(grant.error||'授权未完成。');
       id=task=grant.id;
       cancel.hidden=false;
@@ -540,10 +570,14 @@ for(const app of ['Word','Excel']){
         if(task!==id)return;
         if(result.state==='complete' && result.review?.writes===0)
           return finish(result.review.changed?'已预览差异，未写入。':'内容一致，未写入。');
-        if(!['await_native','running'].includes(result.state))
-          return finish('窗口预览失败或已失效，未写入。');
+        if(result.state==='read_back'&&result.writes===1)return finish('本机明确确认后已写入一次并读回核对。');
+        if(result.state==='write_uncertain')return finish('写入结果未知，请核对目标；不会自动重试。');
+        if(result.state==='await_local_write')status.textContent='已预览，等待本机明确确认；网页不能写入。';
+        if(['checking_write','writing'].includes(result.state))status.textContent='本机已确认，正在核对并写回；请勿切换目标。';
+        if(!['await_native','running','await_local_write','checking_write','writing'].includes(result.state))
+          return finish(result.writes===0?'窗口授权失败或已失效，未写入。':'结果未知，请核对目标；不会自动重试。');
       }
-    }catch{if(!id||task===id)finish('预览状态不可用，不会自动重试。');}
+    }catch{if((!id&&!task)||task===id)finish('状态不可用，请自行核对目标，不会自动重试。');}
   };
 }
 

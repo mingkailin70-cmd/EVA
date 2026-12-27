@@ -7,8 +7,9 @@ from .selected_host import SelectedDesktop
 
 
 class PreviewRegistry:
-    def __init__(self, picker):
+    def __init__(self, picker, *, allow_write=False):
         self.picker = picker
+        self.allow_write = allow_write is True
         self.jobs = {}
         self.lock = threading.Lock()
 
@@ -48,8 +49,7 @@ class PreviewRegistry:
         if not job or job.binding != (session,session,task):
             raise PermissionError()
         if data["action"]=="cancel":
-            self._remove(job)
-            return dict(state="cancelled",writes=0)
+            return self._remove(job) or dict(state="cancelled",writes=None)
         return job.status(job.binding)
 
     def _remove(self, job):
@@ -59,8 +59,9 @@ class PreviewRegistry:
                 return
         if hasattr(job, "timer"):
             job.timer.cancel()
-        job.cancel(job.binding)
+        result = job.cancel(job.binding)
         self.picker.discard(task)
+        return result
 
     def _selected(self, job, hwnd, pin, control, proposal, expected_identity=None):
         # 选择器只交接显式授权的自有草稿目标；任何失败都消费此次选择。
@@ -75,7 +76,7 @@ class PreviewRegistry:
             if expected_identity is not None and selection.identity != expected_identity:
                 raise PermissionError("foreground_identity_changed")
             selection.select(control, proposal, owned_draft=True)
-            job.native_preview(job.binding, selection)
+            return job.native_preview(job.binding, selection, allow_write=self.allow_write)
         except Exception:
             with job.lock:
                 if job.state == 'await_native':

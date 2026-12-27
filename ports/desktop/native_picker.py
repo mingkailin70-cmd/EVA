@@ -4,12 +4,14 @@ from threading import RLock, Event, Thread
 import time
 from .selected_host import InstallPin, verify_native, _sha
 from . import desktop_port as native
+from .native_handoff import LocalWriteConsent
 
 
 class NativePicker:
     def __init__(self):
         self.lock = RLock()
         self.jobs = {}
+        self.writes = {}
         self.closed = False
 
     def offer(self, task, callback, cancel=None):
@@ -21,15 +23,18 @@ class NativePicker:
     def discard(self, task):
         with self.lock:
             self.jobs.pop(task, None)
+            self.writes.pop(task, None)
 
     def cancel_pending(self, task):
         # Local rejection removes the offer first; host callback revokes the same ticket.
         with self.lock:
             entry = self.jobs.pop(task, None)
-        if entry is None:
+            write = self.writes.pop(task, None)
+        if entry is None and write is None:
             return False
-        if entry[2] is not None:
-            entry[2]()
+        cancel = entry[2] if entry is not None else write[1]
+        if cancel is not None:
+            cancel()
         return True
 
     def pending(self):
@@ -77,14 +82,45 @@ class NativePicker:
             raise ValueError("invalid_owned_draft")
         with self.lock:
             self._active(task)
-            callback, _, _ = self.jobs.pop(task)
-        callback(identity["hwnd"], pin, control, proposal, identity)
+            callback, _, cancel = self.jobs.pop(task)
+        result = callback(identity["hwnd"], pin, control, proposal, identity)
+        if type(result) is LocalWriteConsent:
+            try:
+                with self.lock:
+                    if self.closed:
+                        raise PermissionError("picker_unavailable")
+                    result.valid()
+                    self.writes[task] = (result, cancel)
+            except Exception:
+                if cancel is not None:
+                    cancel()
+                raise
+            return result
+
+    def has_write(self, task, offer):
+        with self.lock:
+            entry = self.writes.get(task)
+            return entry is not None and entry[0] is offer
+
+    def commit(self, task, offer):
+        with self.lock:
+            entry = self.writes.get(task)
+            if self.closed or entry is None or entry[0] is not offer:
+                raise PermissionError("native_write_expired")
+            del self.writes[task]
+        offer.valid()
+        return offer.commit()
 
     def shutdown(self):
         with self.lock:
             self.closed = True
             jobs = tuple(self.jobs.values())
             self.jobs.clear()
+            writes = tuple(self.writes.values())
+            self.writes.clear()
+        for _, cancel in writes:
+            if cancel is not None:
+                cancel()
         for _, _, cancel in jobs:
             if cancel is not None:
                 cancel()
@@ -94,7 +130,7 @@ class NativePicker:
             thread.join(timeout=3)
 
 
-def start_picker(*,file_picker=None,url_picker=None):
+def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
     """Only explicit local launch may create this window. No offer brings it to foreground."""
     picker, ready = NativePicker(), Event()
     result = []
@@ -102,7 +138,7 @@ def start_picker(*,file_picker=None,url_picker=None):
         import tkinter as tk
         from tkinter import ttk, filedialog
         root = tk.Tk()
-        root.title("EVA 本机窗口授权（仅预览）")
+        root.title("EVA 本机窗口授权（先预览、再明确确认）" if allow_write else "EVA 本机窗口授权（仅预览）")
         root.geometry("590x390")
         root.iconify()
         state = {}
@@ -120,11 +156,22 @@ def start_picker(*,file_picker=None,url_picker=None):
 
         # 切换任务或重新选窗时，作废旧倒计时和草稿确认。
         pending = None
+        write_state = {}
+        write_frame = None
+        def clear_write():
+            if write_state:
+                picker.cancel_pending(write_state.pop("task"))
+                write_state.clear()
+            if write_frame is not None:
+                write_frame.pack_forget()
+                for text in (old_text,new_text):
+                    text.configure(state="normal");text.delete("1.0","end");text.configure(state="disabled")
         def reset(*_):
             nonlocal pending
             if pending is not None:
                 root.after_cancel(pending)
                 pending = None
+            clear_write()
             draft.set("")
             owned.set(False)
             state.clear()
@@ -179,8 +226,16 @@ def start_picker(*,file_picker=None,url_picker=None):
                 nonlocal pending
                 pending = None
                 try:
-                    picker.confirm(snap["task"], snap["pin"], snap["identity"], control, proposal)
-                    message.set("预览完成，请回浏览器查看状态（没有写入）。")
+                    offer=picker.confirm(snap["task"], snap["pin"], snap["identity"], control, proposal)
+                    if allow_write and type(offer) is LocalWriteConsent:
+                        write_state.update(task=snap["task"], offer=offer)
+                        for text,value in ((old_text,offer.old),(new_text,offer.new)):
+                            text.configure(state="normal");text.delete("1.0","end");text.insert("1.0",value);text.configure(state="disabled")
+                        write_frame.pack(fill="both",padx=12,pady=3)
+                        write_button.configure(state="normal")
+                        message.set("请自行回到本机授权窗，核对完整旧值和新值；未写入。")
+                    else:
+                        message.set("预览完成，请回浏览器查看状态（没有写入）。")
                 except Exception:
                     fail()
             pending = root.after(5000, done)
@@ -212,6 +267,36 @@ def start_picker(*,file_picker=None,url_picker=None):
                 message.set("当前没有待选择授权；已开始请求请在工作台取消。")
 
         ttk.Button(root, text="撤回本次待选择授权", command=reject).pack(pady=3)
+        if allow_write:
+            # Existing minimized picker only; no new foreground window and no focus request.
+            root.geometry("640x940")
+            write_frame=ttk.Frame(root)
+            ttk.Label(write_frame,text="旧值（完整，只读；仅本机显示）").pack()
+            old_text=tk.Text(write_frame,height=5,wrap="char",state="disabled")
+            old_text.pack(fill="x")
+            ttk.Label(write_frame,text="新值（完整，只读；仅本机显示）").pack()
+            new_text=tk.Text(write_frame,height=5,wrap="char",state="disabled")
+            new_text.pack(fill="x")
+            def commit():
+                nonlocal pending
+                if not write_state or pending is not None:
+                    return fail()
+                snap=dict(write_state)
+                write_button.configure(state="disabled")
+                message.set("已明确确认一次写入；请在 5 秒内自行切回同一目标窗口。")
+                def done():
+                    nonlocal pending
+                    pending=None
+                    try:
+                        result=picker.commit(snap["task"],snap["offer"])
+                        reset()
+                        message.set("已写入一次并读回核对。" if result.get("writes")==1 else "结果未知，请核对目标；不自动重试。")
+                    except Exception:
+                        reset()
+                        message.set("未取得写回确认，请核对目标；不自动重试。")
+                pending=root.after(5000,done)
+            write_button=ttk.Button(write_frame,text="确认把上方新值写入所选控件（一次）",command=commit)
+            write_button.pack(pady=3)
         def refresh():
             if picker.closed:
                 close()
@@ -222,6 +307,8 @@ def start_picker(*,file_picker=None,url_picker=None):
             if url_picker is not None:
                 url_tasks.configure(values=url_picker.pending())
             if state and state["task"] not in picker.pending():
+                fail()
+            if write_state and not picker.has_write(write_state["task"],write_state["offer"]):
                 fail()
             root.after(300, refresh)
         def close():
