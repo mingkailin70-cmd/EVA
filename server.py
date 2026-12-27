@@ -183,6 +183,10 @@ GOAL_HOST=GoalHost(goal_ro,fence_connect=goal_fence,report_output=REPORT_OUTPUT)
 PROJECT_DB=Path(os.environ.get("EVA_PROJECT_DB",str(DB.with_name(DB.stem+"-projects.sqlite3"))))
 if PROJECT_DB.resolve()==DB.resolve():raise RuntimeError("Project index must be separate from business DB")
 PROJECTS=LocalProjects(PROJECT_DB)
+EXCERPTS=None
+if os.getenv("EVA_KB_EXCERPT_DIR"):
+    from kb_excerpt_copy import ExcerptRegistry
+    EXCERPTS=ExcerptRegistry(os.environ["EVA_KB_EXCERPT_DIR"])
 PROJECT_GOALS = None
 # 候选仅允许指定独立业务库和项目库。正常启动不创建新表。
 if (os.getenv("EVA_PROJECT_GOALS")=="1" and "EVA_DB" in os.environ and "EVA_PROJECT_DB" in os.environ
@@ -707,6 +711,13 @@ class Handler(BaseHTTPRequestHandler):
                 owner=session_key(payload["session"])
                 action=payload.get("action")
                 try:
+                    if action in ("excerpt_preview","excerpt_confirm","excerpt_cancel"):
+                        if EXCERPTS is None:raise Denied()
+                        try:
+                            result=EXCERPTS.request(owner,payload)
+                        except (ValueError,PermissionError,OSError,sqlite3.Error):
+                            raise Denied() from None
+                        return self.output(result)
                     is_project=action=="prepare_project" and set(payload)=={"session","action"}
                     is_report=action=="prepare_report" and set(payload)=={"session","action"}
                     is_kb=action=="prepare_kb" and set(payload)=={"session","action","question"}
@@ -758,7 +769,8 @@ class Handler(BaseHTTPRequestHandler):
                         kb=binding.goal==pp.KB_GOAL and getattr(binding.project,"managed",False)
                     if kb:
                         try:
-                            return confirm_knowledge(GOAL_HOST,owner,rid,BUDGET_SECONDS,run_readonly,self.output_goal)
+                            return confirm_knowledge(GOAL_HOST,owner,rid,BUDGET_SECONDS,run_readonly,self.output_goal,
+                                                     export=EXCERPTS.reserve(owner) if EXCERPTS else None)
                         except PermissionError as exc:
                             raise Denied() from exc
                     return GOAL_HOST.confirm(AGENT,owner,rid,BUDGET_SECONDS,self.output_goal)

@@ -64,6 +64,8 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
     """
     from goal_host import Denied
 
+    attached = False
+
     class Bridge:
         def run(self, session, rid, question, mode, scope, goal):
             if session != owner or rid != request_id or mode != "inspect" or goal != pp.KB_GOAL:
@@ -71,9 +73,16 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
             stage = KnowledgeStage(host.grant(owner, request_id), owner, question, scope)
             dispatch(stage)
             review = stage.host_review()
-            if export is not None:
+            nonlocal attached
+            offer={}
+            eligible = (not review.get("conflicts") and not review.get("conflictsTruncated")
+                        and any(row["file"].lower().endswith((".txt",".md")) for row in review["items"]))
+            if export is not None and eligible:
                 export.bind(host, owner, stage._binding, review)
-            return dict(state="read_only", completion="registered_project_kb_search",
+                attached = True
+                if hasattr(export,"offer_id"):
+                    offer["excerptOffer"]=export.offer_id
+            return dict(state="read_only", completion="registered_project_kb_search",**offer,
                         writes=0, observations=[{"tool": pp.KB_SEARCH, "data": review}]), 200
 
     if export is None:
@@ -86,7 +95,7 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
                     raise Denied()
                 first(send_one)
                 export.delivered()
-        return emit(raw, code, commit if first else None)
+        return emit(raw, code, commit if first and attached else first)
     try:
         return host.confirm(Bridge(), owner, request_id, budget, deliver)
     finally:

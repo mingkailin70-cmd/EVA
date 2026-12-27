@@ -196,3 +196,46 @@ class ExcerptCopy:
             raise
         finally:
             self.cancel()
+
+class ExcerptRegistry:
+    """只接收可信宿主的目录。读回执和单次写票分别校验。"""
+    def __init__(self, directory):
+        self.output = TempOutput(directory)
+        self.lock = threading.Lock()
+        self.jobs = {}
+
+    def reserve(self, owner):
+        with self.lock:
+            self.jobs = {k:v for k,v in self.jobs.items()
+                         if v.state != "closed" and time.monotonic()<v.deadline}
+            if len(self.jobs)>=16:
+                return None
+            job = ExcerptCopy(self.output)
+            job.deadline = time.monotonic()+60
+            job.offer_id = secrets.token_urlsafe(24)
+            self.jobs[owner,job.offer_id] = job
+            return job
+
+    def request(self, owner, payload):
+        action = payload["action"]
+        fields = {"excerpt_preview":{"refs"}, "excerpt_confirm":{"token"}, "excerpt_cancel":set()}
+        if (action not in fields or set(payload)!={"action","session","offer"} | fields[action]
+                or type(payload["offer"]) is not str):
+            raise Denied()
+        key = owner,payload["offer"]
+        with self.lock:
+            job = self.jobs.get(key)
+            if not job or time.monotonic()>=job.deadline:
+                raise Denied()
+        if action=="excerpt_cancel":
+            with job.lock:
+                if job.state not in ("read","preview"):
+                    raise Denied()
+                job.cancel()
+            return dict(state="cancelled",writes=0)
+        if action=="excerpt_preview":
+            result=job.preview(owner,payload["refs"])
+            # 页面已有原文。预览只补充本机目标和写票，绝不重复传递原文。
+            result.pop("sources")
+            return dict(result,directory=str(job.output.root),state="await_save")
+        return job.confirm(owner,payload["token"])

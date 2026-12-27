@@ -648,6 +648,7 @@ for(const app of ['Word','Excel']){
     active=null;
     old?.revoke?.();
     old?.dropCopy?.();
+    old?.dropExcerpt?.();
     list.replaceChildren(); panel.replaceChildren();
     start.disabled=false; stop.hidden=true;
     status.textContent='已清空。已发出的请求无法撤回。';
@@ -750,6 +751,11 @@ for(const app of ['Word','Excel']){
       status.textContent='正在核对 '+names[key];
       try{
         const r=await post(web||kb?api:'/api/plan-tools',payload);
+        if(kb&&r.excerptOffer){
+          const cancel=()=>post(api,{session:job.owner,action:'excerpt_cancel',offer:r.excerptOffer}).catch(()=>{});
+          if(!current()){cancel();return;}
+          job.dropExcerpt=cancel;
+        }
         if(web&&r.export){
           const drop=()=>post('/api/agent/research-desk',{action:'cancel',id:r.export.id}).catch(()=>{});
           if(!current()){drop();return;}
@@ -768,6 +774,7 @@ for(const app of ['Word','Excel']){
         }else if(kb){
           if(r.completion!=='registered_project_kb_search')return next(['not_delivered','unavailable'].includes(r.state)&&typeof r.note==='string'?r.note:'未获本次检索结果。');
           const data=r.observations.find(o=>o.tool===key).data;
+          if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
           for(const item of data.items){
             const where=item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell:
@@ -1164,5 +1171,54 @@ function offerVerification(box,link,word){
       status.textContent='读取时的顶层快照：'+r.files.length+' 项；省略 '+r.omitted+' 项。';
     }catch{if(rev===generation)status.textContent='目录信息未核实，不自动重试。';}
     finally{if(rev===generation)start.disabled=false;}
+  };
+}
+
+// 只提交本次已展示的引用编号。原文与本机输出目录均由宿主核对。
+function offerExcerpt(row,job,offer,items,current,api){
+  const allowed=items.filter(item=>/\.(txt|md)$/i.test(item.file));
+  if(!allowed.length)return;
+  const box=put(row,'fieldset','');
+  put(box,'legend','另存本机 DOCX 摘录（选 1–3 条）');
+  const choices=allowed.map(item=>{
+    const label=put(box,'label','');
+    const check=put(label,'input','');
+    check.type='checkbox';
+    put(label,'span',item.file+' · 行 '+item.number+' · '+item.quote);
+    return {check,ref:item.ref};
+  });
+  const status=put(box,'p','仅限本次资料，60 秒内有效。');
+  const preview=put(box,'button','预览 DOCX 保存范围');
+  const cancel=put(box,'button','放弃摘录');
+  const send=(action,extra)=>post(api,{session:job.owner,offer,action,...extra});
+  let dropped=false;
+  cancel.onclick=()=>{
+    dropped=true;
+    job.dropExcerpt?.();
+    box.remove();
+  };
+  preview.onclick=async()=>{
+    const refs=choices.filter(x=>x.check.checked).map(x=>x.ref);
+    if(!refs.length||refs.length>3){status.textContent='请选择 1–3 条摘录。';return;}
+    choices.forEach(x=>x.check.disabled=true);
+    preview.disabled=true;
+    try{
+      const result=await send('excerpt_preview',{refs});
+      if(!current()||dropped)return;
+      if(result.state!=='await_save')throw Error();
+      status.textContent='将所选 '+refs.length+' 条摘录及来源保存到 '+result.directory+' / '+result.filename+'。不会覆盖已有文件。';
+      preview.hidden=true;
+      const save=put(box,'button','确认保存一次 DOCX 副本');
+      save.onclick=async()=>{
+        save.disabled=cancel.disabled=true;
+        status.textContent='正在核对来源与写入授权…';
+        try{
+          const done=await send('excerpt_confirm',{token:result.token});
+          if(!current()||dropped)return;
+          status.textContent=done.state==='saved'?'已保存并回读 '+done.filename+' · SHA-256 '+done.sha256:
+            done.state==='unverified'?'副本状态待核对，请检查目标目录，未重试。':'未获保存确认，请核对目录。';
+        }catch{status.textContent='回执丢失，请先检查目标目录，未重试。';}
+      };
+    }catch{status.textContent='预览失效或资料已变化，请重新检索。';}
   };
 }
