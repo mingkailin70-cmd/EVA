@@ -9,6 +9,12 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     os.environ.update(EVA_DB=str(base/'main.db'),EVA_PROJECT_DB=str(base/'registry.db'),EVA_NO_MODEL='1',EVA_ENGINE_ASSETS=str(root))
     import server as s,public_web as web,origin_reader
     s.initialize()
+    import json
+    class Model:
+        def complete_idle(self,queue,request):
+            assert not request.history and len(json.loads(request.user)["groups"])==2
+            return json.dumps([["支持","A1"],["不足",None]])
+    s.model_port=Model
     calls=[]
     route=[1]
     web.network=lambda:route[0]
@@ -78,6 +84,12 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
             expect(page.locator('#compare-output blockquote')).to_have_count(2)
             expect(page.locator('#compare-output blockquote').first).to_contain_text('Python matching')
             assert len(calls)==2
+            page.locator('#compare-output input').fill('Python matching public documentation')
+            r=click('#compare-output button')
+            assert r.ok and r.json()['verdict']=='insufficient' and not r.json()['claim_proven']
+            expect(page.locator('#compare-output')).to_contain_text('摘录不足')
+            assert replay(r.request.post_data_json).status==409 and len(calls)==2
+            print('Local synthetic model: insufficient, no new network, replay 409')
             # Compare cancel clears pending ticket, no request.
             r=prepare('https://www.w3.org/new')
             pending=r.json()

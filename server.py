@@ -734,6 +734,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output({"error":"请从本机工作台操作。"},403)
                 try:
                     owner = session_key(payload.pop("session", None))
+                    if payload.get("action")=="compare_claim":
+                        def infer_claim(prompt,raw):
+                            return model_port().complete_idle(GENERATION,ModelInput("off",prompt,(),raw,160))
+                        try:
+                            answer=research_desk.compare_claim(owner,payload,infer_claim)
+                        except (Busy,TimeoutError,RuntimeError):
+                            return self.output({"error":"模型暂不可用，请重新查看来源。"},503)
+                        return self.output(answer)
                     return self.output(research_desk.request(owner, payload))
                 except BaiduSearchStopped as exc:
                     message=("百度返回跳转，补检已暂停；未跟随跳转，不自动重发。" if exc.reason=="redirect"

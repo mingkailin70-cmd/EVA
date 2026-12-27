@@ -882,7 +882,35 @@ function offerVerification(box,link,word){
         }
       }
       for(const pair of r.overlapping_pairs)put(compareOut,'p','正文、摘录或命中句重复，已排除该对：'+pair.join(' / '));
-      for(const pair of r.candidate_pairs)put(compareOut,'p','候选对：'+pair.join(' / '));
+      if(r.review){
+        const pick=put(put(compareOut,'label','对照来源'),'select','');
+        for(const [i,pair] of r.candidate_pairs.entries())put(pick,'option',pair.join(' / ')).value=i;
+        const claim=put(put(compareOut,'label','待核陈述'),'input','');
+        claim.maxLength=240;
+        claim.placeholder='填入一条有明确范围的陈述';
+        put(compareOut,'p','仅将这句话和所选两页的摘录交给本机模型，不联网、不写入聊天。');
+        const check=put(compareOut,'button','确认让本机模型比较原文');
+        check.type='button';
+        const answer=put(compareOut,'div','');
+        answer.setAttribute('role','status');
+        check.onclick=async()=>{
+          if(comparison!==c||ticket||check.disabled||!claim.value.trim())return;
+          check.disabled=pick.disabled=claim.disabled=true;
+          answer.textContent='正在比较…';
+          try{
+            const result=await send({action:'compare_claim',id:c.id,review:r.review,pair:Number(pick.value),claim:claim.value.trim()});
+            if(comparison!==c||!answer.isConnected)return;
+            if(result.error){answer.textContent=result.error+' 请重新查看来源。';return;}
+            const label={agree:'两页摘录均'+result.evidence[0]?.label+'该陈述',conflict:'两页摘录意见冲突',insufficient:'摘录不足，无法作双源判断'};
+            answer.textContent='模型判断：'+label[result.verdict]+'。来源独立性及事实未核实。';
+            for(const e of result.evidence){
+              put(answer,'p',e.label+' · '+e.url);
+              put(answer,'blockquote',e.excerpt);
+              put(answer,'small','摘录 SHA-256 '+e.sha256);
+            }
+          }catch{answer.textContent='比较中断，请重新查看来源。';}
+        };
+      }
     }catch{if(comparison===c)compareState.textContent='比较结果未核实。';}
     finally{compareReview.disabled=false;}
   };
@@ -902,6 +930,7 @@ function offerVerification(box,link,word){
   window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')endCompare('会话已切换。');});
   next.onclick=async()=>{
     const g=generation, old=ticket;
+    if(comparison)compareOut.replaceChildren();
     next.disabled=url.disabled=term.disabled=verify.disabled=compareStart.disabled=true;
     stop.hidden=false;
     try{

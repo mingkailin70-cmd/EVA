@@ -138,6 +138,38 @@ class ResearchDesk:
                         and self._compare_locked(owner,key,public_web.network()) is c)
         return summarize(owner,owner,key,c["term"],records,current)
 
+    def compare_claim(self, owner, payload, infer):
+        from ports.web.claim_review import compare
+        if set(payload)!={"action","id","review","pair","claim"} or type(payload["id"]) is not str:
+            raise ValueError()
+        key=payload["id"]
+        with self.lock:
+            c=self._compare_locked(owner,key,public_web.network())
+            token=c.get("review")
+            if not token or token[0]!=payload["review"] or token[1]!=len(c["records"]) or c["pending"]:
+                raise PermissionError()
+            del c["review"]
+            c["evaluating"]=token
+        def guard():
+            with self.lock:
+                if (self._compare_locked(owner,key,public_web.network()) is not c or c["pending"]
+                        or len(c["records"])!=token[1] or c.get("evaluating") is not token):
+                    raise PermissionError()
+
+        def scoped_infer(prompt,raw):
+            guard()
+            return infer(prompt,raw)
+
+        try:
+            summary=self.compare_review(owner,key)
+            result=compare(summary,payload["pair"],payload["claim"],scoped_infer)
+            guard()
+            return result
+        finally:
+            with self.lock:
+                if c.get("evaluating") is token:
+                    c.pop("evaluating")
+
     def prepare_url(self, owner, url, term, *, verify=False,compare_key=None):
         # Explicit user URL only, same reviewed reader allowlist as staged discovery.
         if (type(url) is not str or public_web.normalized(url) != url
@@ -160,6 +192,8 @@ class ResearchDesk:
                 if (not verify or c["term"]!=term or c["pending"] is not None or len(c["records"])>=4
                         or any(a.url==url for a,_ in c["records"])):
                     raise PermissionError()
+                c.pop("review",None)
+                c.pop("evaluating",None)
                 c["pending"]=key
                 until=min(until,c["until"])
             self.jobs[key] = dict(owner=owner, state="direct_read", until=until,
@@ -229,8 +263,19 @@ class ResearchDesk:
         if action in ("compare_prepare","compare_review","compare_cancel"):
             fields={"action","id","url"} if action=="compare_prepare" else {"action","id"}
             if set(payload)!=fields or type(payload["id"]) is not str:raise ValueError()
+            if action=="compare_review":
+                key=payload["id"]
+                result=self.compare_review(owner,key)
+                with self.lock:
+                    c=self._compare_locked(owner,key,public_web.network())
+                    if c["pending"] or len(c["records"])!=len(result["observations"]):
+                        raise PermissionError()
+                    c.pop("evaluating",None)
+                    if result["candidate_pairs"]:
+                        result["review"]=secrets.token_urlsafe(24)
+                        c["review"]=(result["review"],len(c["records"]))
+                return result
             return (self.compare_prepare(owner,payload["id"],payload["url"]) if action=="compare_prepare"
-                    else self.compare_review(owner,payload["id"]) if action=="compare_review"
                     else self.compare_cancel(owner,payload["id"]))
         if action == "prepare" and set(payload)=={"action","query"}:
             return self.prepare(owner, payload["query"])
