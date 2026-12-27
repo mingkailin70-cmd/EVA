@@ -5,6 +5,10 @@
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
 <section class="panel">
 <h2>文件副本</h2><p>仅在已登记并选中的目录中，本机选择文件和新文件名。网页不会写入文件。</p>
+<fieldset id="pair-box" hidden><legend>双项目时间冲突</legend>
+<select id="pair-a" aria-label="项目甲"></select><select id="pair-b" aria-label="项目乙"></select>
+<button id="pair-preview">预览范围</button><button id="pair-confirm" hidden>确认只读两项目的未完成任务时间</button>
+<p id="pair-state" role="status"></p></fieldset>
 <button id="file-list-start">读取当前登记目录文件信息</button>
 <p id="file-list-state" role="status">仅顶层名称及文件字节数，不读正文或子目录。</p><ul id="file-list-result"></ul>
 <button id="file-copy-start">申请本机文件选择</button>

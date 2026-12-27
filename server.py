@@ -634,7 +634,9 @@ class Handler(BaseHTTPRequestHandler):
                         result,code=INDEX_JOBS.cancel(owner,payload["projectId"],payload["job"])
                         return self.output({"job":result},code)
                     if action=="list" and set(payload)=={"session","action"}:
-                        return self.output(PROJECTS.list(owner))
+                        listing=PROJECTS.list(owner)
+                        if PROJECT_GOALS:listing["pairEnabled"]=True
+                        return self.output(listing)
                     if set(payload)!={"session","action","projectId"}:raise ValueError()
                     key=payload["projectId"]
                     if action=="select":
@@ -905,9 +907,14 @@ class Handler(BaseHTTPRequestHandler):
                     owner=session_key(payload.pop("session",None))
                     action=payload.get("action")
                     now=datetime.now(timezone.utc)
+                    if action=="pair_confirm" and set(payload)=={"action","token"}:
+                        with PROJECT_GOALS.pair_result(owner,payload["token"],GOAL_HOST) as (result,commit):
+                            return self.output_goal(result,200,commit)
                     with GOAL_HOST.lock:
                         if owner in GOAL_HOST.access_pending:raise PermissionError()
-                        if action=="preview":
+                        if action=="pair_preview" and set(payload)=={"action","projects"}:
+                            result=PROJECT_GOALS.pair_preview(owner,payload["projects"])
+                        elif action=="preview":
                             result=PROJECT_GOALS.preview(owner,PROJECTS.selected(owner),payload,now)
                             result["token"]=result.pop("nonce")
                         elif action in ("cancel_goal","confirm") and set(payload)=={"action","token"}:

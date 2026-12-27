@@ -20,6 +20,7 @@ class ProjectGoals:
     def __init__(self, projects, connect, access):
         self.projects, self.connect, self.access = projects, connect, access
         self.pending = {}
+        self.pairs = {}
         self.closed = False
         self.lock = Lock()
 
@@ -61,6 +62,8 @@ class ProjectGoals:
             for owner, pending in self.pending.items():
                 self._retire(owner,pending)
             self.pending.clear()
+            for owner in list(self.pairs):
+                self._drop_pair(owner)
 
     def preview(self, owner, project, spec, now):
         with self.lock:
@@ -125,3 +128,95 @@ class ProjectGoals:
                 JOIN goals g ON g.id=b.goal_id WHERE g.stopped=0 AND b.owner=?
                 AND b.project=? AND b.generation=? ORDER BY b.goal_id""",
                 (owner, project, generation))]
+
+    def _drop_pair(self, owner):
+        ticket=self.pairs.pop(owner,None)
+        if ticket:
+            ticket["timer"].cancel()
+            ticket["observer"].close()
+
+    @contextmanager
+    def _pair_scope(self, owner, ids, observer):
+        # 登记库与日程库按既有顺序加锁，观察连接跨请求检测切换后又切回。
+        with self.projects.lock, closing(self.projects.connect()) as registry, closing(self.connect()) as db:
+            registry.execute("BEGIN IMMEDIATE")
+            db.execute("BEGIN IMMEDIATE")
+            epoch=self.access(db,owner)
+            if not epoch:raise PermissionError()
+            rows=[]
+            for project in ids:
+                row=registry.execute("SELECT name,gen FROM projects WHERE owner=? AND id=?",
+                                     (owner,project)).fetchone()
+                if not row:raise PermissionError()
+                rows.append(tuple(row))
+            version=observer.execute("PRAGMA data_version").fetchone()[0]
+            yield db,(epoch,version,rows)
+
+    def pair_preview(self,owner,ids):
+        with self.lock:
+            self._drop_pair(owner)
+            if self.closed or len(self.pairs)>=128:raise PermissionError()
+            if (type(ids) is not list or len(ids)!=2 or ids[0]==ids[1]
+                    or any(type(k) is not str or not 1<=len(k)<=128 for k in ids)):
+                raise ValueError()
+            observer=sqlite3.connect(self.projects.path.resolve().as_uri()+"?mode=ro",
+                                     uri=True,timeout=2,check_same_thread=False)
+            try:
+                with self._pair_scope(owner,ids,observer) as (_,stamp):
+                    names=[r[0] for r in stamp[2]]
+                token=secrets.token_urlsafe(24)
+                def expire():
+                    with self.lock:
+                        if self.pairs.get(owner,{}).get("token")==token:self._drop_pair(owner)
+                timer=Timer(60,expire)
+                timer.daemon=True
+                timer.start()
+                self.pairs[owner]=dict(ids=tuple(ids),stamp=stamp,observer=observer,token=token,
+                                       timer=timer,end=time.monotonic()+60)
+                return dict(projects=ids,names=names,token=token,seconds=60)
+            except Exception:
+                observer.close()
+                raise
+
+    @staticmethod
+    def _conflicts(db,ticket):
+        from datetime import datetime,timezone
+        groups={}
+        for side,(key,(_,gen)) in enumerate(zip(ticket["ids"],ticket["stamp"][2])):
+            rows=db.execute("""SELECT e.id,e.due FROM goal_projects b
+                JOIN goals g ON g.id=b.goal_id AND g.stopped=0
+                JOIN goal_steps s ON s.goal_id=g.id
+                JOIN entries e ON e.id=s.entry_id AND e.kind='task' AND e.done=0
+                WHERE b.owner=? AND b.project=? AND b.generation=? AND e.due IS NOT NULL
+                ORDER BY e.id LIMIT 1001""",(ticket["owner"],key,gen))
+            for i,(eid,due) in enumerate(rows):
+                if i>=1000 or type(due) is not str:raise ValueError()
+                dt=datetime.fromisoformat(due)
+                if dt.tzinfo is None:raise ValueError()
+                minute=dt.astimezone(timezone.utc).replace(second=0,microsecond=0).isoformat()
+                groups.setdefault(minute,[[],[]])[side].append(eid)
+        return dict(writes=0,conflicts=[dict(minute=m,entries=v) for m,v in sorted(groups.items()) if all(v)])
+
+    @contextmanager
+    def pair_result(self,owner,token,host):
+        with self.lock:
+            t=self.pairs.get(owner)
+            if self.closed or not t or t["token"]!=token:raise PermissionError()
+            self.pairs.pop(owner)
+            t["timer"].cancel()
+        t["owner"]=owner
+        @contextmanager
+        def checked():
+            with host.lock,self.lock,self._pair_scope(owner,t["ids"],t["observer"]) as (db,stamp):
+                if (self.closed or owner in host.access_pending or stamp!=t["stamp"]
+                        or time.monotonic()>=t["end"]):raise PermissionError()
+                yield self._conflicts(db,t)
+        with closing(t["observer"]):
+            with checked() as result:
+                public=dict(writes=0,conflicts=[dict(minute=r['minute'],counts=list(map(len,r['entries'])))
+                                                for r in result['conflicts']])
+            def commit(send_one):
+                with checked() as latest:
+                    if latest!=result or time.monotonic()>=t["end"]:raise PermissionError()
+                    if send_one()!=1:raise OSError("project comparison not delivered")
+            yield public,commit

@@ -87,7 +87,49 @@ async function projectAction(session,action,id){
  const x=await r.json();if(!r.ok)throw Error(x.error||'项目登记暂不可用');return x;
 }
 function unsupportedLabel(reason){return ({subdirectory_not_read:'子目录不遍历',pdf_parser_unavailable:'PDF未单独授权或不支持安全OCR',pdf_ocr_not_approved:'PDF未单独授权指定页',active_document_refused:'旧版或主动文档不读',image_ocr_not_approved:'图片OCR未单独授权',unsupported_format:'不支持格式'})[reason]||reason}
+let pairRev=0;
+function clearPair(){
+ pairRev++;
+ $('pair-state').textContent='';
+ $('pair-confirm').hidden=true;
+ $('pair-confirm').onclick=null;
+}
+for(const id of ['pair-a','pair-b'])$(id).onchange=clearPair;
+addEventListener('eva.projectRegistryChanged',clearPair);
+addEventListener('storage',e=>{
+ if(!e.key||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))clearPair();
+});
+$('pair-preview').onclick=async()=>{
+ clearPair();
+ const session=owner(),rev=pairRev,state=$('pair-state'),projects=[$('pair-a').value,$('pair-b').value];
+ if(!session||projects[0]===projects[1]){state.textContent='请选择两个不同项目。';return}
+ async function send(action,args){
+  try{
+   const response=await fetch('/api/project-goals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,action,...args})});
+   const data=await response.json();
+   if(!response.ok)throw Error();
+   if(rev===pairRev&&session===owner())return data;
+  }catch{if(rev===pairRev)state.textContent='授权、项目或日程已变化，请重新预览。'}
+ }
+ const ticket=await send('pair_preview',{projects});
+ if(!ticket||rev!==pairRev)return;
+ const label=ticket.names.map((name,i)=>name+' ['+projects[i]+']').join(' 与 ');
+ state.textContent=label+'。60 秒内确认，只比较明确绑定且同一分钟的任务。';
+ $('pair-confirm').hidden=false;
+ $('pair-confirm').onclick=async()=>{
+  $('pair-confirm').hidden=true;
+  $('pair-confirm').onclick=null;
+  const result=await send('pair_confirm',{token:ticket.token});
+  if(!result||rev!==pairRev)return;
+  const lines=result.conflicts.map(x=>new Date(x.minute).toLocaleString('zh-CN')+' · 两项目分别有 '+x.counts.join('、')+' 项任务');
+  state.textContent=label+' · '+(lines.join('；')||'未发现同分钟冲突');
+ };
+};
 function displayRegistry(data){
+ clearPair();
+ $('pair-box').hidden=!data.pairEnabled||data.projects.length<2;
+ for(const id of ['pair-a','pair-b'])$(id).replaceChildren(new Option('请选择项目',''),...data.projects.map(p=>new Option(p.name,p.id)));
+
  const picker=$('project-picker');picker.replaceChildren();
  for(const p of data.projects){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+' · '+p.records+' 条结构记录'+(p.kbIndexed?' · '+p.passages+' 段知识索引':' · 知识库待重索引');picker.append(o)}
  if(data.selected)picker.value=data.selected;
