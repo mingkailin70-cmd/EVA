@@ -39,3 +39,27 @@ class CopyTests(unittest.TestCase):
             with self.assertRaises(ValueError): filename(n)
         os.link(self.source,self.root/"linked.txt")
         with self.assertRaises(ValueError): self.job()
+
+    def test_published_identity_must_match_even_for_identical_bytes(self):
+        from unittest.mock import patch
+        from file_copy_port import read_pinned
+        job = self.job()
+        token = job.preview("alice")["token"]
+        def replaced(root, name):
+            path = root / name
+            path.rename(root / "original-copy.txt")
+            path.write_bytes(self.source.read_bytes())
+            return read_pinned(root, name)
+        with patch("file_copy_port.read_pinned", replaced):
+            with self.assertRaisesRegex(OSError, "copy_result_unknown"):
+                job.confirm("alice", token)
+        with self.assertRaises(PermissionError):
+            job.confirm("alice", token)
+
+    def test_cancel_before_commit_cleans_exclusive_stage(self):
+        job = self.job()
+        token = job.preview("alice")["token"]
+        job.current = lambda owner: not any(self.root.glob(".eva-*.tmp"))
+        with self.assertRaises(PermissionError):
+            job.confirm("alice", token)
+        self.assertEqual(list(self.root.iterdir()), [self.source])

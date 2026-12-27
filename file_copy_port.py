@@ -6,11 +6,12 @@ import os
 from pathlib import Path
 import re
 import secrets
-import tempfile
+import ctypes as ct
+from ctypes import wintypes as wt
 import threading
 import time
 
-from project_files import approved_root, open_checked, Close, identity
+from project_files import approved_root, open_checked, Close, identity, Open, api
 
 LIMIT = 16 * 1024 * 1024
 SUFFIXES = {".txt", ".md", ".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg"}
@@ -47,6 +48,50 @@ def pinned_bytes(root, name):
 def read_pinned(root, name):
     with pinned_bytes(root, name) as item:
         return item
+
+
+_set_info = api("SetFileInformationByHandle",wt.BOOL,wt.HANDLE,wt.DWORD,wt.LPVOID,wt.DWORD)
+
+
+class Rename(ct.Structure):
+    _fields_ = [("replace",wt.DWORD),("root",wt.HANDLE),("length",wt.DWORD),("name",wt.WCHAR*512)]
+
+
+@contextmanager
+def staged(root, raw):
+    # 独占同卷临时文件，按句柄改名，避免复核后临时文件被替换。
+    path = root / (".eva-" + secrets.token_hex(16) + ".tmp")
+    handle = Open(str(path),0xC0010000,0,None,1,0x80,None)
+    if handle == ct.c_void_p(-1).value:
+        raise ct.WinError(ct.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle,os.O_RDWR | os.O_BINARY)
+    except Exception:
+        Close(handle)
+        raise
+    with os.fdopen(fd,"w+b") as f:
+        renamed = False
+        def publish(target):
+            nonlocal renamed
+            name = str(target)
+            info = Rename(0,None,len(name.encode("utf-16-le")),name)
+            if not _set_info(handle,3,ct.byref(info),ct.sizeof(info)):
+                raise ct.WinError(ct.get_last_error())
+            renamed = True
+            return identity(handle)
+        try:
+            f.write(raw)
+            f.flush()
+            os.fsync(fd)
+            f.seek(0)
+            if f.read()!=raw:
+                raise OSError("copy_verify")
+            yield publish
+        finally:
+            if not renamed:
+                flag=wt.BOOL(1)
+                if not _set_info(handle,4,ct.byref(flag),ct.sizeof(flag)):
+                    raise ct.WinError(ct.get_last_error())
 
 
 class FileCopy:
@@ -103,19 +148,12 @@ class FileCopy:
             with pinned_bytes(self.root, self.source) as (instance, raw):
                 if instance != self.source_id or hashlib.sha256(raw).hexdigest() != self.sha:
                     raise PermissionError("source_changed")
-                with tempfile.TemporaryDirectory(prefix="eva-copy-", dir=self.root) as folder:
-                    stage = Path(folder) / "draft"
-                    with stage.open("xb") as f:
-                        f.write(raw)
-                        f.flush()
-                        os.fsync(f.fileno())
-                    if hashlib.sha256(stage.read_bytes()).hexdigest() != self.sha:
-                        raise OSError("copy_verify")
+                with staged(self.root, raw) as publish:
                     self.guard()
-                    # Windows rename 不替换已有目标。已提交后不再承诺撤回。
-                    stage.rename(self.root / self.target)
-                _, result = read_pinned(self.root, self.target)
-                if hashlib.sha256(result).hexdigest() != self.sha:
+                    expected = publish(self.root / self.target)
+                # 同内容的替换文件也不能作为本次发布的回执。
+                actual, result = read_pinned(self.root, self.target)
+                if actual != expected or hashlib.sha256(result).hexdigest() != self.sha:
                     raise OSError("copy_result_unknown")
                 return dict(state="copied", filename=self.target, sha256=self.sha, bytes=self.size, source_sha256=self.sha)
         finally:

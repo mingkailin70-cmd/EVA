@@ -2,67 +2,20 @@
 from contextlib import closing, contextmanager
 from copy import deepcopy
 from hashlib import sha256
-import os
 import secrets
 import sqlite3
-import ctypes as ct
-from ctypes import wintypes as wt
-import msvcrt
 import threading
 import time
 
 from goal_host import Denied
 from kb_excerpt_docx import render_excerpt_docx
-from project_files import Close, Open, api, identity, open_checked
+from project_files import Close, identity, open_checked
 from project_report import TempOutput
-from file_copy_port import read_pinned
+from file_copy_port import read_pinned, staged
 from project_documents import docx_segments
 from project_xlsx import read as read_xlsx
 from project_pptx import read as read_pptx
 from pdf_ocr import capture as capture_pdf
-
-
-_set_info = api("SetFileInformationByHandle",wt.BOOL,wt.HANDLE,wt.DWORD,wt.LPVOID,wt.DWORD)
-
-
-class Rename(ct.Structure):
-    _fields_ = [("replace",wt.DWORD),("root",wt.HANDLE),("length",wt.DWORD),("name",wt.WCHAR*512)]
-
-
-@contextmanager
-def staged(root, raw):
-    # 独占同卷临时文件，按句柄改名，避免复核后临时文件被替换。
-    path = root / (".eva-" + secrets.token_hex(16) + ".tmp")
-    handle = Open(str(path),0xC0010000,0,None,1,0x80,None)
-    if handle == ct.c_void_p(-1).value:
-        raise ct.WinError(ct.get_last_error())
-    try:
-        fd = msvcrt.open_osfhandle(handle,os.O_RDWR | os.O_BINARY)
-    except Exception:
-        Close(handle)
-        raise
-    with os.fdopen(fd,"w+b") as f:
-        renamed = False
-        def publish(target):
-            nonlocal renamed
-            name = str(target)
-            info = Rename(0,None,len(name.encode("utf-16-le")),name)
-            if not _set_info(handle,3,ct.byref(info),ct.sizeof(info)):
-                raise ct.WinError(ct.get_last_error())
-            renamed = True
-        try:
-            f.write(raw)
-            f.flush()
-            os.fsync(fd)
-            f.seek(0)
-            if f.read()!=raw:
-                raise Denied()
-            yield publish
-        finally:
-            if not renamed:
-                flag=wt.BOOL(1)
-                if not _set_info(handle,4,ct.byref(flag),ct.sizeof(flag)):
-                    raise ct.WinError(ct.get_last_error())
 
 
 class ExcerptCopy:
