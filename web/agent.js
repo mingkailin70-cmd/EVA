@@ -806,7 +806,10 @@ for(const app of ['Word','Excel']){
           skip();
         }catch{next('范围核对失败，未执行。');}
       });
-    }else button('同意只读今日计划和目标进度',()=>run({session:job.owner,action:'review'}));
+    }else{
+      button('同意只读今日计划和目标进度',()=>run({session:job.owner,action:'review'}));
+      button('同意只读今日计划及完成记录复盘',()=>run({session:job.owner,action:'review',mode:'evening'}));
+    }
     skip();
   }
   start.onclick=async()=>{
@@ -1071,4 +1074,31 @@ function offerVerification(box,link,word){
   window.addEventListener('pagehide',()=>stop('页面已离开。'));
   window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')stop('会话已切换。');});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop('页面已切换。');});
+}
+
+// 顶层文件信息只展示给用户，不接收任意路径，也不送入模型。
+{
+  const start=$('file-list-start'),status=$('file-list-state'),out=$('file-list-result');
+  let generation=0;
+  const clear=()=>{generation++;out.replaceChildren();start.disabled=false;status.textContent='请重新明确读取当前登记目录。';};
+  addEventListener('eva.projectRegistryChanged',clear);
+  addEventListener('storage',e=>{if(e.key===null||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))clear();});
+  start.onclick=async()=>{
+    const owner=localStorage.getItem('eva.activeSession'),rev=++generation;
+    out.replaceChildren();start.disabled=true;
+    if(!owner){clear();return;}
+    status.textContent='正在读取已登记目录的顶层信息。';
+    try{
+      const r=await post('/api/projects',{session:owner,action:'file_list'});
+      if(rev!==generation||owner!==localStorage.getItem('eva.activeSession'))return;
+      if(r.state!=='observed_directory'){status.textContent=r.error||'目录信息未核实。';return;}
+      for(const item of r.files){
+        const li=document.createElement('li');
+        li.textContent=item.kind==='directory'?item.name+'（子目录，未打开）':item.name+' · '+item.bytes+' B';
+        out.append(li);
+      }
+      status.textContent='读取时的顶层快照：'+r.files.length+' 项；省略 '+r.omitted+' 项。';
+    }catch{if(rev===generation)status.textContent='目录信息未核实，不自动重试。';}
+    finally{if(rev===generation)start.disabled=false;}
+  };
 }

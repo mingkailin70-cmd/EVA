@@ -396,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         try:self.wfile.write(frame[1:])
         except OSError:self.close_connection=True
 
-    def plan_review(self, owner):
+    def plan_review(self, owner, *, evening=False):
         import secrets
         task=secrets.token_urlsafe(24)
         with GOAL_HOST.lock:
@@ -410,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
                         and owner not in GOAL_HOST.access_pending
                         and GOAL_HOST.version(owner,personal=True)==version)
 
-        port=PlanReviewPort(connect,owner,owner,task,current)
+        port=PlanReviewPort(connect,owner,owner,task,current,evening=evening)
         results=run_readonly(port)
         snapshot=port.host_review(results)
         body=dict(state="preview_only",writes=0,tool="plan.review",
@@ -496,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
             agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
-            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences") else None)
+            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
 
@@ -560,6 +560,36 @@ class Handler(BaseHTTPRequestHandler):
                 owner=session_key(payload["session"])
                 action=payload.get("action")
                 try:
+                    if action=="file_list" and set(payload)=={"session","action"}:
+                        from registered_file_list import snapshot,directory_stamp
+                        def binding():
+                            key=PROJECTS.selected(owner)
+                            if key is None:raise Denied()
+                            with closing(PROJECTS.connect(True)) as p_db:
+                                row=PROJECTS._row(p_db,owner,key)
+                                return key,row["gen"],Path(row["root"]),json.loads(row["manifest"])["root_instance"]
+                        # 读取前和下发首字节均核对会话许可、所选项目和登记根。
+                        with GOAL_HOST.lock,PROJECTS.lock,closing(goal_fence()) as db:
+                            db.row_factory=sqlite3.Row
+                            if owner in GOAL_HOST.access_pending:raise Denied()
+                            db.execute("BEGIN")
+                            version=INDEX_JOBS.epoch(db,owner)
+                            if version is None:raise Denied()
+                            selected=binding()
+                        result,stamp=snapshot(selected[2],selected[3])
+                        def commit(send_one):
+                            with GOAL_HOST.lock,PROJECTS.lock,closing(goal_fence()) as db:
+                                db.row_factory=sqlite3.Row
+                                db.execute("BEGIN IMMEDIATE")
+                                if owner in GOAL_HOST.access_pending or INDEX_JOBS.epoch(db,owner)!=version or binding()!=selected:
+                                    raise Denied()
+                                try:
+                                    if directory_stamp(selected[2],selected[3])!=stamp:raise Denied()
+                                except (OSError,ProjectRefused):
+                                    raise Denied()
+                                if send_one()!=1:raise OSError("file list first byte unavailable")
+                                db.rollback()
+                        return self.output_goal(result,200,commit)
                     if action=="today_status" and set(payload)=={"session","action"}:
                         def metadata(db):
                             selected=PROJECTS.selected_status(owner)
@@ -836,9 +866,12 @@ class Handler(BaseHTTPRequestHandler):
                 owner = session_key(payload["session"])
                 action = payload["action"]
                 try:
-                    if action == "review" and set(payload)=={"session","action"}:
+                    if action == "review":
+                        if not (set(payload)=={"session","action"} or
+                                set(payload)=={"session","action","mode"} and payload["mode"]=="evening"):
+                            raise ValueError()
                         try:
-                            return self.plan_review(owner)
+                            return self.plan_review(owner,evening=payload.get("mode")=="evening")
                         except (Denied,PermissionError,ValueError):
                             return self.output({"error":"请检查记忆权限和日程变化，重新点击只读复盘。"},409)
                     if action == "recommend":

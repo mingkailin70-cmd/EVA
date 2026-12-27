@@ -25,13 +25,16 @@ def host_note(snapshot):
         lines.append(card["title"]+"："+card["reason"])
         if refs:lines.append("已展示来源："+"、".join(refs))
         if goals:lines.append("已登记目标归属："+"、".join(goals))
+    if "evening" in snapshot:lines.append(snapshot["evening"])
     return "\n".join(lines)
 
 
 class PlanReviewPort:
     """The host supplies a fresh explicit grant; the model sees only NAME."""
     def __init__(self, connect, owner, session, task, current, *, goal_id=None,
-                 now=None, clock=time.monotonic):
+                 now=None, clock=time.monotonic, evening=False):
+        if type(evening) is not bool:raise ValueError('review_mode_required')
+        self.evening=evening
         if not all(type(x) is str and 0 < len(x) <= 96 for x in (owner, session, task)):
             raise ValueError('scope_required')
         if not callable(current) or current(owner, session, task) is not True:
@@ -92,6 +95,8 @@ class PlanReviewPort:
                          daily=day, progress=progress, proactive=cards,
                          goal_draft=draft, writes=0,
                          apply='requires_existing_user_confirmed_preview')
+            # 仅用户单独选择复盘时，将现有简报的完成记录纳入宿主快照。
+            if self.evening:value["evening"]=life.summary(life.briefing(db,self.now),True)
         self.guard()
         raw = json.dumps(value, ensure_ascii=False, sort_keys=True).encode()
         if len(raw) > 32768:
