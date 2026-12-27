@@ -125,18 +125,38 @@ class ResearchDesk:
             except PermissionError:pass
         return dict(cancelled=True)
 
-    def compare_review(self,owner,key):
+    def compare_review(self,owner,key,*,issue=False,expected=None):
         route=public_web.network()
         with self.lock:
             c=self._compare_locked(owner,key,route)
             if c["pending"] is not None or not c["records"]:
                 raise PermissionError()
             records=deepcopy(c["records"])
+            if expected is not None and records!=expected:
+                raise PermissionError()
+            revision=c.get("revision",0)
+
+        # 摘要和票据共用同一批原文。即使新增读取又取消，旧摘要也失效。
+        def valid_locked():
+            return (self._compare_locked(owner,key,public_web.network()) is c
+                    and c["pending"] is None and c.get("revision",0)==revision
+                    and c["records"]==records)
+
         def current(user,session,task):
             with self.lock:
-                return (user==session==owner and task==key
-                        and self._compare_locked(owner,key,public_web.network()) is c)
-        return summarize(owner,owner,key,c["term"],records,current)
+                return user==session==owner and task==key and valid_locked()
+
+        result=summarize(owner,owner,key,c["term"],records,current)
+        with self.lock:
+            if not valid_locked():
+                raise PermissionError()
+            if issue:
+                c.pop("evaluating",None)
+                c.pop("review",None)
+                if result["candidate_pairs"]:
+                    result["review"]=secrets.token_urlsafe(24)
+                    c["review"]=(result["review"],records)
+            return result
 
     def compare_claim(self, owner, payload, infer):
         from ports.web.claim_review import compare
@@ -146,14 +166,14 @@ class ResearchDesk:
         with self.lock:
             c=self._compare_locked(owner,key,public_web.network())
             token=c.get("review")
-            if not token or token[0]!=payload["review"] or token[1]!=len(c["records"]) or c["pending"]:
+            if not token or token[0]!=payload["review"] or token[1]!=c["records"] or c["pending"]:
                 raise PermissionError()
             del c["review"]
             c["evaluating"]=token
         def guard():
             with self.lock:
                 if (self._compare_locked(owner,key,public_web.network()) is not c or c["pending"]
-                        or len(c["records"])!=token[1] or c.get("evaluating") is not token):
+                        or c["records"]!=token[1] or c.get("evaluating") is not token):
                     raise PermissionError()
 
         def scoped_infer(prompt,raw):
@@ -161,7 +181,7 @@ class ResearchDesk:
             return infer(prompt,raw)
 
         try:
-            summary=self.compare_review(owner,key)
+            summary=self.compare_review(owner,key,expected=token[1])
             result=compare(summary,payload["pair"],payload["claim"],scoped_infer)
             guard()
             return result
@@ -194,6 +214,7 @@ class ResearchDesk:
                     raise PermissionError()
                 c.pop("review",None)
                 c.pop("evaluating",None)
+                c["revision"]=c.get("revision",0)+1
                 c["pending"]=key
                 until=min(until,c["until"])
             self.jobs[key] = dict(owner=owner, state="direct_read", until=until,
@@ -264,17 +285,7 @@ class ResearchDesk:
             fields={"action","id","url"} if action=="compare_prepare" else {"action","id"}
             if set(payload)!=fields or type(payload["id"]) is not str:raise ValueError()
             if action=="compare_review":
-                key=payload["id"]
-                result=self.compare_review(owner,key)
-                with self.lock:
-                    c=self._compare_locked(owner,key,public_web.network())
-                    if c["pending"] or len(c["records"])!=len(result["observations"]):
-                        raise PermissionError()
-                    c.pop("evaluating",None)
-                    if result["candidate_pairs"]:
-                        result["review"]=secrets.token_urlsafe(24)
-                        c["review"]=(result["review"],len(c["records"]))
-                return result
+                return self.compare_review(owner,payload["id"],issue=True)
             return (self.compare_prepare(owner,payload["id"],payload["url"]) if action=="compare_prepare"
                     else self.compare_cancel(owner,payload["id"]))
         if action == "prepare" and set(payload)=={"action","query"}:

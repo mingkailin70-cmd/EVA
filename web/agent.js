@@ -724,7 +724,16 @@ for(const app of ['Word','Excel']){
               (item.locator==='paragraph'?'正文段落 ':'行 ')+item.number;
             put(row,'p',item.file+' · '+where+' · 字符 '+item.start+'–'+item.end+'：'+item.quote+' / SHA-256 '+item.content_sha256+' / 来源 '+item.ref);
           }
-          next(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。',data.items.length>0,data.items.length?'ok':'empty',data.items.length);
+            // 登记冲突是独立来源证据；不能因另一条原文未单独命中关键词而隐藏。
+            if(data.conflicts?.length){
+              put(row,'h4','同日同题已登记决策冲突（未解决）');
+              for(const conflict of data.conflicts){
+                put(row,'p',conflict.date+' · '+conflict.topic+' · 不自动选择胜出决策');
+                for(const source of conflict.statements)put(row,'p',source.file+' · 行 '+source.line+'：'+source.quote+' / SHA-256 '+source.content_sha256+' / 来源 '+source.ref);
+              }
+              if(data.conflictsTruncated)put(row,'p','冲突展示有界，未展示全部。');
+            }
+            next((data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。')+(data.conflicts?.length?' 另有已登记决策冲突，待核对。':''),data.items.length>0,data.items.length?'ok':'empty',data.items.length);
         }else if(r.tool===key && r.writes===0)next(r.note,true,'ok',r.cards||0);
         else next('未取得只读预览。');
       }catch{next('请求失败，未自动重试。');}

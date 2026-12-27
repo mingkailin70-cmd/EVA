@@ -48,6 +48,22 @@ def _matched_sentences(excerpts, term):
             if keyword in normalize(sentence)}
 
 
+
+def _matched_windows(sentences, term):
+    # 精确长片段重合也可能是转载（截取边界/句首尾文字不同），仅标疑似重合。
+    # 不用关键词自身或很短的通用表达判重，不作语义/否定推断。
+    keyword=" ".join(unicodedata.normalize("NFKC",term).casefold().split())
+    width=max(24 if re.search(r"[\u3400-\u9fff]",keyword) else 40,len(keyword)+16)
+    windows=set()
+    for sentence in sentences:
+        if len(sentence)<width:continue
+        for match in re.finditer(re.escape(keyword),sentence):
+            lo=max(0,match.end()-width)
+            hi=min(match.start(),len(sentence)-width)
+            windows.update(sentence[i:i+width] for i in range(lo,hi+1))
+    return windows
+
+
 def summarize(owner, session, task, term, records, current):
     """records 是宿主同次已完成 ResearchDesk.read_url 的登记与返回值对。"""
     def guard():
@@ -104,6 +120,7 @@ def summarize(owner, session, task, term, records, current):
     # 同发布方或同正文/相同摘录，不能作不同来源计数。
     matches = [o for o in observed if o["trust"] == "origin_tls" and o["excerpt_sha256"]]
     sentences = {o["url"]: _matched_sentences(o["excerpts"], term) for o in matches}
+    windows={url:_matched_windows(parts,term) for url,parts in sentences.items()}
     pairs, overlaps = [], []
     for i, a in enumerate(matches):
         for b in matches[i+1:]:
@@ -112,7 +129,8 @@ def summarize(owner, session, task, term, records, current):
             pair = (a["url"], b["url"])
             if (a["body_sha256"] == b["body_sha256"]
                     or set(a["excerpt_sha256"]) & set(b["excerpt_sha256"])
-                    or sentences[pair[0]] & sentences[pair[1]]):
+                    or sentences[pair[0]] & sentences[pair[1]]
+                    or windows[pair[0]] & windows[pair[1]]):
                 overlaps.append(pair)
             else:
                 pairs.append(pair)

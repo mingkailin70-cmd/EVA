@@ -53,3 +53,38 @@ class ClaimReview(TestCase):
         for who in ("bob","alice","alice"):
             with self.assertRaises(PermissionError):
                 desk.compare_claim(who,payload,infer)
+
+    @patch("public_web.network",return_value=(1,))
+    def test_snapshot_changed_before_issue_or_delivery(self,_):
+        from dataclasses import replace
+        from research_desk import summarize
+        for stage in ("direct","issue","before","during"):
+            desk=ResearchDesk()
+            key=desk.compare_start("alice","Python")["id"]
+            scope=desk.compares[key]
+            rows=scope["records"]=[(replace(c,session="alice",task=key),r) for c,r in (self.a,self.b)]
+            def change():
+                with desk.lock:
+                    if stage=="direct":
+                        rows.append(rows[0])
+                    else:
+                        rows.reverse()
+            def delayed(*args):
+                result=summarize(*args)
+                change()
+                return result
+            if stage in ("direct","issue"):
+                with patch("research_desk.summarize",delayed), self.assertRaises(PermissionError):
+                    desk.compare_review("alice",key,issue=stage=="issue")
+                self.assertNotIn("review",scope)
+                continue
+            ticket=desk.request("alice",dict(action="compare_review",id=key))
+            payload=dict(action="compare_claim",id=key,review=ticket["review"],pair=0,claim=self.claim)
+            if stage=="before":
+                change()
+            def infer(*args):
+                self.assertEqual(stage,"during")
+                change()
+                return json.dumps([["支持","A1"],["反对","B1"]])
+            with self.assertRaises(PermissionError):
+                desk.compare_claim("alice",payload,infer)

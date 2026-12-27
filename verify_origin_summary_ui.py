@@ -20,7 +20,8 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     web.network=lambda:route[0]
     def read(url,network,guard):
         guard();calls.append(url);assert network==route[0]
-        html=f'<title>Fixture</title><p>Python matching public documentation at {url} with distinct passage.</p>'
+        passage="public documentation describes export." if url.endswith("/a") else "examples explain how to read a file."
+        html=f'<title>Fixture</title><p>Python matching {passage}</p>'
         e=web.provenance.event(url,html.encode(),'TLSv1.3',b'cert',1,'article')
         peer='127.0.0.1' if url.endswith('/bad') else '8.8.8.8'
         e.update(trust='origin_tls',peer=peer,addresses=[peer],resolver='dns.google',redirects=0)
@@ -90,6 +91,26 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
             expect(page.locator('#compare-output')).to_contain_text('摘录不足')
             assert replay(r.request.post_data_json).status==409 and len(calls)==2
             print('Local synthetic model: insufficient, no new network, replay 409')
+            # 摘要生成后另一线程发起新预览，即使随即取消也不能签旧票。
+            import research_desk
+            from unittest.mock import patch
+            original=research_desk.summarize
+            def during_review(*args):
+                summary=original(*args)
+                def interrupt():
+                    desk=s.research_desk
+                    ticket=desk.compare_prepare(session,key,'https://www.w3.org/new')
+                    desk.request(session,dict(action='cancel',id=ticket['id']))
+                worker=threading.Thread(target=interrupt)
+                worker.start()
+                worker.join(timeout=2)
+                assert not worker.is_alive()
+                return summary
+            with patch.object(research_desk,'summarize',during_review):
+                stale=replay(dict(session=session,action='compare_review',id=key))
+                assert stale.status==409 and 'review' not in stale.json()
+            assert s.research_desk.compares[key]["pending"] is None
+            print('Concurrent prepare/cancel invalidated summary: HTTP 409')
             # Compare cancel clears pending ticket, no request.
             r=prepare('https://www.w3.org/new')
             pending=r.json()

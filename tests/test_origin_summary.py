@@ -89,3 +89,31 @@ class OriginSummaryTests(TestCase):
         self.assertFalse(result["claim_proven"])
         c = self.record("https://docs.python.org/a","c","Python proxy only",verify=False)
         self.assertEqual(self.compare([c])["observations"][0]["excerpts"],[])
+
+
+    def test_reprint_with_prefix_suffix_or_clipped_sentence(self):
+        a=self.record("https://docs.python.org/a","a","Python supports pattern matching in the current release and this feature is documented.")
+        b=self.record("https://developer.mozilla.org/b","b","Reprinted guide: Python supports pattern matching in the current release and this feature is documented with examples.")
+        r=self.compare([a,b])
+        self.assertEqual(r["candidate_pairs"],[])
+        self.assertEqual(len(r["overlapping_pairs"]),1)
+        self.assertFalse(r["claim_proven"])
+
+    def test_keyword_not_enough_for_long_overlap(self):
+        a=self.record("https://docs.python.org/a","a","First source: Python language features differ from other implementations of compilers.")
+        b=self.record("https://developer.mozilla.org/b","b","Second source: Python documentation covers practical examples of browser interoperability.")
+        r=self.compare([a,b])
+        self.assertEqual(r["overlapping_pairs"],[])
+        self.assertEqual(len(r["candidate_pairs"]),1)
+        self.assertFalse(r["publisher_independence_verified"])
+
+
+    def test_long_shared_material_can_have_conflicting_context(self):
+        a=self.record("https://docs.python.org/a","a","The claim is correct: Python pattern matching syntax appears in the release guide with many examples.")
+        b=self.record("https://developer.mozilla.org/b","b","The claim is not correct: Python pattern matching syntax appears in the release guide with many examples.")
+        r=self.compare([a,b])
+        self.assertEqual(r["candidate_pairs"],[])
+        self.assertEqual(len(r["overlapping_pairs"]),1)
+        self.assertIn("not correct",r["observations"][1]["excerpts"][0])
+        self.assertFalse(r["semantic_agreement_evaluated"])
+        self.assertFalse(r["claim_proven"])
