@@ -183,6 +183,16 @@ GOAL_HOST=GoalHost(goal_ro,fence_connect=goal_fence,report_output=REPORT_OUTPUT)
 PROJECT_DB=Path(os.environ.get("EVA_PROJECT_DB",str(DB.with_name(DB.stem+"-projects.sqlite3"))))
 if PROJECT_DB.resolve()==DB.resolve():raise RuntimeError("Project index must be separate from business DB")
 PROJECTS=LocalProjects(PROJECT_DB)
+PROJECT_GOALS = None
+# 候选仅允许指定独立业务库和项目库。正常启动不创建新表。
+if (os.getenv("EVA_PROJECT_GOALS")=="1" and "EVA_DB" in os.environ and "EVA_PROJECT_DB" in os.environ
+        and not any(p.resolve().is_relative_to((ROOT/"state").resolve()) for p in (DB,PROJECT_DB))):
+    import project_goal_binding
+    def binding_epoch(db, owner):
+        row=db.execute("""SELECT coalesce((SELECT rev FROM memory_acl_epoch WHERE session=?),0)
+            WHERE EXISTS(SELECT 1 FROM memory_access WHERE session=?)""",(owner,owner)).fetchone()
+        return str(row[0]) if row else None
+    PROJECT_GOALS=project_goal_binding.ProjectGoals(PROJECTS,connect,binding_epoch)
 INDEX_JOBS=index_jobs.IndexJobs(connect,goal_fence,GOAL_HOST,PROJECTS)
 AGENT = AgentLoop(connect, plan_agent, goal_grant=GOAL_HOST.grant)
 
@@ -211,6 +221,7 @@ def initialize():
         proactive.initialize(db)
         experience.initialize(db)
         goals_local.initialize(db)
+        if PROJECT_GOALS:project_goal_binding.initialize(db)
         session_memory.initialize(db)
         weekly_review.initialize(db)
         index_jobs.initialize(db)
@@ -433,7 +444,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/goals":
             with closing(connect()) as db:
                 db.execute("PRAGMA query_only=ON");db.execute("BEGIN")
-                return self.output(goals_local.overview(db))
+                result=goals_local.overview(db)
+                if PROJECT_GOALS:result["projectBinding"]=True
+                return self.output(result)
         if target.path == "/api/personal":
             try:
                 args = parse_qs(target.query, keep_blank_values=True, strict_parsing=True)
@@ -483,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
             agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
-            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/goals","/api/agent/project-preview","/api/experiences") else None)
+            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
 
@@ -844,6 +857,24 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError, research.http.client.HTTPException):
                     return self.output({"error":"连接中断、代理不可用或网络已变化，请重新预览。"},409)
 
+            if self.path == "/api/project-goals":
+                if not PROJECT_GOALS or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                    return self.output({"error":"项目绑定未开启或请求来源不符。"},403)
+                try:
+                    owner=session_key(payload.pop("session",None))
+                    action=payload.get("action")
+                    now=datetime.now(timezone.utc)
+                    with GOAL_HOST.lock:
+                        if owner in GOAL_HOST.access_pending:raise PermissionError()
+                        if action=="preview":
+                            result=PROJECT_GOALS.preview(owner,PROJECTS.selected(owner),payload,now)
+                            result["token"]=result.pop("nonce")
+                        elif action in ("cancel_goal","confirm") and set(payload)=={"action","token"}:
+                            result=PROJECT_GOALS.decide(owner,payload["token"],confirm=action=="confirm",now=now)
+                        else:raise ValueError()
+                except (PermissionError,ValueError,sqlite3.Error):
+                    return self.output({"error":"请检查会话授权、已选择项目和时间，重新预览后再确认。"},409)
+                return self.output(result)
             if self.path == "/api/goals":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:
                     return self.output({"error":"请在本机工作台确认。"},403)
@@ -1289,6 +1320,7 @@ def _run_service():
             pass
         finally:
             stopping.set()
+            if PROJECT_GOALS:PROJECT_GOALS.close()
             if picker is not None: picker.shutdown()
             try:
                 engine.shutdown()

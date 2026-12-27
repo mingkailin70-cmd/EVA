@@ -147,7 +147,7 @@ function sessionBusy(value){
 }
 async function switchSession(next){
   if(streaming||switching||taskBusy||next===session)return
-  clearWeek();resetSuggestions();clearPlan();clearGoalDraft('会话已切换，请重新预览目标。');switching=true;sessionBusy(true)
+  clearWeek();resetSuggestions();clearPlan();el('goal-bind').checked=false;clearGoalDraft('会话已切换，请重新预览目标。');switching=true;sessionBusy(true)
   resetWiki()
   req('/api/plan-tools',{session,action:'close'}).catch(()=>{})
   el('dynamic-status').textContent=''
@@ -293,6 +293,10 @@ function renderTodayFocus(focus){
 }
 window.addEventListener('storage',e=>{
   if(['eva.projectRegistryChanged','eva.accessChanged','eva.activeSession'].includes(e.key)){
+    if(el('goal-bind').checked){
+      el('goal-bind').checked=false
+      clearGoalDraft('项目或会话授权已变化，请重新预览。')
+    }
     clearTodayProject('登记或授权状态有变化，请重新刷新核对。')
     if(e.key==='eva.projectRegistryChanged')el('today-project-check').disabled=!el('access').checked||el('access').indeterminate
   }
@@ -737,7 +741,7 @@ const goalForm=el('goal-form'), goalStatus=el('goal-status'), goalList=el('goal-
 let goalSeq=0,goalEditing=0,goalBusy=false,goalDraft=null,goalTimer
 el('goal-start').value=beijing(Date.now()+86400000).slice(0,10)
 function cancelGoalTicket(draft){
-  return req('/api/goals',{action:'cancel_goal',session:draft.owner,token:draft.token})
+  return req(draft.url||'/api/goals',{action:'cancel_goal',session:draft.owner,token:draft.token})
 }
 function clearGoalDraft(message,consuming=false){
   const old=goalDraft,rev=++goalEditing
@@ -791,12 +795,15 @@ goalForm.onsubmit=async e=>{
   const owner=session,rev=goalEditing,expires=Date.now()+300000
   el('goal-preview').disabled=true
   try{
-    const {items,token}=await req('/api/goals',{action:'preview',session:owner,...fields})
+    const url=el('goal-bind').checked?'/api/project-goals':'/api/goals'
+    const {items,token,project,projectName}=await req(url,{action:'preview',session:owner,...fields})
     if(rev!==goalEditing||owner!==session||switching||!token||items.length!==fields.count){
-      if(token)await cancelGoalTicket({owner,token}).catch(()=>{})
+      if(token)await cancelGoalTicket({owner,token,url}).catch(()=>{})
       if(rev===goalEditing&&owner===session&&!switching)throw Error('预览不完整，请重试。')
       return
     }
+    if(project)lifeNode(el('goal-items'),'li','绑定项目：'+projectName+' · '+project)
+    el('goal-confirm').textContent=project?'确认绑定项目并添加待办':'确认添加'
     for(const item of items){
       const row=lifeNode(el('goal-items'),'li','')
       lifeNode(row,'time',beijing(item.due).slice(0,16))
@@ -804,7 +811,7 @@ goalForm.onsubmit=async e=>{
       if(item.conflict)lifeNode(row,'strong','时间冲突').className='goal-warning'
     }
     const conflicts=items.filter(item=>item.conflict).length
-    goalDraft={token,fields,expires,owner}
+    goalDraft={token,fields,expires,owner,url}
     goalStatus.textContent='共 '+items.length+' 次，预览 5 分钟内有效。'+(conflicts?'有 '+conflicts+' 次时间冲突，仍可确认添加。':'未发现时间冲突。')
     el('goal-draft').hidden=false
     goalTimer=setTimeout(()=>clearGoalDraft('预览已过期，请重新预览。'),expires-Date.now())
@@ -817,7 +824,7 @@ async function changeGoal(url,data,message){
   clearGoalDraft('正在更新计划…',data.action==='confirm')
   try{
     await req(url,data)
-    if(data.action==='confirm'){el('goal-title').value='';el('goal-steps').value=''}
+    if(data.action==='confirm'){el('goal-bind').checked=false;el('goal-title').value='';el('goal-steps').value=''}
     goalStatus.textContent=message
     try{await refresh(false);await refreshGoals()}
     catch{goalStatus.textContent=message+' 工作台刷新失败，请刷新页面。';await refreshGoals()}
@@ -829,7 +836,7 @@ el('goal-confirm').onclick=()=>{
   if(goalDraft.owner!==session||Date.now()>=goalDraft.expires||JSON.stringify(goalFields())!==JSON.stringify(goalDraft.fields)){
     clearGoalDraft('计划已变化或过期，请重新预览。');return
   }
-  changeGoal('/api/goals',{action:'confirm',session:goalDraft.owner,token:goalDraft.token},'已添加到待办，可在下方跟踪进度。')
+  changeGoal(goalDraft.url,{action:'confirm',session:goalDraft.owner,token:goalDraft.token},'已添加到待办，可在下方跟踪进度。')
 }
 async function previewMove(g,box){
   if(goalBusy||switching)return
@@ -936,8 +943,9 @@ async function refreshGoalWatches(){
 async function refreshGoals(){
   const seq=++goalSeq
   try{
-    const {goals}=await req('/api/goals')
+    const {goals,projectBinding}=await req('/api/goals')
     if(seq!==goalSeq)return
+    el('goal-bind-box').hidden=!projectBinding
     goalList.replaceChildren()
     for(const g of goals){
       const box=lifeNode(goalList,'article',''),head=lifeNode(box,'div','')
