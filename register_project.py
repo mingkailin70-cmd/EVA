@@ -11,11 +11,20 @@ def main():
  p.add_argument('--name',required=True)
  p.add_argument('--ocr-image',help='单张明确批准的非敏感PNG文件名（不自动扫描其他图片）')
  p.add_argument('--xlsx-file',help='明确批准一个静态 XLSX 文件名，不自动扫描表格')
+ p.add_argument('--pptx-file',help='仅批准一个 PPTX 文件名')
+ p.add_argument('--pptx-slide',type=int,help='原始页序号（从 1 开始，隐藏页计入序号但不可选）')
+ p.add_argument('--pptx-sha256',help='原文件 SHA-256，64 位小写十六进制')
  p.add_argument('--xlsx-sheet',help='明确批准该 XLSX 中一个可见工作表名')
  p.add_argument('--ocr-pdf',help='单个明确授权的非敏感静态PDF文件名')
  p.add_argument('--pdf-pages',help='明确授权页范围，例如 2 或 1-3；最多3页')
  g=p.add_mutually_exclusive_group(required=True);g.add_argument('--directory');g.add_argument('--choose',action='store_true')
  args=p.parse_args()
+ pptx_grant=None
+ provided=[args.pptx_file is not None,args.pptx_slide is not None,args.pptx_sha256 is not None]
+ if any(provided):
+  from project_pptx import grant_ok
+  pptx_grant={"name":args.pptx_file,"slide":args.pptx_slide,"sha256":args.pptx_sha256}
+  if not all(provided) or not grant_ok(pptx_grant):p.error("PPTX 须同时提供文件名、页码和完整 SHA-256")
  xlsx_grant=None
  if bool(args.xlsx_file)!=bool(args.xlsx_sheet):p.error('XLSX 文件名和工作表名须同时明确提供')
  if args.xlsx_file:
@@ -56,7 +65,13 @@ def main():
   confirm=xlsx_grant['name']+':'+xlsx_grant['sheet']
   print('仅索引明确批准的可见工作表字面值；跳过公式及错误缓存，数值保持存储原值，不读取其他工作表正文。')
   if input('再次输入文件名:工作表名确认 XLSX：').strip()!=confirm:print('未批准表格范围，不登记。');return
- try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant,xlsx_grant=xlsx_grant)
+ if pptx_grant:
+  confirm=f"{args.pptx_file}:{args.pptx_slide}:{args.pptx_sha256}"
+  print("只索引这页普通文本框的静态文字，不解析备注、图片或表格，不判断实际渲染可见性。文件变化须重新批准。")
+  print(confirm)
+  if input("再次输入 文件名:页码:SHA-256 确认：").strip()!=confirm:
+   print("未批准幻灯片范围，不登记。");return
+ try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant)
  except Refused as e:
   print('登记拒绝，未建立该项目索引：'+str(e));raise SystemExit(2) from None
  print('已登记项目：'+key+'。返回工作台刷新已登记项目。')

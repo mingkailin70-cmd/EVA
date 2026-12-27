@@ -6,6 +6,7 @@ import project_documents as docs
 import image_ocr as ocr
 import pdf_ocr as pdfocr
 import project_xlsx as xlsx
+import project_pptx as pptx
 class Refused(ValueError):pass
 k=c.WinDLL("kernel32",use_last_error=True)
 def api(name,returns,*args):
@@ -49,13 +50,15 @@ def approved_root(raw):
 
 class PinnedFiles:
  """短期快照：仅固定顶层只读句柄；有界UTF8或静态DOCX正文，不执行文档。"""
- def __init__(self,root,ocr_names=(),ocr_cache=None,pdf_grant=None,pdf_cache=None,guard=None,*,xlsx_grant=None):
+ def __init__(self,root,ocr_names=(),ocr_cache=None,pdf_grant=None,pdf_cache=None,guard=None,*,xlsx_grant=None,pptx_grant=None):
   guard=guard or (lambda:None);guard()
   if pdf_grant is not None and not pdfocr.grant_ok(pdf_grant):raise Refused('pdf_explicit_scope')
   if pdf_cache is not None and (not isinstance(pdf_cache,dict) or pdf_cache.get('grant')!=pdf_grant):raise Refused('pdf_cache_scope')
   self.pdf_grant=pdf_grant;self.pdf_witness=None
   if xlsx_grant is not None and not xlsx.grant_ok(xlsx_grant):raise Refused('xlsx_explicit_scope')
   self.xlsx_grant=dict(xlsx_grant) if xlsx_grant is not None else None;self.xlsx_source=None
+  if pptx_grant is not None and not pptx.grant_ok(pptx_grant):raise Refused("pptx_explicit_scope")
+  self.pptx_grant=dict(pptx_grant) if pptx_grant is not None else None;self.pptx_seen=False
   if not isinstance(ocr_names,(tuple,list)) or len(ocr_names)>1 or any(not ocr.basename(n) for n in ocr_names):raise Refused('ocr_explicit_filename_required')
   if ocr_cache is not None and set(ocr_cache)!=set(ocr_names):raise Refused('ocr_cache_scope')
   self.ocr_names=tuple(ocr_names);self.ocr_images={}
@@ -74,10 +77,12 @@ class PinnedFiles:
     image_allowed=suffix=='.png' and name in self.ocr_names
     pdf_allowed=suffix=='.pdf' and self.pdf_grant is not None and name==self.pdf_grant['name']
     xlsx_allowed=suffix=='.xlsx' and self.xlsx_grant is not None and name==self.xlsx_grant['name']
+    pptx_allowed=suffix==".pptx" and self.pptx_grant is not None and name==self.pptx_grant["name"]
+    if pptx_allowed and not path.is_file():raise Refused("pptx_non_regular")
     if xlsx_allowed and not path.is_file():raise Refused('xlsx_non_regular')
     if pdf_allowed and not path.is_file():raise Refused('pdf_non_regular')
     if image_allowed and not path.is_file():raise Refused('ocr_non_regular')
-    if (suffix not in (".txt",".md",".docx") and not image_allowed and not pdf_allowed and not xlsx_allowed) or not path.is_file():
+    if (suffix not in (".txt",".md",".docx") and not image_allowed and not pdf_allowed and not xlsx_allowed and not pptx_allowed) or not path.is_file():
      reason=("subdirectory_not_read" if not path.is_file() else
              ('pdf_ocr_not_approved' if self.pdf_grant else "pdf_parser_unavailable") if suffix==".pdf" else
              "active_document_refused" if suffix in (".docm",".dotm",".doc") else 'image_ocr_not_approved' if suffix=='.png' and self.ocr_names else "unsupported_format")
@@ -86,7 +91,7 @@ class PinnedFiles:
     try:
      instance=identity(h);fd=msvcrt.open_osfhandle(h,os.O_RDONLY|os.O_BINARY);h=None
      f=os.fdopen(fd,"rb",buffering=0);self.handles[name]=f
-     limit=pdfocr.PDF_LIMIT if pdf_allowed else ocr.PNG_LIMIT if image_allowed else xlsx.XLSX_LIMIT if xlsx_allowed else docs.DOCX_LIMIT if suffix==".docx" else docs.TXT_LIMIT
+     limit=pdfocr.PDF_LIMIT if pdf_allowed else ocr.PNG_LIMIT if image_allowed else xlsx.XLSX_LIMIT if xlsx_allowed else pptx.PPTX_LIMIT if pptx_allowed else docs.DOCX_LIMIT if suffix==".docx" else docs.TXT_LIMIT
      raw=f.read(limit+1)
      guard()
      total+=len(raw)
@@ -118,6 +123,10 @@ class PinnedFiles:
       self.xlsx_source={"file":name,"sheet":sheet["sheet"],"literalCells":len(sheet["cells"]),
                         "omittedFormulas":sheet["omittedFormulas"],"omittedErrors":sheet["omittedErrors"]}
       text="";segments=[]
+     elif pptx_allowed:
+      try:segments=pptx.read(raw,self.pptx_grant)
+      except docs.ParseRefused as e:raise Refused(str(e)) from None
+      self.pptx_seen=True;text=""
      elif suffix==".docx":
       try:segments=docs.docx_segments(raw)
       except docs.ParseRefused as e:raise Refused(str(e)) from None
@@ -137,6 +146,7 @@ class PinnedFiles:
    if set(self.ocr_names)!=set(self.ocr_images):raise Refused('ocr_image_missing_reapprove')
    if self.pdf_grant is not None and self.pdf_witness is None:raise Refused('pdf_missing_reapprove')
    if self.xlsx_grant is not None and self.xlsx_source is None:raise Refused('xlsx_missing_reapprove')
+   if self.pptx_grant is not None and not self.pptx_seen:raise Refused("pptx_missing_reapprove")
    if self._stamp()!=self.stamp:raise Refused("directory_changed")
    if not self.sources:raise Refused("no_supported_text")
   except BaseException:self.close();raise
@@ -151,6 +161,7 @@ class PinnedFiles:
   if self.ocr_images:result['ocr_images']=self.ocr_images
   if self.pdf_witness:result['pdf_ocr']=self.pdf_witness
   if self.xlsx_grant:result['xlsx_grant']=self.xlsx_grant;result['xlsx_source']=self.xlsx_source
+  if self.pptx_grant:result["pptx_grant"]=self.pptx_grant
   return result
  def close(self):
   self.closed=True

@@ -652,7 +652,7 @@ for(const app of ['Word','Excel']){
         }else if(kb){
           if(r.completion!=='registered_project_kb_search')return next('未获本次检索结果。');
           const data=r.observations.find(o=>o.tool===key).data;
-          for(const item of data.items)put(row,'p',item.file+' · '+(item.cell||item.number)+' · '+item.quote+' / SHA-256 '+item.content_sha256);
+          for(const item of data.items)put(row,'p',item.file+' · '+(/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 '+item.number:item.cell||item.number)+' · '+item.quote+' / SHA-256 '+item.content_sha256);
           next(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。',data.items.length>0,data.items.length?'ok':'empty',data.items.length);
         }else if(r.tool===key && r.writes===0)next(r.note,true,'ok',r.cards||0);
         else next('未取得只读预览。');

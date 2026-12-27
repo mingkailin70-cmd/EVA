@@ -251,7 +251,7 @@ $('project-confirm').onclick=async()=>{
    }else if(!d.items.length){put(box,'p','没有同时包含所有关键词的段落，也未找到完整的跨文件词项证据。');if(d.coverage?.missingTerms?.length)put(box,'p','未匹配词项：'+d.coverage.missingTerms.join('、'))}
    const hits=put(box,'ol',''),detail=put(box,'ol','');
    for(const item of d.items){
-    const where=item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number+
+    const where=item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number+
      ' · 字符 '+item.start+'–'+item.end;
     const row=put(hits,'li',where+' '),link=put(row,'a','查看对应原文快照');link.href='#kb-source-'+item.ref;
     const source=put(detail,'li',where);source.id='kb-source-'+item.ref;
