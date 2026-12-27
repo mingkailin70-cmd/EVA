@@ -101,7 +101,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert a.read(PART).count(OLD.encode())==1
                 assert b.read(PART)==a.read(PART).replace(OLD.encode(),escape(NEW).encode())
             assert not errors
-            (root/"xlsx-text-source.xlsx").write_bytes(raw);(root/"xlsx-text-output.xlsx").write_bytes(target.read_bytes())
             print(json.dumps(dict(state="pass",edge=browser.version,selected_sheet="Budget",cell="A1",old=OLD,new=NEW,source_sha256=digest,output_sha256=out["sha256"],source_identity_bytes_unchanged=True,others_and_styles_unchanged=True,cell_type_unchanged=True,formulas=0,shared_rich_formula_hidden_external_protected_denied=True,formula_prefix_and_escape_seq_refused=True,cancel_zero=True,new_copy_one=True,local_preview_and_confirmation=True,default_off=True,web_text_not_returned=True,js_errors=len(errors)),ensure_ascii=True))
             browser.close()
     finally:

@@ -104,7 +104,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert b.read(SHARED)==a.read(SHARED).replace(b'uniqueCount="2"',b'uniqueCount="3"').replace(b"</sst>",item+b"</sst>")
                 assert shared_info(b,xml(b.read(PART)))==([OLD,EXISTING,NEW],{"A1":2,"B1":0,"C1":1})
             assert not errors
-            (root/"xlsx-shared-source.xlsx").write_bytes(raw);(root/"xlsx-shared-output.xlsx").write_bytes(target.read_bytes())
             print(json.dumps(dict(state="pass",edge=browser.version,selected_sheet="Budget",cell="A1",source_sha256=digest,output_sha256=out["sha256"],source_identity_bytes_unchanged=True,others_and_styles_unchanged=True,cell_type="s",old_shared_entry_bytes_unchanged=True,other_old_reference_preserved="B1",count_before=3,count_after=3,unique_before=2,unique_after=3,new_index=2,reuse_existing_static_pass=True,singleton_counts_rich_denied=True,formulas=0,cancel_zero=True,new_copy_one=True,local_preview_and_confirmation=True,default_off=True,web_text_not_returned=True,js_errors=len(errors)),ensure_ascii=True))
             browser.close()
     finally:

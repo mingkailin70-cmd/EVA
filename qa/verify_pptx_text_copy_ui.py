@@ -1,6 +1,6 @@
 """真实隐藏 Edge + localhost/SQLite + 合成 NTFS；本机对话授权夹具，不启动 Office。"""
 from pathlib import Path
-import sys,os,tempfile,threading,hashlib,io,zipfile,json,shutil
+import sys,os,tempfile,threading,hashlib,io,zipfile,json
 from contextlib import closing
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
@@ -113,7 +113,6 @@ with tempfile.TemporaryDirectory() as tmp:
             except PermissionError:pass
             else:raise AssertionError("replay")
             assert not errors and hashlib.sha256(template.read_bytes()).hexdigest()==template_sha
-            shutil.copy2(source,root/"pptx-text-source.pptx");shutil.copy2(result,root/"pptx-text-result.pptx")
             print(json.dumps(dict(state="pass",edge=browser.version,template_sha256=template_sha,source_sha256=source_sha,output_sha256=out["sha256"],slide=1,shape="2",old=OLD,new=NEW,source_unchanged=True,only_target_text_bytes=True,other_parts_styles_unchanged=True,local_preview_exact=True,local_supported_shape_choice=True,web_raw_hidden=True,cancel_no_write=True,replay_denied=True,wrong_owner_path_denied=True,default_off=True,one_output=True,js_errors=len(errors)),ensure_ascii=False))
             browser.close()
     finally:

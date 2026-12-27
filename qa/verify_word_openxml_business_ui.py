@@ -1,6 +1,6 @@
 """Actual hidden Edge/local backend, native picker dialog fixture, real NTFS DOCX."""
 from pathlib import Path
-import sys,os,tempfile,threading,hashlib,io,zipfile,json,shutil
+import sys,os,tempfile,threading,hashlib,io,zipfile,json
 from contextlib import closing
 from unittest.mock import patch
 from playwright.sync_api import sync_playwright,expect
@@ -119,7 +119,6 @@ with tempfile.TemporaryDirectory() as tmp:
             except PermissionError:pass
             else:raise AssertionError("replay accepted")
             assert not errors
-            shutil.copy2(result,root/"word-openxml-business-evidence.docx")
             print(json.dumps(dict(state="pass",edge=browser.version,source_sha256=source_sha,output_sha256=out["sha256"],source_unchanged=True,only_target_xml_append=True,other_parts_and_styles_unchanged=True,local_preview_exact=True,web_raw_hidden=True,cancel_no_write=True,stale_denied=True,replay_denied=True,wrong_owner_path_confirm_denied=True,default_off=True,macros_external_refused=True,one_output=True,js_errors=len(errors)),ensure_ascii=False))
             browser.close()
     finally:
