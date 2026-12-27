@@ -1,8 +1,7 @@
-"""Optional numeric literal edit in a new copy of one strictly scoped simple XLSX."""
+"""仅在获准的简单工作簿副本中修改普通数值。"""
 import hashlib,io,os,zipfile
 from copy import copy
 from decimal import Decimal,InvalidOperation
-from pathlib import Path
 from xml.parsers import expat
 from file_copy_port import FileCopy,read_pinned
 from project_documents import ParseRefused,xml
@@ -24,6 +23,17 @@ def value(raw,grant,cell):
             if (styles.tag!=x.S+"styleSheet" or len(formats)!=1 or not len(formats[0])
                     or formats[0][0].tag!=x.S+"xf" or formats[0][0].get("numFmtId")!="0"):
                 raise ParseRefused("xlsx_edit_default_numeric_format")
+            # 单元格即使标为常规，也可能从命名样式继承日期格式。
+            xf = formats[0][0]
+            bases = styles.findall(x.S + "cellStyleXfs")
+            if bases or "xfId" in xf.attrib:
+                ref = xf.get("xfId", "0")
+                if len(bases) != 1 or len(ref) > 6 or not ref.isascii() or not ref.isdigit():
+                    raise ParseRefused("xlsx_edit_default_numeric_format")
+                index = int(ref)
+                if (index >= len(bases[0]) or bases[0][index].tag != x.S + "xf"
+                        or bases[0][index].get("numFmtId") != "0"):
+                    raise ParseRefused("xlsx_edit_default_numeric_format")
         path=paths[0];sheet=xml(z.read(path))
         if any(sheet.find(x.S+n) is not None for n in ("sheetProtection","mergeCells","autoFilter")):
             raise ParseRefused("xlsx_edit_protected_or_complex")
