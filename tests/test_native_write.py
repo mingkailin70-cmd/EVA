@@ -14,14 +14,16 @@ class SelectedWriteTests(unittest.TestCase):
         if not Path(native.__file__).with_name('DesktopBridge.exe').exists():self.skipTest('sealed bridge must be installed')
         self.pin=self.picker.pin(self.path)
         self.identity={'hwnd':123,'pid':456,'started':789,'image':str(self.path)}
-        self.focus=True;self.root='root-id';self.value='synthetic private old';self.writes=0;self.on_write=None
+        self.focus=True;self.root='root-id';self.value='synthetic private old';self.writes=0;self.on_write=None;self.on_read=None
         def identity(hwnd):
             if not self.focus or hwnd!=123:raise native.Denied('user_focus_changed')
             return dict(self.identity)
         def bridge(*a,**kw):
             q=json.loads(kw['input']);op=q['op'];r={'ok':True}
             if op=='register':r.update(root=self.root,items=[{'id':'control-id','name':'fixture','writable':True}])
-            elif op=='read':r.update(value=self.value,writes=0)
+            elif op=='read':
+                if self.on_read:self.on_read()
+                r.update(value=self.value,writes=0)
             elif op=='write':
                 self.assertEqual(q['root'],self.root);self.assertEqual(q['target'],'control-id');self.assertEqual(q['expected'],self.value)
                 if self.on_write:self.on_write()
@@ -70,6 +72,30 @@ class SelectedWriteTests(unittest.TestCase):
         with self.assertRaises(native.VerifyRequired):self.picker.commit(self.task,offer)
         self.assertEqual(captured,[{'state':'cancelled','writes':None}]);self.assertEqual(self.writes,1)
         with self.assertRaises(PermissionError):offer.commit()
+    def test_local_revoke_during_actual_host_preview(self):
+        task=self.registry.request('alice',{'action':'confirm'})['id']
+        job=self.registry.jobs[task]; revoked=[]
+        self.on_read=lambda:revoked.append(self.picker.cancel_pending(task))
+        with self.assertRaises((PermissionError,native.Denied)):
+            self.picker.confirm(task,self.pin,dict(self.identity),'control-id','draft')
+        self.assertEqual(revoked,[True]);self.assertEqual(job.state,'cancelled')
+        self.assertEqual(self.writes,0);self.assertNotIn(task,self.registry.jobs)
+        self.assertFalse(self.picker.cancel_pending(task))
+    def test_local_revoke_during_native_write_does_not_claim_zero(self):
+        offer=self.offer();job=self.registry.jobs[self.task];revoked=[]
+        self.on_write=lambda:revoked.append(self.picker.cancel_pending(self.task))
+        with self.assertRaises(native.VerifyRequired):self.picker.commit(self.task,offer)
+        self.assertEqual(revoked,[True]);self.assertIsNone(job.writes)
+        self.assertEqual(self.writes,1);self.assertNotIn(self.task,self.registry.jobs)
+        with self.assertRaises(PermissionError):offer.commit()
+    def test_shutdown_during_host_preview_revokes_claim(self):
+        task=self.registry.request('alice',{'action':'confirm'})['id']
+        job=self.registry.jobs[task]
+        self.on_read=self.picker.shutdown
+        with self.assertRaises((PermissionError,native.Denied)):
+            self.picker.confirm(task,self.pin,dict(self.identity),'control-id','draft')
+        self.assertEqual(job.state,'cancelled');self.assertEqual(self.writes,0)
+        self.assertNotIn(task,self.registry.jobs)
     def test_default_still_zero_write(self):
         self.registry.allow_write=False
         task=self.registry.request('alice',{'action':'confirm'})['id']

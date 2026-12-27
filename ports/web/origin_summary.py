@@ -64,6 +64,12 @@ def _matched_windows(sentences, term):
     return windows
 
 
+def overlap_keys(excerpts, term):
+    """两种读取路径都按命中句及其长片段判重，不据此推断语义。"""
+    sentences = _matched_sentences(excerpts, term)
+    return sentences | _matched_windows(sentences, term)
+
+
 def summarize(owner, session, task, term, records, current):
     """records 是宿主同次已完成 ResearchDesk.read_url 的登记与返回值对。"""
     def guard():
@@ -119,8 +125,7 @@ def summarize(owner, session, task, term, records, current):
                              excerpts=[p["text"] for p in passages] if origin else []))
     # 同发布方或同正文/相同摘录，不能作不同来源计数。
     matches = [o for o in observed if o["trust"] == "origin_tls" and o["excerpt_sha256"]]
-    sentences = {o["url"]: _matched_sentences(o["excerpts"], term) for o in matches}
-    windows={url:_matched_windows(parts,term) for url,parts in sentences.items()}
+    keys = {o["url"]: overlap_keys(o["excerpts"], term) for o in matches}
     pairs, overlaps = [], []
     for i, a in enumerate(matches):
         for b in matches[i+1:]:
@@ -129,8 +134,7 @@ def summarize(owner, session, task, term, records, current):
             pair = (a["url"], b["url"])
             if (a["body_sha256"] == b["body_sha256"]
                     or set(a["excerpt_sha256"]) & set(b["excerpt_sha256"])
-                    or sentences[pair[0]] & sentences[pair[1]]
-                    or windows[pair[0]] & windows[pair[1]]):
+                    or keys[pair[0]] & keys[pair[1]]):
                 overlaps.append(pair)
             else:
                 pairs.append(pair)

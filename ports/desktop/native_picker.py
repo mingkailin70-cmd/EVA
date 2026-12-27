@@ -12,11 +12,12 @@ class NativePicker:
         self.lock = RLock()
         self.jobs = {}
         self.writes = {}
+        self.inflight = {}
         self.closed = False
 
     def offer(self, task, callback, cancel=None):
         with self.lock:
-            if self.closed or task in self.jobs or not callable(callback) or (cancel is not None and not callable(cancel)):
+            if self.closed or task in self.jobs or task in self.inflight or task in self.writes or not callable(callback) or (cancel is not None and not callable(cancel)):
                 raise PermissionError("picker_unavailable")
             self.jobs[task] = (callback, time.monotonic() + 60, cancel)
 
@@ -24,15 +25,17 @@ class NativePicker:
         with self.lock:
             self.jobs.pop(task, None)
             self.writes.pop(task, None)
+            self.inflight.pop(task, None)
 
     def cancel_pending(self, task):
         # Local rejection removes the offer first; host callback revokes the same ticket.
         with self.lock:
             entry = self.jobs.pop(task, None)
             write = self.writes.pop(task, None)
-        if entry is None and write is None:
+            active = self.inflight.pop(task, None)
+        if entry is None and write is None and active is None:
             return False
-        cancel = entry[2] if entry is not None else write[1]
+        cancel = entry[2] if entry is not None else (write[1] if write is not None else active[1])
         if cancel is not None:
             cancel()
         return True
@@ -83,19 +86,30 @@ class NativePicker:
         with self.lock:
             self._active(task)
             callback, _, cancel = self.jobs.pop(task)
-        result = callback(identity["hwnd"], pin, control, proposal, identity)
-        if type(result) is LocalWriteConsent:
+            # 回调运行期间仍保留撤权入口；不允许已取消预览产生新的写入令牌。
+            token = (object(), cancel)
+            self.inflight[task] = token
+        try:
+            result = callback(identity["hwnd"], pin, control, proposal, identity)
             try:
                 with self.lock:
-                    if self.closed:
-                        raise PermissionError("picker_unavailable")
-                    result.valid()
-                    self.writes[task] = (result, cancel)
+                    if self.closed or self.inflight.get(task) is not token:
+                        raise PermissionError("picker_cancelled")
+                    if type(result) is LocalWriteConsent:
+                        result.valid()
+                        del self.inflight[task]
+                        self.writes[task] = (result, cancel)
+                        return result
             except Exception:
-                if cancel is not None:
-                    cancel()
+                with self.lock:
+                    owns = self.inflight.get(task) is token
+                    if owns: del self.inflight[task]
+                if owns and cancel is not None: cancel()
                 raise
-            return result
+        finally:
+            with self.lock:
+                if self.inflight.get(task) is token:
+                    del self.inflight[task]
 
     def has_write(self, task, offer):
         with self.lock:
@@ -108,8 +122,15 @@ class NativePicker:
             if self.closed or entry is None or entry[0] is not offer:
                 raise PermissionError("native_write_expired")
             del self.writes[task]
-        offer.valid()
-        return offer.commit()
+            token = (object(), entry[1])
+            self.inflight[task] = token
+        try:
+            offer.valid()
+            return offer.commit()
+        finally:
+            with self.lock:
+                if self.inflight.get(task) is token:
+                    del self.inflight[task]
 
     def shutdown(self):
         with self.lock:
@@ -118,7 +139,9 @@ class NativePicker:
             self.jobs.clear()
             writes = tuple(self.writes.values())
             self.writes.clear()
-        for _, cancel in writes:
+            active = tuple(self.inflight.values())
+            self.inflight.clear()
+        for _, cancel in (*writes, *active):
             if cancel is not None:
                 cancel()
         for _, _, cancel in jobs:

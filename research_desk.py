@@ -427,7 +427,7 @@ class ResearchDesk:
                     raise PermissionError()
                 stage = scope.confirm_sources(owner,job["proposal"])
                 review = execute(stage,"web.general.compare")["web.general.compare"]
-                result = dict(status=review["status"],sources=[],pages=[
+                result = dict(status=review["status"],overlapping_passage_content=review["overlapping_passage_content"],sources=[],pages=[
                     dict(url=o["url"], passages=[p["text"] for p in o["passages"]],
                          evidence=dict(query=o["query"], trust=o["trust"], tls=o["receipt"]["tls"],
                                        observed_at=o["receipt"]["observed_at"],

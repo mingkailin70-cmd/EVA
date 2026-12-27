@@ -19,7 +19,8 @@ class DeskTests(unittest.TestCase):
             text=''.join(f'<h2><a href="https://{host}/test">Python reference</a></h2>'
                          for host in ("docs.python.org","developer.mozilla.org"))
         else:
-            text=f"<title>Reference</title><p>Python reference and examples for the public page at {url}.</p>"
+            topic="reading files with pathlib" if "python.org" in url else "browser integration examples"
+            text=f"<title>Reference</title><p>Python reference on {topic} for the public page at {url}.</p>"
         events.append(web.provenance.event(url,text.encode(),"TLSv1.3",b"test",1))
         return text
 
@@ -37,10 +38,41 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(len(self.calls),1)
         data=self.call("read",nonce=proposal["nonce"])
         self.assertEqual(data["status"],"two_distinct_publisher_observations")
+        self.assertFalse(data["overlapping_passage_content"])
         self.assertEqual(data["sources"],[])
         with self.assertRaises(PermissionError):
             self.call("read",nonce=proposal["nonce"])
         self.assertEqual(len(self.calls),3)
+
+    def test_two_distinct_bodies_reprinting_same_matching_sentence_not_two_observations(self):
+        proposal=self.select()
+        def reprinted(url,route,guard,events):
+            self.calls.append(url)
+            text=f"<title>Reference</title><p>Python documentation states this sentence.</p><p>Other content {url}.</p>"
+            events.append(web.provenance.event(url,text.encode(),"TLSv1.3",b"test",1))
+            return text
+        with patch.object(web,"fetch",reprinted):
+            data=self.call("read",nonce=proposal["nonce"])
+        self.assertEqual(data["status"],"insufficient_distinct_observations")
+        self.assertTrue(data["overlapping_passage_content"])
+        self.assertEqual(len({p["evidence"]["body_sha256"] for p in data["pages"]}),2)
+        self.assertEqual(len({p["evidence"]["excerpt_sha256"][0] for p in data["pages"]}),2)
+        self.assertEqual(data["sources"],[])
+        self.assertEqual(len(self.calls),3)
+
+    def test_reprinted_passage_with_unique_prefix_and_suffix(self):
+        proposal=self.select()
+        def fetch(url,route,guard,events):
+            guard()
+            label="Editorial" if "python.org" in url else "News"
+            text=f"<title>{label}</title><p>{label} Python documentation lists the exact steps to install this package on {label}.</p>"
+            events.append(web.provenance.event(url,text.encode(),"TLSv1.3",b"test",1))
+            return text
+        with patch.object(web,"fetch",fetch):
+            result=self.call("read",nonce=proposal["nonce"])
+        self.assertTrue(result["overlapping_passage_content"])
+        self.assertEqual(result["status"],"insufficient_distinct_observations")
+        self.assertEqual(result["sources"],[])
 
     def test_cancelled(self):
         self.call("cancel")

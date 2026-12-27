@@ -563,6 +563,7 @@ for(const app of ['Word','Excel']){
           return;
         }
         if(r.draft)offerOffice(id,r);
+        if(r.overlapping_passage_content)put(out,'p','两个页面存在重复匹配句，不计作两份不同证据。');
         reset((r.status==='two_distinct_publisher_observations'?'两个发布方均有匹配段落。':'缺少两个不同发布方的匹配正文。')+'代理上游及结论一致性未核验，仅供参考。',true);
       }
     }catch{if(stamp===version)reset('工作台连接中断。请重新预览，不会自动重试。');}

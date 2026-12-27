@@ -276,6 +276,18 @@ def search(rows,query):
         score,row,covered=min(options,key=lambda x:(
             -len(remaining.intersection(x[2])),-x[0],x[1]["file"],x[1].get('page',0),x[1]["number"],x[1]["start"],x[1]["ref"]))
         chosen.append((row,covered));remaining.difference_update(covered)
+    if not remaining and len({row["file"] for row,_ in chosen})==1:
+        # 高分原文可能集中在一个文件；已有其他文件的真实命中时，从该文件开始重新覆盖。
+        primary=chosen[0][0]["file"]
+        outside=[x for x in partial if x[1]["file"]!=primary]
+        if outside:
+            _,row,covered=min(outside,key=lambda x:(
+                -len(x[2]),-x[0],x[1]["file"],x[1].get('page',0),x[1]["number"],x[1]["start"],x[1]["ref"]))
+            selected=[(row,covered)];remaining=set(words)-set(covered)
+            for row,covered in chosen:
+                if remaining.intersection(covered):
+                    selected.append((row,covered));remaining.difference_update(covered)
+            chosen=selected
     if remaining or len(chosen)>MAX_RESULTS or len({row["file"] for row,_ in chosen})<2:
         return {**result,"coverage":{"state":"no_cross_file_evidence","missingTerms":[],"termEvidence":[]}}
     return {"items":[row for row,_ in chosen],"matchedPassages":len(partial),

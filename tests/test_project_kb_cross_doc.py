@@ -109,6 +109,41 @@ class CrossDocumentKB(unittest.TestCase):
         self.assertNotIn("合成样例乙",json.dumps(self.frames,ensure_ascii=False))
         self.assertEqual(result["conflicts"],[])
 
+    def test_lower_rank_cross_file_still_covers_terms(self):
+        # Both high-scoring lines are in one TXT; a weaker DOCX still has literal evidence.
+        self.a.write_text("alpha alpha alpha\nbeta beta beta\n",encoding="utf8")
+        docx(self.b,"alpha source")
+        self.store.refresh("alice",self.project)
+        result=self.search("alpha beta")
+        self.assertEqual(result["method"],"lexical_cross_document_evidence")
+        self.assertEqual(result["coverage"]["state"],"terms_only_not_joined")
+        self.assertEqual(result["matchedFiles"],2)
+        by={p["ref"]:p for p in result["items"]}
+        self.assertEqual({p["file"] for p in by.values()},{self.a.name,self.b.name})
+        for t in result["coverage"]["termEvidence"]:
+            self.assertTrue(t["refs"])
+            for ref in t["refs"]:
+                row=by[ref]
+                self.assertIn(t["term"],docs.key(row["quote"]))
+                self.assertEqual(row["content_sha256"],digest(self.root/row["file"]))
+        self.assertFalse(result["conflicts"])
+        self.assertEqual({x["term"] for x in result["coverage"]["termEvidence"]},{"alpha","beta"})
+
+    def test_cross_file_reselection_keeps_all_three_terms(self):
+        self.a.write_text("alpha alpha alpha alpha\nbeta beta beta beta\ngamma gamma gamma gamma\n",encoding="utf8")
+        docx(self.b,"alpha gamma source")
+        self.store.refresh("alice",self.project)
+        result=self.search("alpha beta gamma")
+        self.assertEqual(result["coverage"]["state"],"terms_only_not_joined")
+        self.assertEqual(len(result["items"]),2)
+        by={p["ref"]:p for p in result["items"]}
+        self.assertEqual({p["file"] for p in by.values()},{self.a.name,self.b.name})
+        for t in result["coverage"]["termEvidence"]:
+            self.assertTrue(t["refs"])
+            for ref in t["refs"]:
+                self.assertIn(t["term"],docs.key(by[ref]["quote"]))
+        self.assertEqual({x["term"] for x in result["coverage"]["termEvidence"]},{"alpha","beta","gamma"})
+
     def test_full_match_comparison_keeps_low_rank_file_and_exact_sources(self):
         # Three high frequency files exhaust the old eight-passage quota.
         for i in range(3):

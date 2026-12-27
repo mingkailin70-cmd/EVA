@@ -10,6 +10,7 @@ import public_web as web
 import source_receipt as provenance
 from tool_run import ToolRun
 from .web_session import WebTools
+from .origin_summary import overlap_keys
 # Independently reviewed public reader hosts from prior actual evidence; never infer new host permission.
 # The exact reader list lives in public_web, shared with the established search path.
 def digest(s):return sha256(s.encode("utf8")).hexdigest()
@@ -231,8 +232,13 @@ class GeneralBingSession:
         if set(self.reads)!={x[1] for x in self.proposal.selected}:raise PermissionError("evidence_incomplete")
         records=list(self.reads.values());coverage=[x for x in records if x["passages"]]
         publisher_count=len(set(x["publisher"] for x in coverage));body_count=len(set(x["body_sha256"] for x in coverage))
-        status="two_distinct_publisher_observations" if publisher_count>=2 and body_count>=2 else "insufficient_distinct_observations"
-        self.comparison={"topic":self.proposal.topic,"terms":list(self.proposal.terms),"status":status,"observations":deepcopy(records),"matching_publisher_count":publisher_count,"distinct_body_count":body_count,"publisher_independence_verified":False,"independent_origin_verified":False,"semantic_agreement_evaluated":False,"claim_proven":False,"trust":"unverified_proxy","sources":[]}
+        # 不把不同页面上的相同正文摘录计作两份不同证据；这仍不是来源独立性证明。
+        overlap=False
+        if len(coverage)==2:
+            a,b=([p["text"] for p in x["passages"]] for x in coverage)
+            overlap=any(overlap_keys(a,t) & overlap_keys(b,t) for t in self.proposal.terms)
+        status="two_distinct_publisher_observations" if publisher_count>=2 and body_count>=2 and not overlap else "insufficient_distinct_observations"
+        self.comparison={"topic":self.proposal.topic,"terms":list(self.proposal.terms),"status":status,"observations":deepcopy(records),"matching_publisher_count":publisher_count,"distinct_body_count":body_count,"overlapping_passage_content":overlap,"publisher_independence_verified":False,"independent_origin_verified":False,"semantic_agreement_evaluated":False,"claim_proven":False,"trust":"unverified_proxy","sources":[]}
         self.guard()
         return {"state":status}
     def host_review(self):

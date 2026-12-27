@@ -17,13 +17,14 @@ def _window(now, slots):
     pad = timedelta(minutes=15)
     length = timedelta(minutes=20)
     start = max(now.replace(hour=7, minute=0, second=0, microsecond=0), now)
-    if start.second or start.microsecond:
-        start = start.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    def ceil_minute(t):
+        return t.replace(second=0, microsecond=0) + timedelta(minutes=1) if t.second or t.microsecond else t
+    start = ceil_minute(start)
     finish = start.replace(hour=22, minute=0)
     for slot in sorted(slots):
         if slot - pad >= start + length:
             break
-        start = max(start, slot + pad)
+        start = max(start, ceil_minute(slot + pad))
     if start + length <= finish:
         return f"{start:%H:%M}–{start + length:%H:%M}"
     return None
@@ -47,16 +48,24 @@ def _build(db, session, now):
     end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     slots = defaultdict(list)
     refs = defaultdict(list)
+    # 只为推荐时段保留刚过期的提醒和精确秒数，不把它们当作下一项。
+    window_slots = []
+    margin_start = now - timedelta(minutes=15)
     rows = db.execute("""SELECT id,due, content FROM entries WHERE kind='task' AND done=0
                          AND julianday(due)>=julianday(?) AND julianday(due)<julianday(?) ORDER BY julianday(due),id""",
-                      (now.astimezone(life.UTC).isoformat(), end.astimezone(life.UTC).isoformat()))
+                      (margin_start.astimezone(life.UTC).isoformat(), end.astimezone(life.UTC).isoformat()))
     for row in rows:
         due = datetime.fromisoformat(row["due"]).astimezone(life.BJ)
+        window_slots.append(due)
+        if due < now:
+            continue
         rounded=due.replace(second=0,microsecond=0)
         slots[rounded].append(_short(row["content"],32))
         refs[rounded].append({"kind":"task","id":row["id"]})
     for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
         for _, delivery in life.occurrences(rule, now):
+            if margin_start <= delivery < end:
+                window_slots.append(delivery)
             if now <= delivery < end:
                 slots[delivery].append("周期 · " + _short(rule["label"], 32))
                 refs[delivery].append({"kind":"rule","id":rule["id"]})
@@ -101,7 +110,7 @@ def _build(db, session, now):
             goal = next((item["text"] for group in profile["groups"] if group["label"] == "当前目标"
                          for item in group["items"]), None)
     if goal or brief["open"]:
-        window = _window(now, points)
+        window = _window(now, window_slots)
         tools.append("提醒间隔")
         title = "推进个人目标" if goal else "整理未定时间的待办"
         reason = _short(goal) if goal else f"还有 {brief['open']} 项未定时间，可先挑一项确定下一步"
