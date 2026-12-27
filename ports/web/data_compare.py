@@ -120,6 +120,20 @@ def value(result,selection):
                 passage_sha256=p["sha256"],original=p["text"],value=raw,**where)
 
 
+def direct_upstream(left,right):
+    # 只认双方当前已核回执中完整且精确一致的原URL，不追链接、不猜简称、域名或变体。
+    if left is None or right is None or left["url"]==right["url"]:return []
+    links=[]
+    for source,target,direction in ((left,right,"A→B"),(right,left,"B→A")):
+        for item in source.get("context",[]):
+            if item["kind"]=="upstream" and item["value"]==target["url"]:
+                links.append(dict(direction=direction,source_url=source["url"],target_url=target["url"],
+                                  table=source["table"],row=source["row"],column=item["column"],header=item["header"],
+                                  body_sha256=source["body_sha256"],passage_sha256=source["passage_sha256"],
+                                  header_sha256=source["header_sha256"],target_body_sha256=target["body_sha256"]))
+    return links
+
+
 def compare(first,second,selection,conditions):
     if type(conditions) is not dict or set(conditions)!={"quantity","period","unit"} or any(
         type(v) is not str or len(v)>80 or any(ord(c)<32 for c in v) for v in conditions.values()):
@@ -133,9 +147,11 @@ def compare(first,second,selection,conditions):
     status="insufficient"
     if complete:
         status=literal
-    same=(shared or urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname or
+    direct=direct_upstream(left,right)
+    same=(shared or bool(direct) or urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname or
           first["receipt"]["digest"]==second["receipt"]["digest"])
     return dict(state="compared",comparison=status,literal_relation=literal,context_status=metadata,
-                context_differences=differences,shared_upstream_observed=shared,observations=[left,right],conditions=conditions,
+                context_differences=differences,shared_upstream_observed=shared,direct_upstream_observed=direct,
+                observations=[left,right],conditions=conditions,
                 relation="possible_shared_source" if same else "unknown",
                 sources=[],publisher_independence_verified=False,claim_proven=False)

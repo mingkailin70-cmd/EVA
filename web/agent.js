@@ -1278,7 +1278,11 @@ function offerVerification(box,link,word){
         put(answer,'p',contextLabels[r.context_status]||contextLabels.metadata_pending);
         put(answer,'p',label[r.literal_relation||r.comparison]);
         put(answer,'p','用户声明：'+r.conditions.quantity+' / '+r.conditions.period+' / '+r.conditions.unit);
-        put(answer,'p',(r.shared_upstream_observed?'明确转载/上游列字面相同，可能同源。':r.relation==='possible_shared_source'?'域名或正文相同，可能同源。':'来源关系未知。')+' 不作为独立可信引用。');
+        put(answer,'p',(new Set(r.direct_upstream_observed?.map(x=>x.direction)).size===2?'两份表格的上游列相互指向，不能视为独立证据。':r.direct_upstream_observed?.length?'一份表格的上游列指向另一份的原网址，可能存在转引。':r.shared_upstream_observed?'明确转载/上游列字面相同，可能同源。':r.relation==='possible_shared_source'?'域名或正文相同，可能同源。':'来源关系未知。')+' 不作为独立可信引用。');
+        for(const link of r.direct_upstream_observed||[]){
+          put(answer,'p','原文上游方向 '+link.direction+'：'+link.source_url+' 表 '+link.table+' 行 '+link.row+' 列 '+link.column+' '+link.header+' → '+link.target_url);
+          put(answer,'small','上游列头 SHA-256 '+link.header_sha256+' / 行 SHA-256 '+link.passage_sha256+' / 对方正文 SHA-256 '+link.target_body_sha256);
+        }
         for(const value of r.observations){
           if(!value)continue;
           const location=Number.isInteger(value.table)?'表 '+value.table+' 行 '+value.row+' 列 '+value.column+'（'+value.header+'）':value.json_pointer??('物理行 '+value.line+' 列 '+value.column);
