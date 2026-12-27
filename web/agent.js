@@ -821,7 +821,7 @@ for(const app of ['Word','Excel']){
             if(data.coverage?.missingTerms?.length)put(row,'p','所选文件未匹配词项：'+data.coverage.missingTerms.join('、'));
             showPartialEvidence(row,data.coverage,'outline-kb-partial-');
           }
-          if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method);
+          if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method,!data.selectedSources);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
           for(const review of data.comparison?.amountReviews||[]){
             const amounts=review.entries.map(e=>data.items.find(item=>item.ref===e.ref).file+' '+e.amount+review.unit);
@@ -1462,7 +1462,7 @@ function offerVerification(box,link,word){
 }
 
 // 只提交本次已展示的引用编号。原文与本机输出目录均由宿主核对。
-function offerExcerpt(row,job,offer,items,current,api,method){
+function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
   function position(item){
     const ext=item.file.split('.').pop().toLowerCase();
     if(ext==='txt'||ext==='md')return '行 '+item.number;
@@ -1508,6 +1508,56 @@ function offerExcerpt(row,job,offer,items,current,api,method){
     mode.onchange=()=>{fields.hidden=mode.value!=='checklist'};
   }
   let dropped=false;
+  if(canJoin&&method==='lexical_and'){
+    const group=put(box,'div','');
+    const input=put(put(group,'label','同一项目追加一次检索 '),'input','');
+    input.maxLength=80;
+    const add=put(group,'button','核对第二次读取范围');
+    const dropFirst=job.dropExcerpt;
+    let abortSecond=null;
+    job.dropExcerpt=()=>{dropFirst();abortSecond?.()};
+    add.onclick=async()=>{
+      const question=input.value.trim();
+      if(!question||!current()||dropped)return;
+      input.disabled=add.disabled=preview.disabled=true;
+      try{
+        const ticket=await post(api,{session:job.owner,action:'prepare_kb',question});
+        if(ticket.state!=='await_consent'||!ticket.requestId)throw Error();
+        const requestId=ticket.requestId;
+        abortSecond=()=>post(api,{session:job.owner,action:'revoke',requestId}).catch(()=>{});
+        if(!current()||dropped){abortSecond();return}
+        put(group,'p',ticket.note+' · '+question+'。两次结果合并待选，仍按较早期限失效，不自动保存。');
+        const yes=put(group,'button','同意第二次读取并合并');
+        yes.onclick=async()=>{
+          if(!current()||dropped)return;
+          yes.disabled=true;
+          try{
+            const r=await post(api,{session:job.owner,action:'confirm',requestId});
+            const secondOffer=r.excerptOffer;
+            if(!secondOffer)throw Error();
+            abortSecond=()=>post(api,{session:job.owner,action:'excerpt_cancel',offer:secondOffer}).catch(()=>{});
+            if(!current()||dropped){abortSecond();return}
+            const data=r.observations.find(o=>o.tool==='project.search_passages').data;
+            if((await send('excerpt_join',{secondOffer})).state!=='joined')throw Error();
+            if(!current()||dropped){abortSecond();return}
+            const unique=new Map([...items,...data.items].map(i=>[i.ref,i]));
+            box.remove();
+            put(row,'p','两次独立检索已合并，同一引用仅保留一次。请重新选择摘录并核对来源。');
+            offerExcerpt(row,job,offer,[...unique.values()],current,api,method);
+          }catch{
+            job.dropExcerpt?.();
+            if(current()&&!dropped)status.textContent='未能合并两次完整命中，已放弃本次摘录，请重新检索。';
+          }
+        };
+      }catch{
+        if(current()&&!dropped){
+          status.textContent='未取得第二次读取范围，可继续使用第一次结果。';
+          input.disabled=add.disabled=preview.disabled=false;
+        }
+      }
+    };
+    group.dataset.secondQuery='';
+  }
   cancel.onclick=()=>{
     dropped=true;
     job.dropExcerpt?.();
@@ -1521,6 +1571,7 @@ function offerExcerpt(row,job,offer,items,current,api,method){
       status.textContent='请输入核查主题和待核项，并从至少两份文件选择原文。';return;
     }
     if(!refs.length||refs.length>3){status.textContent='请选择 1–3 条摘录。';return;}
+    box.querySelector('[data-second-query]')?.remove();
     choices.forEach(x=>x.check.disabled=true);
     if(mode)mode.disabled=topic.disabled=pending.disabled=true;
     preview.disabled=true;

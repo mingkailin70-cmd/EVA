@@ -61,21 +61,34 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
             def submit(label):
                 with page.expect_response(lambda r:r.url.endswith("/project-preview")) as response:out.get_by_role("button",name=label).click()
                 return response.value
-            def preview_task():
+            def preview_task(split=False):
                 page.fill("#outline-question","采购预算");page.click("#outline-start")
-                panel.locator("input").fill("采购预算");panel.get_by_role("button",name="核对本步范围").click()
+                panel.locator("input").fill("合同草案" if split else "采购预算");panel.get_by_role("button",name="核对本步范围").click()
                 with page.expect_response(lambda r:r.url.endswith("/project-preview") and r.request.post_data_json.get("action")=="confirm") as response:
                     panel.get_by_role("button",name="同意仅本次读取").click()
                 assert response.value.ok,response.value.text();body=response.value.json();data=body["observations"][0]["data"]
-                assert body["writes"]==0 and body.get("excerptOffer") and len(data["items"])==2 and data["matchedFiles"]==2
+                if split:
+                    assert len(data["items"])==1
+                    out.get_by_label("同一项目追加一次检索").fill("预算表")
+                    submit("核对第二次读取范围")
+                    with page.expect_response(lambda r:r.url.endswith("/project-preview") and r.request.post_data_json.get("action")=="excerpt_join") as joined:
+                        second=submit("同意第二次读取并合并").json()
+                    assert joined.value.json()=={"state":"joined","writes":0}
+                    assert not list(dest.iterdir())
+                    data["items"].extend(second["observations"][0]["data"]["items"])
+                    assert data["matchedFiles"]==1
+                else:
+                    assert data["matchedFiles"]==2
+                assert body["writes"]==0 and body.get("excerptOffer") and len(data["items"])==2
                 by={x["file"]:x for x in data["items"]};w=by[word.name];x=by[excel.name]
                 assert (w["locator"],w["table"],w["row"],w["cell"],w["cellParagraph"],w["number"],w["quote"])==("docx_table_cell_paragraph",1,2,2,1,5,target_segment[2])
                 assert (x["locator"],x["sheet"],x["cell"],x["quote"])==("xlsx_cell",GRANT["sheet"],"A1","采购预算 120元（预算表）")
                 assert all(i["content_sha256"]==initial[name] for name,i in by.items())
                 assert not data.get("conflicts")
-                review, = data["comparison"]["amountReviews"]
-                assert {e["ref"]:e["amount"] for e in review["entries"]} == {w["ref"]:"100", x["ref"]:"120"}
-                expect(out).to_contain_text("采购预算金额不同")
+                if not split:
+                    review, = data["comparison"]["amountReviews"]
+                    assert {e["ref"]:e["amount"] for e in review["entries"]} == {w["ref"]:"100", x["ref"]:"120"}
+                    expect(out).to_contain_text("采购预算金额不同")
                 checks=out.locator("fieldset input[type=checkbox]");expect(checks).to_have_count(2)
                 for check in checks.all():check.check()
                 out.locator("fieldset select").select_option("checklist")
@@ -90,7 +103,34 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                     expect(section).to_contain_text(i["ref"]);expect(section).to_contain_text(i["quote"])
                 return preview,data
             first,data1=preview_task();cancel=submit("放弃摘录");assert cancel.status==200 and not list(dest.iterdir())
-            second,data2=preview_task();assert {x["ref"] for x in data1["items"]}=={x["ref"] for x in data2["items"]}
+            def api(action,session="alice",**args):
+                return page.request.post(origin+"/api/agent/project-preview",headers={"Origin":origin},
+                                         data=dict(session=session,action=action,**args))
+            def read(question):
+                prepared=api("prepare_kb",question=question).json()
+                readback=api("confirm",requestId=prepared["requestId"]).json()
+                return readback["excerptOffer"], readback["observations"][0]["data"]["items"]
+            one,items=read("采购预算")
+            two,more=read("合同草案")
+            assert more[0]["ref"] in {v["ref"] for v in items}
+            pair=dict(offer=one,secondOffer=two)
+            assert api("excerpt_join",session="bob",**pair).status==409
+            assert api("excerpt_join",**pair).status==200
+            assert api("excerpt_join",**pair).status==409
+            refs=[v["ref"] for v in items]
+            assert api("excerpt_preview",offer=two,refs=refs).status==409
+            pending=api("excerpt_preview",offer=one,refs=refs).json()
+            assert api("excerpt_cancel",offer=two).status==200
+            assert api("excerpt_confirm",offer=one,token=pending["token"]).status==409
+            one,_=read("合同草案")
+            two,_=read("预算表")
+            other=base/"other";other.mkdir();(other/"file.txt").write_text("synthetic")
+            other_id=s.PROJECTS.register("alice","Other",str(other))
+            s.PROJECTS.select("alice",other_id);s.PROJECTS.select("alice",project)
+            assert api("excerpt_join",offer=one,secondOffer=two).status==409
+            for key in (one,two):api("excerpt_cancel",offer=key)
+            assert not list(dest.iterdir())
+            second,data2=preview_task(split=True);assert {x["ref"] for x in data1["items"]}=={x["ref"] for x in data2["items"]}
             saved=submit("确认保存一次 DOCX 副本")
             assert saved.status==200 and saved.json()["state"]=="saved" and saved.json()["writes"]==1,saved.text()
             target=dest/saved.json()["filename"];assert list(dest.iterdir())==[target] and sha(target)==saved.json()["sha256"]
@@ -104,7 +144,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
             assert "待补/待核项（用户录入，未核实）：金额口径待人工核实" in paras
             assert len([x for x in paras if x.startswith("来源位置：")])==2
             assert {x.name:sha(x) for x in (word,excel)}==initial and not blocked and not errors
-            print(json.dumps({"baseline":"joint-e567-R4:0CEF383BDD3DDF4FFCEC907DE50A3231947D9537F52C9FE5F4D61CD12BD3826E","browser":browser.version,"headless":True,
+            print(json.dumps({"twoQueries":True,"crossOwnerDenied":True,"stalePairDenied":True,"cancelSecondDeniedSave":True,"browser":browser.version,"headless":True,
               "modelCalls":0,"legacyLiteralDirectOnlyPreserved":True,"unsupportedTableLiteralExclusion":rejected,
               "items":data2["items"],"previewHttp":first.status,"cancelHttp":cancel.status,"cancelOutputFiles":0,"secondPreviewHttp":second.status,"saveHttp":saved.status,
               "outputFiles":len(list(dest.iterdir())),"outputSha256":sha(target),"readbackParagraphs":paras,

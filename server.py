@@ -721,7 +721,7 @@ class Handler(BaseHTTPRequestHandler):
                 owner=session_key(payload["session"])
                 action=payload.get("action")
                 try:
-                    if action in ("excerpt_preview","excerpt_confirm","excerpt_cancel"):
+                    if action in ("excerpt_join","excerpt_preview","excerpt_confirm","excerpt_cancel"):
                         if EXCERPTS is None:raise Denied()
                         try:
                             result=EXCERPTS.request(owner,payload)

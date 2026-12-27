@@ -1,4 +1,4 @@
-"""受信本机宿主专用，未注册 HTTP 或模型工具。只从已投递的项目摘录生成副本。"""
+"""只从已投递的本机项目摘录生成副本，保存须另行确认。"""
 from contextlib import closing, contextmanager
 from copy import deepcopy
 from hashlib import sha256
@@ -25,6 +25,7 @@ class ExcerptCopy:
         self.output = output
         self.lock = threading.RLock()
         self.state = "new"
+        self.second = None
 
     def bind(self, host, owner, binding, review):
         # 仅由已激活的 KnowledgeStage 调用。原读票随后仍须通过首字节检查。
@@ -64,6 +65,7 @@ class ExcerptCopy:
             self.state = "closed"
             self.timer.cancel()
             self.items.clear()
+            self.second = None
             self.raw = b""
             self.sources = []
             self.project.close()
@@ -75,6 +77,33 @@ class ExcerptCopy:
             raise Denied()
         p.guard(p.ticket)
 
+    def join(self, other):
+        # 调用方持有登记锁。仅合并同范围的两张已投递读票，不延长任一授权。
+        with self.lock, other.lock:
+            if (self is other or self.state != "read" or other.state != "read"
+                    or self.second or other.second or self.host is not other.host
+                    or self.owner != other.owner or self.query == other.query
+                    or self.method != "lexical_and" or other.method != self.method
+                    or self.source_scope != other.source_scope
+                    or self.project.store is not other.project.store
+                    or self.project.key != other.project.key
+                    or self.project.generation != other.project.generation):
+                raise Denied()
+            with self.host.lock:
+                self.check()
+                other.check()
+                self.second = (other.query, list(other.items))
+                self.until = min(self.until, other.until, other.deadline)
+            other.cancel()
+
+    def reviewed_items(self, query, expected):
+        read = self.project.knowledge
+        review = (read(self.project.ticket, query, self.source_scope) if self.source_scope
+                  else read(self.project.ticket, query))
+        if review["items"] != expected or review.get("method") != self.method:
+            raise Denied()
+        return review["items"]
+
     def preview(self, owner, refs, *, checklist=None):
         with self.lock:
             if self.state != "read" or owner != self.owner:
@@ -85,18 +114,16 @@ class ExcerptCopy:
                     raise Denied()
                 with self.host.lock:
                     self.check()
-                review = (self.project.knowledge(self.project.ticket,self.query,self.source_scope)
-                          if self.source_scope else self.project.knowledge(self.project.ticket,self.query))
-                actual = review["items"]
-                if actual != self.items:
-                    raise Denied()
-                by_ref = {r["ref"]:r for r in actual}
+                by_ref = {r["ref"]:r for r in self.reviewed_items(self.query, self.items)}
+                if self.second:
+                    for row in self.reviewed_items(*self.second):
+                        by_ref.setdefault(row["ref"], row)
                 if any(ref not in by_ref for ref in refs):
                     raise Denied()
                 # 清单只关联此次已完整匹配且位于不同文件的引用；标签不触发额外读取。
                 if checklist is not None:
                     checklist_lines(checklist)
-                    if (self.method != "lexical_and" or review.get("method") != self.method
+                    if (self.method != "lexical_and"
                             or len({by_ref[ref]["file_id"] for ref in refs})<2):
                         raise Denied()
                 self.sources = []
@@ -280,7 +307,7 @@ class ExcerptRegistry:
 
     def request(self, owner, payload):
         action = payload["action"]
-        fields = {"excerpt_preview":{"refs"}, "excerpt_confirm":{"token"}, "excerpt_cancel":set()}
+        fields = {"excerpt_join":{"secondOffer"}, "excerpt_preview":{"refs"}, "excerpt_confirm":{"token"}, "excerpt_cancel":set()}
         extra = {"checklist"} if action=="excerpt_preview" and "checklist" in payload else set()
         if (action not in fields or set(payload)!={"action","session","offer"} | fields[action] | extra
                 or type(payload["offer"]) is not str
@@ -291,12 +318,25 @@ class ExcerptRegistry:
             job = self.jobs.get(key)
             if not job or time.monotonic()>=job.deadline:
                 raise Denied()
-        if action=="excerpt_cancel":
-            with job.lock:
-                if job.state not in ("read","preview"):
+            if action=="excerpt_join":
+                second=payload["secondOffer"]
+                if type(second) is not str:
                     raise Denied()
-                job.cancel()
-            return dict(state="cancelled",writes=0)
+                other=self.jobs.get((owner,second))
+                if not other or time.monotonic()>=other.deadline:
+                    raise Denied()
+                job.join(other)
+                # 第二张票只保留撤销能力；旧页面不可独立预览或提交。
+                self.jobs[owner,second]=job
+                return dict(state="joined",writes=0)
+            if action!="excerpt_cancel" and job.offer_id!=payload["offer"]:
+                raise Denied()
+            if action=="excerpt_cancel":
+                with job.lock:
+                    if job.state not in ("read","preview"):
+                        raise Denied()
+                    job.cancel()
+                return dict(state="cancelled",writes=0)
         if action=="excerpt_preview":
             result=job.preview(owner,payload["refs"],checklist=payload.get("checklist"))
             # 页面已有原文。预览只补充本机目标和写票，绝不重复传递原文。
