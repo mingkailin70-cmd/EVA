@@ -989,7 +989,8 @@ function offerVerification(box,link,word){
             if(comparison!==c||!answer.isConnected)return;
             if(result.error){answer.textContent=result.error+' 请重新查看来源。';return;}
             const label={agree:'两页摘录均'+result.evidence[0]?.label+'该陈述',conflict:'两页摘录意见冲突',insufficient:'摘录不足，无法作双源判断'};
-            answer.textContent='模型判断：'+label[result.verdict]+'。来源独立性及事实未核实。';
+            const caveat={shared_upstream:'两页有共同引用，不能作为两份独立证据。',cross_reference:'一页引用了另一页，不能独立计数。'};
+            answer.textContent='模型判断：'+label[result.verdict]+'。'+(caveat[result.origin_status]||'来源独立性及事实未核实。');
             for(const e of result.evidence){
               put(answer,'p',e.label+' · '+e.url);
               put(answer,'blockquote',e.excerpt);
@@ -1183,7 +1184,7 @@ function offerVerification(box,link,word){
 
 // 只提交本次已展示的引用编号。原文与本机输出目录均由宿主核对。
 function offerExcerpt(row,job,offer,items,current,api){
-  const allowed=items.filter(item=>/\.(txt|md)$/i.test(item.file));
+  const allowed=items.filter(item=>/\.(txt|md)$/i.test(item.file)||(/\.docx$/i.test(item.file)&&item.locator==='paragraph'));
   if(!allowed.length)return;
   const box=put(row,'fieldset','');
   put(box,'legend','另存本机 DOCX 摘录（选 1–3 条）');
@@ -1191,7 +1192,7 @@ function offerExcerpt(row,job,offer,items,current,api){
     const label=put(box,'label','');
     const check=put(label,'input','');
     check.type='checkbox';
-    put(label,'span',item.file+' · 行 '+item.number+' · '+item.quote);
+    put(label,'span',item.file+(item.locator==='paragraph'?' · 段落 ':' · 行 ')+item.number+' · '+item.quote);
     return {check,ref:item.ref};
   });
   const status=put(box,'p','仅限本次资料，60 秒内有效。');

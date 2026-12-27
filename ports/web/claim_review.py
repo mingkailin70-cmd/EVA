@@ -39,7 +39,10 @@ def compare(summary, pair, claim, infer):
     lines=raw.splitlines()
     if len(lines)>=3 and lines[0] in ("```json","```") and lines[-1]=="```":
         raw="\n".join(lines[1:-1])
-    answer=json.loads(raw)
+    try:
+        answer=json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError("invalid_model_result") from None
     if type(answer) is not list or len(answer)!=2:
         raise ValueError("invalid_comparison_result")
     evidence=[]
@@ -56,5 +59,10 @@ def compare(summary, pair, claim, infer):
     verdict="insufficient"
     if len(evidence)==2:
         verdict="conflict" if len(labels)==2 else "agree"
+    # 编辑出处来自宿主同一对来源，模型不能声明来源独立。
+    urls = tuple(summary["candidate_pairs"][pair])
+    status = next((c["status"] for c in summary.get("origin_checks", [])
+                   if tuple(c["urls"]) == urls), "unknown")
     return dict(verdict=verdict,evidence=evidence,claim_proven=False,
+                origin_status=status,factual_independence_verified=False,
                 publisher_independence_verified=False,writes=0)

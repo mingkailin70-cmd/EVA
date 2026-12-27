@@ -811,6 +811,11 @@ class Handler(BaseHTTPRequestHandler):
                         return self.output({"error":"网络已变化，重新预览并确认后再发送。","state":"network_changed","sources":[]},409)
                     return self.output({"error":"授权已失效或范围不符。请重新预览。"},409)
                 except (ValueError, KeyError) as exc:
+                    if str(exc) in ("invalid_model_result","invalid_comparison_result","invalid_evidence"):
+                        wrong_ref = str(exc) == "invalid_evidence"
+                        return self.output({"state":"invalid_evidence" if wrong_ref else "invalid_model_result",
+                            "error":"模型未正确对应两页的摘录编号，无法采信。" if wrong_ref else
+                                    "模型没有返回有效的双页判断，未产生结论。","sources":[]},422)
                     if str(exc)=="truncated_public_url":
                         return self.output({"error":"地址疑似截断，请提供完整原页网址。"},422)
                     return self.output({"error":"输入或来源不匹配，请重新预览。"},422)

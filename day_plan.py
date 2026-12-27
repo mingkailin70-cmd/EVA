@@ -20,7 +20,7 @@ def _window(now, slots):
     def ceil_minute(t):
         return t.replace(second=0, microsecond=0) + timedelta(minutes=1) if t.second or t.microsecond else t
     start = ceil_minute(start)
-    finish = start.replace(hour=22, minute=0)
+    finish = now.replace(hour=22, minute=0, second=0, microsecond=0)
     for slot in sorted(slots):
         if slot - pad >= start + length:
             break

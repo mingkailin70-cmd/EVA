@@ -98,3 +98,16 @@ class ClaimReview(TestCase):
         for unsafe in (block+" extra",block+block,block.replace("A1","B1")):
             with self.assertRaises(ValueError):
                 compare(summary,0,self.claim,lambda *_:unsafe)
+
+    def test_shared_upstream_does_not_verify_facts(self):
+        summary=self.fixture.compare([self.a,self.b])
+        pair=summary["candidate_pairs"][0]
+        summary["origin_checks"]=[dict(urls=pair[::-1],status="unknown"),
+                                  dict(urls=pair,status="shared_upstream")]
+        result=compare(summary,0,self.claim,lambda *_:json.dumps([["支持","A1"],["反对","B1"]]))
+        self.assertEqual(result["origin_status"],"shared_upstream")
+        self.assertFalse(result["factual_independence_verified"])
+        with self.assertRaisesRegex(ValueError,"invalid_model_result"):
+            compare(summary,0,self.claim,lambda *_:"invalid")
+        with self.assertRaisesRegex(ValueError,"invalid_evidence"):
+            compare(summary,0,self.claim,lambda *_:json.dumps([["支持","B1"],["反对","B1"]]))

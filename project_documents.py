@@ -42,7 +42,7 @@ def refuse_hidden_docx(root):
         raise ParseRefused("hidden_docx_text")
 
 
-def docx_segments(raw):
+def docx_segments(raw, *, literal_only=False):
     if not 0<len(raw)<=DOCX_LIMIT:raise ParseRefused("docx_size_bound")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -102,6 +102,10 @@ def docx_segments(raw):
     if any(e.tag in {W+name for name in ("object","altChunk","control","ins","del","moveFrom","moveTo")}
            for e in body.iter()):
         raise ParseRefused("active_or_unreviewed_docx_body")
+    # Export requires literal body text, never a cached field result.
+    if literal_only and any(e.tag in {W+n for n in ("fldSimple","fldChar","instrText","sdt")}
+                            for e in body.iter()):
+        raise ParseRefused("docx_literal_export_required")
     paragraphs=list(body.iter(W+"p"))
     if len(paragraphs)>256:raise ParseRefused("docx_paragraph_bound")
     # 顶层表格的 XML 物理行、单元格；合并格非屏幕列号，嵌套/包装结构不猜位置。
@@ -119,8 +123,10 @@ def docx_segments(raw):
             for c,cell in enumerate(row.findall(W+"tc"),1):
                 for n,p in enumerate(cell.findall(W+"p"),1):
                     table_locations[p]=f"docx_table_{t}_{r}_{c}_{n}"
+    direct=set(body.findall(W+"p"))
     segments=[];count=0
     for number,p in enumerate(paragraphs,1):
+        if literal_only and p not in direct:continue
         if sum(1 for _ in p.iter(W+"p"))!=1:raise ParseRefused("nested_docx_paragraph")
         text="".join((e.text or "") if e.tag==W+"t" else
                      "\t" if e.tag==W+"tab" else "\n" if e.tag==W+"br" else "" for e in p.iter())

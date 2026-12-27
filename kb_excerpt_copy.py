@@ -16,6 +16,7 @@ from kb_excerpt_docx import render_excerpt_docx
 from project_files import Close, Open, api, identity, open_checked
 from project_report import TempOutput
 from file_copy_port import read_pinned
+from project_documents import docx_segments
 
 
 _set_info = api("SetFileInformationByHandle",wt.BOOL,wt.HANDLE,wt.DWORD,wt.LPVOID,wt.DWORD)
@@ -135,9 +136,25 @@ class ExcerptCopy:
                 self.sources = []
                 for ref in refs:
                     r = by_ref[ref]
-                    if not r["file"].lower().endswith((".txt",".md")):
+                    name = r["file"]
+                    if name.lower().endswith((".txt",".md")):
+                        loc = f'{r["file"]} 行 {r["number"]} 字符 {r["start"]}–{r["end"]}'
+                    elif name.lower().endswith(".docx") and r["locator"] == "paragraph":
+                        pin = self.project.files.pin
+                        instance, raw = read_pinned(pin.root,name)
+                        if (instance != pin.sources[name]["instance"]
+                                or sha256(raw).hexdigest() != r["content_sha256"]):
+                            raise Denied()
+                        try:
+                            paragraphs = {n:t for kind,n,t in docx_segments(raw,literal_only=True)
+                                          if kind == "paragraph"}
+                        except ValueError:
+                            raise Denied() from None
+                        if paragraphs.get(r["number"],"")[r["start"]-1:r["end"]] != r["quote"]:
+                            raise Denied()
+                        loc = f'{name} 段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
+                    else:
                         raise Denied()
-                    loc = f'{r["file"]} 行 {r["number"]} 字符 {r["start"]}–{r["end"]}'
                     self.sources.append(dict(ref=ref,quote=r["quote"],locator=loc,content_sha256=r["content_sha256"]))
                 self.raw = render_excerpt_docx(self.sources)
                 self.digest = sha256(self.raw).hexdigest()

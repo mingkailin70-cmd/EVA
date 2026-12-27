@@ -76,7 +76,9 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
             nonlocal attached
             offer={}
             eligible = (not review.get("conflicts") and not review.get("conflictsTruncated")
-                        and any(row["file"].lower().endswith((".txt",".md")) for row in review["items"]))
+                        and any(row["file"].lower().endswith((".txt",".md")) or
+                                (row["file"].lower().endswith(".docx") and row["locator"]=="paragraph")
+                                for row in review["items"]))
             if export is not None and eligible:
                 export.bind(host, owner, stage._binding, review)
                 attached = True
