@@ -23,7 +23,11 @@ function showIndexJob(j){
   state.append(document.createElement('br'),document.createTextNode('本次登记版本核对（仅已索引来源，实际读取 SHA-256）：'+Object.keys(labels).map(k=>labels[k]+' '+c.counts[k]).join('、')+'。不代表此后原文未变。'))
   for(const f of c.files){const item=document.createElement('span');item.textContent=labels[f.state]+'：'+f.file+' · 旧 SHA-256 '+(f.oldSha256||'无')+' · 新 SHA-256 '+(f.newSha256||'无');state.append(document.createElement('br'),item)}
  }else if(j.sourceChangesUnavailable){state.append(document.createElement('br'),document.createTextNode('版本变更收据无法核对，不展示可疑元数据。'))}
- if(activeIndex(previous)&&!activeIndex(j)&&previous.job===j.job){registryChanged();loadRegistry()}
+ if(activeIndex(previous)&&!activeIndex(j)&&previous.job===j.job){
+  // 刷新请求等待期间可能开始新的读取，终态再次清理本页旧展示与票据。
+  const old=ticket;clear('索引任务已结束，旧预览已清除，请重新确认读取。');if(old)post(old.s,'revoke',old.id).catch(()=>{});
+  registryChanged();loadRegistry()
+ }
 }
 function clearIndexJob(){
  ++indexSeq;clearTimeout(indexPoll);indexJob=null;indexReadRetries=0
