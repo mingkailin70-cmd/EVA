@@ -29,7 +29,8 @@ def pending(connect):
             SELECT e.id, e.content, r.due FROM reminder_inbox r
             JOIN entries e ON e.id = r.entry_id AND e.due = r.due
             WHERE r.acknowledged = 0 AND e.done = 0 AND e.kind = 'task'
-            UNION ALL SELECT -id, content, delivery FROM life_inbox WHERE seen=0
+            UNION ALL SELECT -i.id, i.content, i.delivery FROM life_inbox i
+            JOIN life_rules r ON r.id=i.rule_id WHERE i.seen=0
             ORDER BY 3,1 LIMIT 50
         """)]
 
@@ -37,7 +38,9 @@ def pending(connect):
 def acknowledge(connect, entry_id, due):
     with closing(connect()) as db, db:
         if entry_id < 0:
-            return bool(db.execute("UPDATE life_inbox SET seen=1 WHERE id=? AND delivery=?",
+            # 取消规则后保留历史，不再确认旧未读实例。
+            return bool(db.execute("""UPDATE life_inbox SET seen=1 WHERE id=? AND delivery=? AND seen=0
+                AND EXISTS(SELECT 1 FROM life_rules WHERE id=life_inbox.rule_id)""",
                                    (-entry_id,due)).rowcount)
         return bool(db.execute("""
             UPDATE reminder_inbox SET acknowledged = 1 WHERE entry_id = ? AND due = ?

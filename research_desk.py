@@ -1,4 +1,5 @@
 """两段式公开检索。搜索确认与原页确认分别消费，模型不接收票据和 URL。"""
+from copy import deepcopy
 import office_preview
 import public_web
 import secrets
@@ -6,6 +7,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 from ports.web.web_session import WebTools
+from ports.web.origin_summary import ConfirmedRead, summarize
+from ports.web import baidu_fallback
 
 from host_run import HostRun
 from ports.web.general_research import GeneralBingSession, prepare_queries
@@ -31,6 +34,7 @@ class ResearchDesk:
     def __init__(self, copy_dir=None):
         self.copy_dir = office_preview.output_root(copy_dir) if copy_dir else None
         self.jobs = {}
+        self.compares = {}
         self.lock = threading.Lock()
 
     def offer_excerpt(self, owner, query, page, route):
@@ -38,15 +42,15 @@ class ResearchDesk:
         if not self.copy_dir or not page.get("passages"):
             return None
         draft = office_draft(query, [page])
-        key, nonce, ppt = (secrets.token_urlsafe(24) for _ in range(3))
+        key, nonce, ppt, word = (secrets.token_urlsafe(24) for _ in range(4))
         with self.lock:
             now = time.monotonic()
             self.jobs = {k:j for k,j in self.jobs.items() if j["until"] > now}
             if len(self.jobs) >= 16:
                 return None
             self.jobs[key] = dict(owner=owner, state="office", draft=draft, nonce=None,
-                                  copies={"Excel":nonce,"PowerPoint":ppt}, route=route, until=now+60)
-        return dict(id=key, nonce=nonce, pptNonce=ppt, draft=draft)
+                                  copies={"Excel":nonce,"PowerPoint":ppt,"Word":word}, route=route, until=now+60)
+        return dict(id=key, nonce=nonce, pptNonce=ppt, wordNonce=word, draft=draft)
 
     def prepare(self, owner, query):
         key = secrets.token_urlsafe(24)
@@ -72,7 +76,69 @@ class ResearchDesk:
                 self.jobs.pop(key, None)
             raise
 
-    def prepare_url(self, owner, url, term, *, verify=False):
+    def _compare_locked(self, owner, key, route):
+        # 持锁核对短时任务范围，失效后不保留已观察结果。
+        c = self.compares.get(key)
+        if not c or c["owner"] != owner:
+            raise PermissionError()
+        if c["until"] <= time.monotonic() or c["route"] != route:
+            del self.compares[key]
+            c["records"].clear()
+            raise PermissionError()
+        pending=self.jobs.get(c["pending"])
+        if c["pending"] is not None and (not pending or pending["until"]<=time.monotonic()):
+            c["pending"]=None
+        return c
+
+    def compare_start(self, owner, term):
+        if type(term) is not str or not 1 <= len(term.strip()) <= 60 or any(ord(ch)<32 for ch in term):
+            raise ValueError("invalid_compare_term")
+        route = public_web.network()
+        with self.lock:
+            now = time.monotonic()
+            self.compares = {k:c for k,c in self.compares.items() if c["until"]>now and c["route"]==route}
+            if len(self.compares)>=16:
+                raise PermissionError()
+            key=secrets.token_urlsafe(24)
+            self.compares[key]=dict(owner=owner,term=term.strip(),route=route,until=now+180,records=[],pending=None)
+        return dict(id=key,term=term.strip(),seconds=180)
+
+    def compare_prepare(self,owner,key,url):
+        route=public_web.network()
+        with self.lock:
+            c=self._compare_locked(owner,key,route)
+            if c["pending"] is not None or len(c["records"])>=4 or any(a.url==url for a,_ in c["records"]):
+                raise PermissionError()
+            term=c["term"]
+        return self.prepare_url(owner,url,term,verify=True,compare_key=key)
+
+    def compare_cancel(self,owner,key):
+        with self.lock:
+            c=self.compares.get(key)
+            if not c or c["owner"]!=owner:
+                raise PermissionError()
+            del self.compares[key]
+            c["records"].clear()
+            job=self.jobs.pop(c["pending"],None)
+        if job:
+            try:job["tool"].cancel(owner,job["ticket"]["id"])
+            except PermissionError:pass
+        return dict(cancelled=True)
+
+    def compare_review(self,owner,key):
+        route=public_web.network()
+        with self.lock:
+            c=self._compare_locked(owner,key,route)
+            if c["pending"] is not None or not c["records"]:
+                raise PermissionError()
+            records=deepcopy(c["records"])
+        def current(user,session,task):
+            with self.lock:
+                return (user==session==owner and task==key
+                        and self._compare_locked(owner,key,public_web.network()) is c)
+        return summarize(owner,owner,key,c["term"],records,current)
+
+    def prepare_url(self, owner, url, term, *, verify=False,compare_key=None):
         # Explicit user URL only, same reviewed reader allowlist as staged discovery.
         if (type(url) is not str or public_web.normalized(url) != url
                 or not url.isascii() or urlsplit(url).query
@@ -88,8 +154,17 @@ class ResearchDesk:
             self.jobs = {k:j for k,j in self.jobs.items() if j["until"] > now}
             if len(self.jobs) >= 16:
                 raise PermissionError()
-            self.jobs[key] = dict(owner=owner, state="direct_read", until=now+60,
-                                  tool=tool, ticket=ticket, nonce=nonce, url=url, term=term.strip(),verify=verify)
+            until=now+60
+            if compare_key is not None:
+                c=self._compare_locked(owner,compare_key,public_web.network())
+                if (not verify or c["term"]!=term or c["pending"] is not None or len(c["records"])>=4
+                        or any(a.url==url for a,_ in c["records"])):
+                    raise PermissionError()
+                c["pending"]=key
+                until=min(until,c["until"])
+            self.jobs[key] = dict(owner=owner, state="direct_read", until=until,
+                                  tool=tool, ticket=ticket, nonce=nonce, url=url, term=term.strip(),verify=verify,
+                                  compare_key=compare_key)
         return dict(id=key, nonce=nonce, url=url, term=term.strip(),verify=verify)
 
     def read_url(self, owner, key, job, nonce):
@@ -97,6 +172,11 @@ class ResearchDesk:
         try:
             if nonce != job["nonce"]:
                 raise PermissionError()
+            compare_key=job.get("compare_key")
+            if compare_key is not None:
+                with self.lock:
+                    if self._compare_locked(owner,compare_key,public_web.network())["pending"]!=key:
+                        raise PermissionError()
             links = tool.confirm(owner, ticket)["links"]
             if tuple(links.values()) != (url,):
                 raise PermissionError()
@@ -110,18 +190,27 @@ class ResearchDesk:
                     or any(public_web.provenance.digest(p["text"].encode()) != p["sha256"]
                            for p in parts["passages"])):
                 raise ValueError("passage_receipt")
-            with self.lock:
-                if self.jobs.get(key) is not job or job["until"] <= time.monotonic():
-                    raise PermissionError()
-                del self.jobs[key]
             sources=[]
             if job["verify"] and parts["passages"]:
                 if receipt.get("trust")!="origin_tls" or receipt["url"]!=url or receipt["redirects"]!=0:
                     raise PermissionError()
                 sources.append(dict(url=url,body_sha256=receipt["digest"],observed_at=receipt["observed_at"],
                                     excerpt_sha256=[p["sha256"] for p in parts["passages"]]))
-            return dict(status="explicit_url_observed",trust=receipt["trust"],sources=sources,
+            result=dict(status="explicit_url_observed",trust=receipt["trust"],sources=sources,
                         pages=[dict(url=url,passages=parts["passages"],receipt=receipt)])
+            with self.lock:
+                if self.jobs.get(key) is not job or job["until"] <= time.monotonic():
+                    raise PermissionError()
+                if compare_key is not None:
+                    c=self._compare_locked(owner,compare_key,public_web.network())
+                    if c["pending"]!=key:raise PermissionError()
+                    # 原子绑定实际服务器完成结果，不接收客户端证据或任意记录。
+                    consent=ConfirmedRead(owner,owner,compare_key,key,url,job["term"],True)
+                    summarize(owner,owner,compare_key,c["term"],[(consent,result)],lambda *_:True)
+                    c["records"].append((consent,deepcopy(result)))
+                    c["pending"]=None
+                del self.jobs[key]
+            return result
         finally:
             try:
                 tool.cancel(owner,ticket["id"])
@@ -130,14 +219,24 @@ class ResearchDesk:
             with self.lock:
                 if self.jobs.get(key) is job:
                     del self.jobs[key]
+                c=self.compares.get(job.get("compare_key"))
+                if c and c["pending"]==key:c["pending"]=None
 
     def request(self, owner, payload):
         action = payload.get("action")
+        if action=="compare_start" and set(payload)=={"action","term"}:
+            return self.compare_start(owner,payload["term"])
+        if action in ("compare_prepare","compare_review","compare_cancel"):
+            fields={"action","id","url"} if action=="compare_prepare" else {"action","id"}
+            if set(payload)!=fields or type(payload["id"]) is not str:raise ValueError()
+            return (self.compare_prepare(owner,payload["id"],payload["url"]) if action=="compare_prepare"
+                    else self.compare_review(owner,payload["id"]) if action=="compare_review"
+                    else self.compare_cancel(owner,payload["id"]))
         if action == "prepare" and set(payload)=={"action","query"}:
             return self.prepare(owner, payload["query"])
         if action in ("prepare_url","prepare_origin") and set(payload)=={"action","url","term"}:
             return self.prepare_url(owner,payload["url"],payload["term"],verify=action=="prepare_origin")
-        fields = {"direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
+        fields = {"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
                   "office":{"nonce","application"}, "save":{"nonce","application"}}
         if not isinstance(action,str) or action not in fields or set(payload) != {"action","id"} | fields[action]:
             raise ValueError()
@@ -150,7 +249,7 @@ class ResearchDesk:
                 raise PermissionError()
             if action in ("office", "save"):
                 app = payload["application"]
-                if job["state"] != "office" or app not in (("Word","Excel") if action=="office" else ("Excel","PowerPoint")):
+                if job["state"] != "office" or app not in (("Word","Excel") if action=="office" else ("Excel","PowerPoint","Word")):
                     raise PermissionError()
                 expected = job["nonce"] if action == "office" else job["copies"].get(app)
                 if not expected or payload["nonce"] != expected:
@@ -159,6 +258,8 @@ class ResearchDesk:
                 del self.jobs[key]
             elif action == "cancel":
                 del self.jobs[key]
+                c=self.compares.get(job.get("compare_key"))
+                if c and c["pending"]==key:c["pending"]=None
             elif job["state"] != action:
                 raise PermissionError()
             else:
@@ -193,6 +294,16 @@ class ResearchDesk:
                 found = execute(scope.discovery(),"web.general.search.1")["web.general.discovery"]
                 hits = [{k:h[k] for k in ("id","url","title","eligible","publisher")} for h in found["hits"]]
                 result = dict(hits=hits, sources=[])
+                if not any(h["eligible"] for h in hits):
+                    proposal = baidu_fallback.prepare(scope,owner,query)
+                    job["baidu_proposal"] = proposal
+                    job["baidu_nonce"] = secrets.token_urlsafe(24)
+                    result["fallback"] = dict(engine=proposal.engine,query=proposal.query,nonce=job["baidu_nonce"])
+            elif action == "baidu":
+                scope = job["scope"]
+                if payload["nonce"] != job["baidu_nonce"]:
+                    raise PermissionError()
+                result = baidu_fallback.confirm(scope,owner,job["baidu_proposal"])
             elif action == "select":
                 scope = job["scope"]
                 ids = payload["ids"]
@@ -217,7 +328,7 @@ class ResearchDesk:
                 draft = office_draft(query, result["pages"])
                 if draft:
                     if self.copy_dir:
-                        result["copies"] = {"Excel": secrets.token_urlsafe(24)}
+                        result["copies"] = {app: secrets.token_urlsafe(24) for app in ("Excel","Word")}
                     result.update(draft=draft, nonce=secrets.token_urlsafe(24))
             scope.guard()
             with self.lock:
@@ -231,9 +342,13 @@ class ResearchDesk:
                                               until=min(job["until"], time.monotonic()+60))
                     else:
                         del self.jobs[key]
+                elif action == "baidu":
+                    del self.jobs[key]
                 else:
-                    job["state"] = "select" if action == "search" else "read"
-                return result
+                    job["state"] = ("baidu" if result.get("fallback") else "select") if action=="search" else "read"
+            if action == "baidu":
+                scope.cancel()
+            return result
         except Exception:
             with self.lock:
                 self.jobs.pop(key,None)

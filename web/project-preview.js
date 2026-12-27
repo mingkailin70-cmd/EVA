@@ -249,6 +249,11 @@ $('project-confirm').onclick=async()=>{
     put(box,'p','没有单段包含所有词项；以下是各词项的独立原文证据，不表示同一对象或跨文档结论。');
     const map=put(box,'ul','');for(const entry of d.coverage.termEvidence){const row=put(map,'li',entry.term+'：');for(const ref of entry.refs){const a=put(row,'a','查看原文 ');a.href='#kb-source-'+ref}}
    }else if(!d.items.length){put(box,'p','没有同时包含所有关键词的段落，也未找到完整的跨文件词项证据。');if(d.coverage?.missingTerms?.length)put(box,'p','未匹配词项：'+d.coverage.missingTerms.join('、'))}
+   if(d.comparison?.state==='parallel_evidence_only'){
+    put(box,'p','同主题跨文件原文并列：优先每份文件一段；不自动判定一致、冲突或独立来源。');
+    const groups=put(box,'ul','');
+    for(const file of d.comparison.files){const row=put(groups,'li',file.file+' · 匹配 '+file.matchedPassages+' 段 ');for(const ref of file.refs){const a=put(row,'a','查看原文 ');a.href='#kb-source-'+ref}}
+   }
    const hits=put(box,'ol',''),detail=put(box,'ol','');
    for(const item of d.items){
     const where=item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number+

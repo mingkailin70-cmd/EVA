@@ -448,12 +448,27 @@ for(const app of ['Word','Excel']){
           put(label,'small',hit.url);
         }
         if(!r.hits.some(h=>h.eligible)){
-          send({id,action:'cancel'}).catch(()=>{});
-          return reset('没有可读取的匹配页，未生成引用。',true);
+          if(!r.fallback || r.fallback.query!==query.value || r.fallback.engine!=='百度'){
+            send({id,action:'cancel'}).catch(()=>{});
+            return reset('没有可读取的匹配页，未生成引用。',true);
+          }
+          // 原查询已完整结束，补检须单独确认，预览不发请求。
+          nonce=r.fallback.nonce;
+          status.textContent='Bing 无可读结果。是否另向百度发送公开词「'+r.fallback.query+'」？仅发现，不读取正文。';
+          next.textContent='确认百度补检';action='baidu';
+          return;
         }
         terms.hidden=false;
         status.textContent='选择一至两个发布方。此时尚未读取正文。';
         next.textContent='预览原页';action='select';
+      }else if(action==='baidu'){
+        if(r.discovery_only!==true || r.engine!=='百度' || !Array.isArray(r.hits))return reset('百度结果未核实。');
+        for(const hit of r.hits){
+          put(out,'p',hit.title+' · 仅发现');
+          put(out,'small',hit.url);
+          if(hit.separately_readable)offerVerification(out,hit.url,query.value.length<=60?query.value:'');
+        }
+        return reset(r.hits.length?'百度补检完成，仅发现；正文另行确认，未生成引用。':'百度没有合格结果，未生成引用。',true);
       }else if(action==='select'){
         terms.hidden=true;
         nonce=r.nonce;
@@ -567,11 +582,10 @@ for(const app of ['Word','Excel']){
       if(job.copy){
         put(panel,'p','可选 · 仅保存下方公开摘录，不包含项目或日程。60 秒内有效。');
         put(panel,'pre',job.copy.draft).style.whiteSpace='pre-wrap';
-        for(const application of job.copy.pptNonce?['Excel','PowerPoint']:['Excel']){
+        for(const [application,nonce] of Object.entries({Excel:job.copy.nonce,PowerPoint:job.copy.pptNonce,Word:job.copy.wordNonce}).filter(([,token])=>token)){
         button('确认另存为新 '+application+' 副本',async()=>{
           if(!job.copy || active!==job || owner()!==job.owner)return;
           const {id}=job.copy;
-          const nonce=application==='Excel'?job.copy.nonce:job.copy.pptNonce;
           job.copy=null;
           job.dropCopy=null;
           for(const b of panel.querySelectorAll('button'))b.disabled=true;
@@ -658,7 +672,15 @@ for(const app of ['Word','Excel']){
         }else if(kb){
           if(r.completion!=='registered_project_kb_search')return next('未获本次检索结果。');
           const data=r.observations.find(o=>o.tool===key).data;
-          for(const item of data.items)put(row,'p',item.file+' · '+(/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 '+item.number:item.cell||item.number)+' · '+item.quote+' / SHA-256 '+item.content_sha256);
+          if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
+          for(const item of data.items){
+            const where=item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell:
+              item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 '+item.number:
+              item.locator==='ocr_line'?'OCR 行 '+item.number:
+              /^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段 '+item.number:
+              (item.locator==='paragraph'?'正文段落 ':'行 ')+item.number;
+            put(row,'p',item.file+' · '+where+' · 字符 '+item.start+'–'+item.end+'：'+item.quote+' / SHA-256 '+item.content_sha256+' / 来源 '+item.ref);
+          }
           next(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。',data.items.length>0,data.items.length?'ok':'empty',data.items.length);
         }else if(r.tool===key && r.writes===0)next(r.note,true,'ok',r.cards||0);
         else next('未取得只读预览。');
@@ -761,8 +783,8 @@ function offerVerification(box,link,word){
     url.closest('details').open=true;
     url.value=link;
     url.dispatchEvent(new Event('input'));
-    $('direct-term').value=word;
-    $('direct-origin').checked=false;
+    if(!$('direct-term').disabled)$('direct-term').value=word;
+    if(!$('direct-origin').disabled)$('direct-origin').checked=false;
     url.focus();
   };
 }
@@ -771,7 +793,52 @@ function offerVerification(box,link,word){
   const url=$('direct-url'), term=$('direct-term'), next=$('direct-next'), stop=$('direct-stop');
   const status=$('direct-state'), out=$('direct-output');
   const send=body=>post('/api/agent/research-desk',body);
-  let ticket=null, generation=0;
+  const compareStart=$('compare-start'),compareReview=$('compare-review'),compareStop=$('compare-stop');
+  const compareState=$('compare-state'),compareOut=$('compare-output');
+  let ticket=null, generation=0, comparison=null, compareTimer=null;
+  function compareControls(){
+    compareStart.disabled=!!comparison||!!ticket;
+    compareStop.hidden=compareReview.hidden=!comparison;
+    if(comparison){verify.checked=true;verify.disabled=term.disabled=true;}
+  }
+  function endCompare(message){
+    const old=comparison;comparison=null;clearTimeout(compareTimer);
+    if(old)send({action:'compare_cancel',id:old.id}).catch(()=>{});
+    compareOut.replaceChildren();compareState.textContent=message;
+    reset(message);compareControls();
+  }
+  compareStart.onclick=async()=>{
+    if(ticket||comparison)return;
+    const g=generation;compareStart.disabled=true;
+    try{
+      const r=await send({action:'compare_start',term:term.value.trim()});
+      if(g!==generation){if(r.id)send({action:'compare_cancel',id:r.id}).catch(()=>{});return;}
+      if(r.error){compareState.textContent=r.error;return;}
+      comparison=r;term.value=r.term;compareControls();
+      compareTimer=setTimeout(()=>{if(comparison===r)endCompare('比较已过期并清空。');},r.seconds*1000);
+      compareState.textContent='比较任务已建立：'+r.term+'。每次输入一个原站网址并单独确认，不自动联网。';
+    }catch{compareState.textContent='比较任务未建立。';}
+    finally{compareControls();}
+  };
+  compareStop.onclick=()=>endCompare('已结束比较并清空。');
+  compareReview.onclick=async()=>{
+    if(!comparison||ticket)return;
+    const c=comparison;compareReview.disabled=true;
+    try{
+      const r=await send({action:'compare_review',id:c.id});
+      if(comparison!==c)return;
+      compareOut.replaceChildren();
+      if(r.error){endCompare(r.error);return;}
+      compareState.textContent='原站观察：'+r.observations.length+' 页；候选来源对 '+r.candidate_pairs.length+'。不同发布方并不证明来源独立，内容一致性和事实尚未核验。';
+      for(const o of r.observations){
+        put(compareOut,'p',o.publisher+' · '+o.url+' · '+o.trust);
+        put(compareOut,'small','正文 SHA-256 '+o.body_sha256+' · '+o.observed_at);
+        for(const digest of o.excerpt_sha256)put(compareOut,'small','摘录 SHA-256 '+digest);
+      }
+      for(const pair of r.candidate_pairs)put(compareOut,'p','候选对：'+pair.join(' / '));
+    }catch{if(comparison===c)compareState.textContent='比较结果未核实。';}
+    finally{compareReview.disabled=false;}
+  };
   function reset(message){
     generation++;
     const old=ticket; ticket=null;
@@ -780,25 +847,29 @@ function offerVerification(box,link,word){
     verify.checked=false;
     stop.hidden=true; next.textContent='核对范围'; status.textContent=message;
     out.replaceChildren();
+    compareControls();
   }
-  stop.onclick=()=>reset('已取消；已发送请求无法收回。');
-  url.oninput=term.oninput=()=>reset('输入已修改，请重新核对。');
-  window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')reset('会话已切换。');});
+  stop.onclick=()=>comparison?endCompare('已取消比较；已发送请求无法收回。'):reset('已取消；已发送请求无法收回。');
+  url.oninput=()=>reset('输入已修改，请重新核对。');
+  term.oninput=()=>comparison?endCompare('关键词已改变，比较已清空。'):reset('输入已修改，请重新核对。');
+  window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')endCompare('会话已切换。');});
   next.onclick=async()=>{
     const g=generation, old=ticket;
-    next.disabled=url.disabled=term.disabled=verify.disabled=true;
+    next.disabled=url.disabled=term.disabled=verify.disabled=compareStart.disabled=true;
     stop.hidden=false;
     try{
       const r=await send(old?{action:'direct_read',id:old.id,nonce:old.nonce}:
+        comparison?{action:'compare_prepare',id:comparison.id,url:url.value.trim()}:
         {action:verify.checked?'prepare_origin':'prepare_url',url:url.value.trim(),term:term.value.trim()});
       if(g!==generation){
         if(!old&&r.id)send({action:'cancel',id:r.id}).catch(()=>{});
         return;
       }
-      if(r.error){reset(r.error);return;}
+      if(r.error){if(comparison)endCompare(r.error);else reset(r.error);return;}
       if(!old){
         ticket=r;
         status.textContent=(r.verify?'向 Google Public DNS 查询域名并直连公网 IP。':'使用现有代理。')+'只读取 '+r.url+'，匹配关键词 '+r.term+'；60 秒内确认。';
+        compareControls();
         next.textContent='确认读取';next.disabled=false;
         return;
       }
@@ -814,4 +885,46 @@ function offerVerification(box,link,word){
       }
     }catch{if(g===generation)reset('读取未核实，不自动重试。');}
   };
+}
+
+// 仅传当前会话和短时 ID，不携带路径、文件名或本机确认令牌。
+{
+  const start=$('file-copy-start'), cancel=$('file-copy-cancel'), status=$('file-copy-state');
+  let task=null, busy=false;
+  const finish=msg=>{task=null;busy=false;start.disabled=false;cancel.disabled=true;status.textContent=msg;};
+  async function poll(job){
+    if(task!==job)return;
+    if(localStorage.getItem('eva.activeSession')!==job.owner){await stop();return;}
+    try{
+      const r=await post('/api/agent/file-copy',{session:job.owner,action:'status',id:job.id});
+      if(task!==job)return;
+      if(r.state==='copied'){finish('已创建新副本，SHA-256：'+r.sha256);return;}
+      if(r.state!=='await_native'){finish('状态未核实或申请已取消，不自动重试。');return;}
+      setTimeout(()=>poll(job),500);
+    }catch{if(task===job)finish('状态未核实，不自动重试。');}
+  }
+  async function stop(){
+    const job=task;
+    if(!job)return;
+    task=null;
+    try{
+      const r=await post('/api/agent/file-copy',{session:job.owner,action:'cancel',id:job.id});
+      finish(r.state==='cancelled'?'已取消申请。':'状态未核实；已提交操作不能撤回。');
+    }catch{finish('状态未核实；已提交操作不能撤回。');}
+  }
+  start.onclick=async()=>{
+    if(busy||task)return;
+    const owner=localStorage.getItem('eva.activeSession');
+    if(!owner){finish('请先选择已授权会话及登记目录。');return;}
+    busy=true;start.disabled=true;
+    try{
+      const r=await post('/api/agent/file-copy',{session:owner,action:'offer'});
+      if(r.state!=='await_native'||!r.id){finish('本机选择器或登记目录未授权。');return;}
+      task={owner,id:r.id};
+      cancel.disabled=false;
+      status.textContent='请手动打开本机选择器，选择此项并核对源文件及新名：'+r.id;
+      poll(task);
+    }catch{finish('申请未核实，不自动重试。');}
+  };
+  cancel.onclick=stop;
 }

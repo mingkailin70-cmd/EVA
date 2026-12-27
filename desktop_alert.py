@@ -53,7 +53,8 @@ def claim(connect,now):
         db.execute("""INSERT OR IGNORE INTO desktop_sent(entry,due)
             SELECT e.id,r.due FROM reminder_inbox r JOIN entries e ON r.entry_id=e.id AND e.due=r.due
             WHERE r.acknowledged=0 AND e.kind='task' AND e.done=0 AND r.due BETWEEN ? AND ?
-            UNION ALL SELECT -id,delivery FROM life_inbox WHERE seen=0 AND delivery BETWEEN ? AND ?""",
+            UNION ALL SELECT -i.id,i.delivery FROM life_inbox i JOIN life_rules lr ON lr.id=i.rule_id
+            WHERE i.seen=0 AND i.delivery BETWEEN ? AND ?""",
             (low,high,low,high))
         return db.execute("SELECT changes()").fetchone()[0]>0
 

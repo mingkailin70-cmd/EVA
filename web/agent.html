@@ -4,6 +4,11 @@
 <body><header><a class="wordmark" href="/">EVA<span>私人工作台</span></a></header><main>
 <section class="hero"><div><h1>本机 Agent</h1><p>搜索公开资料、整理到记事本，或检查本机日程。</p></div></section>
 <section class="panel">
+<h2>文件副本</h2><p>仅在已登记并选中的目录中，本机选择文件和新文件名。网页不会写入文件。</p>
+<button id="file-copy-start">申请本机文件选择</button>
+<button id="file-copy-cancel" disabled>取消申请</button><p id="file-copy-state" role="status"></p>
+</section>
+<section class="panel">
 <h2>跨领域只读任务</h2>
 <label for="outline-question">用一句话描述需要核对的资料和计划</label>
 <textarea id="outline-question" rows="2" maxlength="360" placeholder="查 pathlib 文档，核对项目预算和合同，再复盘今日进度"></textarea>
@@ -32,6 +37,12 @@
 <button id="direct-stop" type="button" hidden>取消</button>
 <p id="direct-state" role="status"></p>
 <div id="direct-output"></div>
+  <p>可对同一关键词建立三分钟比较任务，逐个明确核对并确认原站，最多四页。不会自动打开任何网址。</p>
+  <button id="compare-start" type="button">开始原站比较</button>
+  <button id="compare-review" type="button" hidden>查看已观察来源比较</button>
+  <button id="compare-stop" type="button" hidden>结束比较并清空</button>
+  <p id="compare-state" role="status"></p>
+  <div id="compare-output"></div>
 </details>
 <section class="panel" id="native-panel" hidden>
 <h2>本机窗口只读预览</h2>

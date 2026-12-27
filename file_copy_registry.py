@@ -1,0 +1,99 @@
+"""文件副本工作台登记：只发送 ID，路径和确认留在本机选择器。"""
+from contextlib import closing
+import json
+from pathlib import Path
+from threading import Lock
+import time
+
+from project_files import open_checked, Close, identity
+
+
+class FileCopyRegistry:
+    def __init__(self, picker, projects, acl):
+        self.picker, self.projects, self.acl = picker, projects, acl
+        self.jobs = {}
+        self.lock = Lock()
+        self.offer_lock = Lock()
+
+    def request(self, owner, data):
+        if data == {"action": "offer"}:
+            with self.offer_lock:
+                return self._request(owner, data)
+        return self._request(owner, data)
+
+    def _request(self, owner, data):
+        if data == {"action": "offer"}:
+            epoch = self.acl(owner)
+            if epoch is None:
+                raise PermissionError()
+            with self.projects.lock, closing(self.projects.connect(True)) as db:
+                project = self.projects.selected(owner)
+                if project is None:
+                    raise PermissionError()
+                row = self.projects._row(db, owner, project)
+                gen, root, instance = row["gen"], Path(row["root"]), json.loads(row["manifest"])["root_instance"]
+            job = dict(owner=owner, end=time.monotonic()+60, state="await_native")
+            def current(who, task):
+                with self.lock:
+                    ok = self.jobs.get(task) is job and job["state"] == "await_native" and time.monotonic() < job["end"]
+                if not ok or who != owner or self.acl(owner) != epoch:
+                    return False
+                with self.projects.lock:
+                    return self.projects.current(owner, project, gen)
+            def root_allowed(who, selected):
+                if who != owner or selected != root:
+                    return False
+                # 本机选择的目录必须仍然是登记时的 NTFS 实体。
+                h = open_checked(selected, True)
+                try:
+                    return identity(h) == instance
+                finally:
+                    Close(h)
+            def publish(result):
+                with self.lock:
+                    if self.jobs.get(task) is job:
+                        job.update(state="copied", sha256=result["sha256"], bytes=result["bytes"], writes=1)
+            with self.lock:
+                self.jobs = {key: j for key, j in self.jobs.items() if time.monotonic() < j["end"]}
+                if len(self.jobs) >= 16 or any(j["owner"] == owner and j["state"] == "await_native" for j in self.jobs.values()):
+                    raise PermissionError()
+            job['current'] = current
+            task = self.picker.offer_file(owner, current, root_allowed, publish)
+            with self.lock:
+                self.jobs[task] = job
+            return dict(id=task, state="await_native", writes=0)
+        if set(data) != {"action", "id"} or data["action"] not in ("status", "cancel") or type(data["id"]) is not str:
+            raise ValueError()
+        task = data["id"]
+        with self.lock:
+            job = self.jobs.get(task)
+            if not job or job["owner"] != owner or time.monotonic() >= job["end"]:
+                raise PermissionError()
+            state = job["state"]
+        if state == "copied":
+            if data["action"] == "cancel":
+                raise PermissionError()
+            return dict(id=task, state=state, sha256=job["sha256"], bytes=job["bytes"], writes=1)
+        if state != "await_native":
+            return dict(id=task, state=state, writes=0)
+        if data["action"] == "cancel":
+            self.picker.cancel_owner(owner, task)
+            with self.lock:
+                # 已提交的结果不得伪称撤回。
+                if job["state"] != "await_native":
+                    raise PermissionError()
+                job["state"] = "cancelled"
+            return dict(id=task, state="cancelled", writes=0)
+        try:
+            if not job["current"](owner, task):
+                self.picker.cancel_owner(owner, task)
+                with self.lock:
+                    job["state"] = "cancelled"
+                return dict(id=task, state="cancelled", writes=0)
+            return dict(self.picker.status_owner(owner, task), writes=0)
+        except PermissionError:
+            # 可能刚提交，不虚报撤销；先核独立保存的确认回执。
+            with self.lock:
+                if job["state"] == "copied":
+                    return dict(id=task, state="copied", sha256=job["sha256"], bytes=job["bytes"], writes=1)
+            return dict(id=task, state="unverified")

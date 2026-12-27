@@ -202,14 +202,24 @@ def search(rows,query):
         literal=[w for w in words if w in quote]
         if literal:partial.append((sum(min(quote.count(w),8) for w in literal),row,literal))
     matches.sort(key=lambda x:(-x[0],x[1]["file"],x[1].get('page',0),x[1]["number"],x[1]["start"]))
-    found=[];counts={}
+    # 跨文件比较先保障每份文件一条最佳原文，再补充其余高分证据。
+    by_file={}
+    for _,row in matches:by_file.setdefault(row["file"],[]).append(row)
+    found=[rows[0] for rows in by_file.values()][:MAX_RESULTS]
+    chosen={row["ref"] for row in found};counts={row["file"]:1 for row in found}
     for _,row in matches:
-        n=counts.get(row["file"],0)
-        if n>=3:continue
-        counts[row["file"]]=n+1;found.append(row)
         if len(found)==MAX_RESULTS:break
-    result={"items":found,"matchedPassages":len(matches),"matchedFiles":len({row["file"] for _,row in matches}),
+        if row["ref"] in chosen or counts.get(row["file"],0)>=3:continue
+        counts[row["file"]]=counts.get(row["file"],0)+1;found.append(row)
+    result={"items":found,"matchedPassages":len(matches),"matchedFiles":len(by_file),
             "truncated":len(found)<len(matches),"method":"lexical_and"}
+    if len(by_file)>1:
+        # 只显示本次回传的原文引用；不推断文字相等、冲突或来源独立性。
+        groups={}
+        for row in found:groups.setdefault(row["file"],[]).append(row["ref"])
+        result["comparison"]={"state":"parallel_evidence_only","shownFiles":len(groups),
+            "files":[{"file":name,"matchedPassages":len(by_file[name]),"refs":refs}
+                     for name,refs in groups.items()]}
     if matches or len(words)<2:return result
 
     # No passage contains all terms. Show separately sourced term evidence only

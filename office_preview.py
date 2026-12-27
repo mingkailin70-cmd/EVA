@@ -69,10 +69,10 @@ try {
   if($docs.Count -ne 0 -or $app.Visible){exit 3}
   $doc=$docs.Add()
   if($env:EVA_STAGE){
-    $ext='.xlsx'
+    $ext=if($word){'.docx'}else{'.xlsx'}
     $base=Join-Path $env:EVA_STAGE ('blank'+$ext)
     $copy=Join-Path $env:EVA_STAGE ('copy'+$ext)
-    $doc.SaveAs($base,51)
+    if($word){$doc.SaveAs2($base,12)}else{$doc.SaveAs($base,51)}
     $doc.Close($false)
     $doc=$null
     $sha=(Digest $base)
@@ -81,8 +81,10 @@ try {
   }
   if($word){
     if($doc.Content.Text -ne "`r"){exit 4}
-    $doc.Content.Text=$text
-    $value=$doc.Content.Text.TrimEnd([char]13).Replace("`r","`n")
+    $doc.Content.Text=$text.Replace("`n","`r")
+    $raw=$doc.Content.Text
+    if(!$raw.EndsWith("`r")){exit 6}
+    $value=$raw.Substring(0,$raw.Length-1).Replace("`r","`n")
   }else{
     $cell=$doc.Worksheets.Item(1).Range('A1')
     if($null -ne $cell.Value2){exit 4}
@@ -91,17 +93,23 @@ try {
     if($cell.HasFormula){exit 5}
     $value=$cell.Value2
   }
-  if($value -cne $text){exit 6}
+  if(($word -and !$value.Equals($text)) -or (!$word -and $value -cne $text)){exit 6}
   if($env:EVA_STAGE){
     $doc.Save()
     $doc.Close($false)
     $doc=$null
     $doc=$docs.Open($copy,$false,$true)
     if(!$doc.ReadOnly){exit 7}
-    $cell=$doc.Worksheets.Item(1).Range('A1')
-    if($cell.HasFormula){exit 8}
-    $value=$cell.Value2
-    if($value -cne $text -or (Digest $base) -ne $sha){exit 9}
+    if($word){
+      $raw=$doc.Content.Text
+      if(!$raw.EndsWith("`r")){exit 8}
+      $value=$raw.Substring(0,$raw.Length-1).Replace("`r","`n")
+    }else{
+      $cell=$doc.Worksheets.Item(1).Range('A1')
+      if($cell.HasFormula){exit 8}
+      $value=$cell.Value2
+    }
+    if(($word -and !$value.Equals($text)) -or (!$word -and $value -cne $text) -or (Digest $base) -ne $sha){exit 9}
     $doc.Close($false)
     $doc=$null
     "COPY_OK:$sha"
@@ -163,9 +171,9 @@ def output_root(path):
 
 
 def save_copy(kind, text, guard, root):
-    if kind not in ("Excel","PowerPoint"):
+    if kind not in ("Word","Excel","PowerPoint"):
         raise PreviewUnavailable()
-    suffix = ".xlsx" if kind=="Excel" else ".pptx"
+    suffix = {"Word":".docx","Excel":".xlsx","PowerPoint":".pptx"}[kind]
     try:
         with tempfile.TemporaryDirectory(dir=output_root(root)) as folder:
             stage = Path(folder)

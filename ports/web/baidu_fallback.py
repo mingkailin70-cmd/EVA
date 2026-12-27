@@ -1,0 +1,75 @@
+"""百度补充发现：只在已确认的 Bing 查询没有可读候选时提供。"""
+from dataclasses import dataclass
+from urllib.parse import quote, urlsplit
+import re
+
+import public_web as web
+import source_receipt as provenance
+
+
+@dataclass(eq=False, frozen=True)
+class BaiduProposal:
+    query: str
+    engine: str = "百度"
+
+
+def prepare(scope, owner, query):
+    scope.guard()
+    with scope.lock:
+        scope.guard()
+        # 仅一次独立补检；原 Bing 全部完成且同一关键词没有可读候选。
+        if (owner != scope.owner or query not in scope.queries
+                or set(scope.searches) != set(scope.queries)
+                or scope.proposal is not None
+                or getattr(scope, "_baidu_proposal", None) is not None
+                or any(h["eligible"] for h in scope.parsed_by_query[query])):
+            raise PermissionError("baidu_fallback_not_available")
+        proposal = BaiduProposal(query)
+        scope._baidu_proposal = proposal
+        return proposal
+
+
+def confirm(scope, owner, exact_confirmed_proposal):
+    scope.guard()
+    with scope.lock:
+        scope.guard()
+        if (owner != scope.owner or scope.proposal is not None
+                or not isinstance(exact_confirmed_proposal, BaiduProposal)
+                or exact_confirmed_proposal is not getattr(scope, "_baidu_proposal", None)
+                or getattr(scope, "_baidu_attempted", False)):
+            raise PermissionError("baidu_fallback_confirmation_required")
+        # 发出前消耗，失败/未知结果均不自动重试。
+        scope._baidu_attempted = True
+    query = exact_confirmed_proposal.query
+    expected = web.ENGINES["百度"] + quote(query, safe="")
+    events = []
+    html = web.fetch(expected, scope.route, scope.guard, events)
+    scope.guard()
+    if len(events) != 1:
+        raise OSError("baidu_search_receipt")
+    receipt = events[0]
+    receipt["phase"] = "search"
+    if not provenance.valid(receipt, expected, "search"):
+        raise OSError("baidu_search_receipt")
+    article = web.Article()
+    article.feed(html)
+    title = next((s for tag, s in article.blocks if tag == "title"), "")
+    if not title or re.search(r"captcha|access denied|just a moment|sign in|人机验证|安全验证|百度验证|登录|验证中心", title, re.I):
+        raise OSError("baidu_challenge")
+    page = web.SearchPage()
+    page.feed(html)
+    hits = []
+    for url, text in page.hits.items():
+        u = urlsplit(url)
+        if (web.normalized(url) != url or not url.isascii() or u.query
+                or u.hostname == "www.baidu.com" or u.hostname == "baidu.com"):
+            continue
+        # 仅供人查看及显式重新确认地址，不生成正文读取票据。
+        hits.append(dict(url=url, title=text, host=u.hostname, eligible=False,
+                         separately_readable=web.approved_reader_publisher(u.hostname) is not None))
+    with scope.lock:
+        scope.guard()
+        if scope.proposal is not None:
+            raise PermissionError("source_selection_already_started")
+        return dict(engine="百度", query=query, hits=hits, receipt=receipt.copy(),
+                    sources=[], trust="unverified_proxy", discovery_only=True)

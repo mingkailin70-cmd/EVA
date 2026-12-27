@@ -109,6 +109,33 @@ class CrossDocumentKB(unittest.TestCase):
         self.assertNotIn("合成样例乙",json.dumps(self.frames,ensure_ascii=False))
         self.assertEqual(result["conflicts"],[])
 
+    def test_full_match_comparison_keeps_low_rank_file_and_exact_sources(self):
+        # Three high frequency files exhaust the old eight-passage quota.
+        for i in range(3):
+            path=self.root/f"high{i}.txt"
+            path.write_text("\n".join(f"budget budget budget amount {n}" for n in range(3)),encoding="utf8")
+        low=self.root/"low.txt"
+        low.write_text("budget amount 900",encoding="utf8")
+        self.store.refresh("alice",self.project)
+        result=self.search("budget")
+        self.assertEqual(result["method"],"lexical_and")
+        self.assertEqual(result["matchedFiles"],4)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(len(result["items"]),8)
+        by={p["ref"]:p for p in result["items"]}
+        self.assertEqual({r["file"] for r in by.values()},{"high0.txt","high1.txt","high2.txt","low.txt"})
+        self.assertEqual(result["comparison"]["state"],"parallel_evidence_only")
+        self.assertEqual(result["comparison"]["shownFiles"],4)
+        groups=result["comparison"]["files"]
+        self.assertEqual(sum(g["matchedPassages"] for g in groups),10)
+        self.assertEqual({ref for g in groups for ref in g["refs"]},set(by))
+        for item in by.values():
+            self.assertEqual(item["content_sha256"],digest(self.root/item["file"]))
+            self.assertEqual(item["quote"],(self.root/item["file"]).read_text("utf8").splitlines()[item["number"]-1])
+        self.assertEqual(result["conflicts"],[])
+        self.assertNotIn("900",json.dumps(self.frames,ensure_ascii=False))
+        self.assertNotIn("low.txt",json.dumps(self.frames,ensure_ascii=False))
+
     def test_exact_and_precedes_cross_file(self):
         result=self.search("包装纸张 哑光纸")
         self.assertEqual(result["method"],"lexical_and")

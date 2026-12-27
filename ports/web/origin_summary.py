@@ -1,0 +1,100 @@
+"""只汇总宿主已经分别确认的读取回执，不联网、不授予权限。"""
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+import ipaddress
+
+import public_web as web
+import source_receipt as provenance
+
+
+@dataclass(frozen=True)
+class ConfirmedRead:
+    # 仅可信宿主从实际完成的直接读取任务登记生成，不能用模型/HTTP输入构造。
+    owner: str
+    session: str
+    task: str
+    request_id: str
+    url: str
+    term: str
+    verify: bool
+
+
+def _origin_valid(receipt, url):
+    if receipt.get("trust") != "origin_tls":
+        return False
+    if not provenance.valid(dict(receipt, trust="unverified_proxy"), url, "article"):
+        return False
+    try:
+        addresses = receipt["addresses"]
+        if not isinstance(addresses, list) or not 1 <= len(addresses) <= 64:
+            return False
+        peers = [ipaddress.IPv4Address(ip) for ip in addresses]
+        return (receipt["peer"] == addresses[0] and receipt["resolver"] == "dns.google"
+                and type(receipt["redirects"]) is int and receipt["redirects"] == 0
+                and all(ip.is_global and not ip.is_multicast for ip in peers))
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
+def summarize(owner, session, task, term, records, current):
+    """records 是宿主同次已完成 ResearchDesk.read_url 的登记与返回值对。"""
+    def guard():
+        if current(owner, session, task) is not True:
+            raise PermissionError("source_summary_scope")
+    guard()
+    if (type(term) is not str or not 1 <= len(term) <= 60
+            or term != term.strip() or any(ord(c) < 32 for c in term)
+            or not isinstance(records, (list, tuple)) or not 1 <= len(records) <= 4):
+        raise ValueError("bounded_read_records")
+    observed, seen_requests, seen_urls = [], set(), set()
+    for consent, result in records:
+        guard()
+        if (type(consent) is not ConfirmedRead or
+                (consent.owner, consent.session, consent.task, consent.term) != (owner, session, task, term)
+                or not isinstance(consent.request_id, str) or not consent.request_id
+                or consent.request_id in seen_requests or consent.url in seen_urls
+                or type(consent.verify) is not bool):
+            raise PermissionError("source_summary_consent")
+        url = consent.url
+        parts = urlsplit(url)
+        publisher = web.approved_reader_publisher(parts.hostname)
+        if web.normalized(url) != url or not url.isascii() or parts.query or not publisher:
+            raise PermissionError("source_summary_url")
+        seen_requests.add(consent.request_id)
+        seen_urls.add(url)
+        if result.get("status") != "explicit_url_observed" or len(result.get("pages", [])) != 1:
+            raise ValueError("source_summary_result")
+        page = result["pages"][0]
+        receipt = page["receipt"]
+        if page["url"] != url or result["trust"] != receipt["trust"]:
+            raise ValueError("source_summary_receipt")
+        origin = _origin_valid(receipt, url) if consent.verify else False
+        if (consent.verify and not origin or
+                not consent.verify and not provenance.valid(receipt, url, "article")):
+            raise ValueError("source_summary_transport")
+        passages = page["passages"]
+        if not isinstance(passages, list) or len(passages) > 4:
+            raise ValueError("source_summary_passages")
+        hashes = []
+        for p in passages:
+            text = p["text"]
+            if (not isinstance(text, str) or not 0 < len(text) <= 600
+                    or term.casefold() not in text.casefold()
+                    or provenance.digest(text.encode()) != p["sha256"] or p["sha256"] in hashes):
+                raise ValueError("source_summary_passage")
+            hashes.append(p["sha256"])
+        source = dict(url=url, body_sha256=receipt["digest"], observed_at=receipt["observed_at"],
+                      excerpt_sha256=hashes)
+        if result["sources"] != ([source] if origin and hashes else []):
+            raise ValueError("source_summary_binding")
+        observed.append(dict(source, publisher=publisher, trust=receipt["trust"]))
+    # 同发布方或同正文/相同摘录，不能作不同来源计数。
+    matches = [o for o in observed if o["trust"] == "origin_tls" and o["excerpt_sha256"]]
+    pairs = [(a["url"], b["url"]) for i, a in enumerate(matches) for b in matches[i+1:]
+             if a["publisher"] != b["publisher"] and a["body_sha256"] != b["body_sha256"]
+             and not set(a["excerpt_sha256"]) & set(b["excerpt_sha256"])]
+    guard()
+    return dict(status="distinct_publisher_origin_observations" if pairs else "insufficient_origin_observations",
+                term=term, observations=observed, candidate_pairs=pairs,
+                matching_origin_publisher_count=len({o["publisher"] for o in matches}),
+                publisher_independence_verified=False, semantic_agreement_evaluated=False, claim_proven=False)

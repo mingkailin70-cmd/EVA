@@ -80,7 +80,7 @@ class NativePicker:
             thread.join(timeout=3)
 
 
-def start_picker():
+def start_picker(*,file_picker=None):
     """Only explicit local launch may create this window. No offer brings it to foreground."""
     picker, ready = NativePicker(), Event()
     result = []
@@ -171,6 +171,14 @@ def start_picker():
                     fail()
             pending = root.after(5000, done)
 
+        if file_picker is not None:
+            from file_copy_picker import choose_file_dialog
+            root.geometry("590x470")
+            ttk.Label(root,text="已登记目录的新文件副本（手动选择）").pack()
+            file_task=tk.StringVar()
+            file_tasks=ttk.Combobox(root,textvariable=file_task,state="readonly",width=55)
+            file_tasks.pack()
+            ttk.Button(root,text="选择文件并核对副本",command=lambda:choose_file_dialog(file_picker,file_task.get(),root)).pack(pady=3)
         ttk.Button(root, text="选择程序并登记控件", command=capture).pack(pady=3)
         ttk.Button(root, text="明确确认并切回目标", command=preview).pack(pady=3)
         def refresh():
@@ -178,11 +186,15 @@ def start_picker():
                 close()
                 return
             tasks.configure(values=picker.pending())
+            if file_picker is not None:
+                file_tasks.configure(values=file_picker.pending())
             if state and state["task"] not in picker.pending():
                 fail()
             root.after(300, refresh)
         def close():
             picker.shutdown()
+            if file_picker is not None:
+                file_picker.shutdown()
             reset()
             task.trace_remove("write", trace)
             root.destroy()
@@ -198,6 +210,8 @@ def start_picker():
             # Tk 的回调可能形成循环引用，必须在创建解释器的线程内释放。
             import gc
             gc.collect()
+            if file_picker is not None:
+                file_picker.shutdown()
             picker.shutdown()
             ready.set()
     thread = Thread(target=launch, name="eva-native-picker", daemon=True)

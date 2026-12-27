@@ -93,15 +93,19 @@ def candidates(db, now, *, migrate=False):
     for kind, title, where, args, reason in (
         ("overdue","逾期待办","julianday(due)<julianday(?)",(cutoff,),"建议先确认最早逾期事项是否仍需处理。"),
         ("unscheduled","未定时间待办","due IS NULL",(),"建议选一件安排时间，或保持未定。")):
-        count=db.execute("SELECT count(*)"+base+where,args).fetchone()[0]
+        # 仅展示前三条，去重签名却必须包含全部成员，防止后排替换被吞掉。
+        preview=[]; count=0; digest=hashlib.sha256()
+        for r in db.execute("SELECT id,content,due,created"+base+where+
+                            " ORDER BY julianday(due),id",args):
+            row=dict(r);count+=1
+            digest.update(json.dumps(row,ensure_ascii=False,sort_keys=True).encode()+b"\n")
+            if count<=3:preview.append(row)
         if count:
-            specs.append((kind,title,where,args,count,reason))
+            specs.append((kind,title,count,reason,preview,digest.hexdigest()))
     cards=[conflict] if conflict else []
-    for kind,title,where,args,count,reason in specs:
-        rows=[dict(r) for r in db.execute("SELECT id,content,due,created"+base+where+
-                                           " ORDER BY julianday(due),id LIMIT 3",args)]
-        signature=hashlib.sha256(json.dumps([kind,count,rows],ensure_ascii=False,
-                                             sort_keys=True).encode()).hexdigest()
+    for kind,title,count,reason,rows,complete in specs:
+        # 三条以内保留旧签名；更大的旧回执无法证明隐藏成员未变。
+        signature=_digest([kind,count,rows]) if count<=3 else _digest([kind,"all-members-v2",count,complete])
         sources=[{"id":r["id"],"due":r["due"],"title":r["content"][:100]} for r in rows]
         cards.append({"kind":kind,"signature":signature,"title":title,"count":count,
                       "sources":sources,"reason":reason})
