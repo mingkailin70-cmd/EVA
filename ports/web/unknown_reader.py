@@ -27,7 +27,7 @@ class UnknownRead:
         if current(owner,session,task) is not True:
             raise PermissionError()
         if (type(url) is not str or not url.isascii() or not url.isprintable() or
-                web.normalized(url)!=url or type(term) is not str or not 1<=len(term.strip())<=60
+                web.normalized(url)!=url or web.truncated_url(url) or type(term) is not str or not 1<=len(term.strip())<=60
                 or any(ord(c)<32 for c in term)):
             raise ValueError("unsupported_explicit_url")
         u=urlsplit(url)

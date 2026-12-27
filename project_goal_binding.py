@@ -152,11 +152,11 @@ class ProjectGoals:
             version=observer.execute("PRAGMA data_version").fetchone()[0]
             yield db,(epoch,version,rows)
 
-    def pair_preview(self,owner,ids):
+    def pair_preview(self,owner,ids,details=False):
         with self.lock:
             self._drop_pair(owner)
             if self.closed or len(self.pairs)>=128:raise PermissionError()
-            if (type(ids) is not list or len(ids)!=2 or ids[0]==ids[1]
+            if (type(details) is not bool or type(ids) is not list or len(ids)!=2 or ids[0]==ids[1]
                     or any(type(k) is not str or not 1<=len(k)<=128 for k in ids)):
                 raise ValueError()
             observer=sqlite3.connect(self.projects.path.resolve().as_uri()+"?mode=ro",
@@ -172,8 +172,8 @@ class ProjectGoals:
                 timer.daemon=True
                 timer.start()
                 self.pairs[owner]=dict(ids=tuple(ids),stamp=stamp,observer=observer,token=token,
-                                       timer=timer,end=time.monotonic()+60)
-                return dict(projects=ids,names=names,token=token,seconds=60)
+                                       timer=timer,end=time.monotonic()+60,details=details)
+                return dict(projects=ids,names=names,token=token,seconds=60,details=details)
             except Exception:
                 observer.close()
                 raise
@@ -183,19 +183,25 @@ class ProjectGoals:
         from datetime import datetime,timezone
         groups={}
         for side,(key,(_,gen)) in enumerate(zip(ticket["ids"],ticket["stamp"][2])):
-            rows=db.execute("""SELECT e.id,e.due FROM goal_projects b
+            rows=db.execute("""SELECT e.id,e.due,b.goal_id FROM goal_projects b
                 JOIN goals g ON g.id=b.goal_id AND g.stopped=0
                 JOIN goal_steps s ON s.goal_id=g.id
                 JOIN entries e ON e.id=s.entry_id AND e.kind='task' AND e.done=0
                 WHERE b.owner=? AND b.project=? AND b.generation=? AND e.due IS NOT NULL
                 ORDER BY e.id LIMIT 1001""",(ticket["owner"],key,gen))
-            for i,(eid,due) in enumerate(rows):
+            for i,(eid,due,gid) in enumerate(rows):
                 if i>=1000 or type(due) is not str:raise ValueError()
                 dt=datetime.fromisoformat(due)
                 if dt.tzinfo is None:raise ValueError()
                 minute=dt.astimezone(timezone.utc).replace(second=0,microsecond=0).isoformat()
-                groups.setdefault(minute,[[],[]])[side].append(eid)
-        return dict(writes=0,conflicts=[dict(minute=m,entries=v) for m,v in sorted(groups.items()) if all(v)])
+                groups.setdefault(minute,[[],[]])[side].append((eid,due,gid))
+        conflicts=[dict(minute=m,entries=v) for m,v in sorted(groups.items()) if all(v)]
+        if ticket["details"]:
+            # 只读明确批准的冲突项标题，不读其他任务或项目文档。
+            for row in conflicts[:20]:
+                row["titles"]=[[db.execute("SELECT content FROM entries WHERE id=?",(e[0],)).fetchone()[0]
+                                for e in side[:10]] for side in row["entries"]]
+        return dict(writes=0,conflicts=conflicts)
 
     @contextmanager
     def pair_result(self,owner,token,host):
@@ -215,6 +221,13 @@ class ProjectGoals:
             with checked() as result:
                 public=dict(writes=0,conflicts=[dict(minute=r['minute'],counts=list(map(len,r['entries'])))
                                                 for r in result['conflicts']])
+                if t["details"]:
+                    # 宿主确认的有限详情，保留超出限制的数量提示。
+                    public["detailTimesOmitted"]=max(0,len(result["conflicts"])-20)
+                    for output,row in zip(public["conflicts"][:20],result["conflicts"]):
+                        output["tasks"]=[[dict(id=e[0],title=str(title)[:160],titleTruncated=len(str(title))>160)
+                                          for e,title in zip(side[:10],titles)]
+                                         for side,titles in zip(row["entries"],row["titles"])]
             def commit(send_one):
                 with checked() as latest:
                     if latest!=result or time.monotonic()>=t["end"]:raise PermissionError()

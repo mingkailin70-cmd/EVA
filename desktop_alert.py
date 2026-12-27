@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import os,subprocess,threading,logging,sqlite3
 from pathlib import Path
+from reminders import bind_due_comparison, UNREAD_TASK
 
 BJ=timezone(timedelta(hours=8))
 POWERSHELL=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -57,10 +58,12 @@ def claim_receipts(connect,now):
         if not setting:return []
         low=max(setting[0],(now-timedelta(hours=24)).astimezone(timezone.utc).isoformat())
         high=now.astimezone(timezone.utc).isoformat()
-        return [tuple(r) for r in db.execute("""INSERT OR IGNORE INTO desktop_sent(entry,due)
-            SELECT e.id,r.due FROM reminder_inbox r JOIN entries e ON r.entry_id=e.id AND e.due=r.due
-            WHERE r.acknowledged=0 AND e.kind='task' AND e.done=0
-              AND julianday(r.due) BETWEEN julianday(?) AND julianday(?)
+        bind_due_comparison(db)
+        return [tuple(r) for r in db.execute(f"""INSERT OR IGNORE INTO desktop_sent(entry,due)
+            SELECT e.id,e.due FROM entries e WHERE {UNREAD_TASK}
+              AND julianday(e.due) BETWEEN julianday(?) AND julianday(?)
+              AND NOT EXISTS(SELECT 1 FROM desktop_sent s WHERE s.entry=e.id
+                  AND same_reminder_due(s.due,e.due))
             UNION ALL SELECT -i.id,i.delivery FROM life_inbox i JOIN life_rules lr ON lr.id=i.rule_id
             WHERE i.seen=0 AND julianday(i.delivery) BETWEEN julianday(?) AND julianday(?)
             RETURNING entry,due""",(low,high,low,high))]

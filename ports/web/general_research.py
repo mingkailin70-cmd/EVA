@@ -37,6 +37,7 @@ class SourceProposal:
     terms:tuple
     topic:str
     visual:bool=False
+    cache_retry:bool=False
 @dataclass(eq=False,frozen=True)
 class FollowupProposal:
     nonce:str
@@ -84,7 +85,7 @@ class GeneralBingSession:
             raise PermissionError("exact_host_scope_ticket_required")
         if t.get("engine")!="Bing" or t.get("urls")!=[] or t["queries"]!=list(q) or t.get("max_reads")!=4 or t.get("seconds")!=115:raise PermissionError("exact_discovery_ticket_required")
         self.owner=owner;self.session=session;self.task=task;self.current=current;self.tool=tool;self.key=t["id"];self.queries=q;self.route=web.network();self.deadline=time.monotonic()+115
-        self.stop=Event();self.lock=RLock();self.attempts={};self.hits={};self.searches={};self.parsed_by_query={};self.reads={};self.read_attempts={};self.stages=[];self.proposal=None;self.confirmed=False;self.comparison=None;self.selected_urls=()
+        self.stop=Event();self.lock=RLock();self.attempts={};self.hits={};self.searches={};self.parsed_by_query={};self.reads={};self.read_attempts={};self.stages=[];self.proposal=None;self.confirmed=False;self.comparison=None;self.selected_urls=();self._retry_page=None
         tool.confirm(owner,t)
         try:self.guard()
         except Exception:self.cancel();raise
@@ -109,11 +110,12 @@ class GeneralBingSession:
                 url=h["url"];host=urlsplit(url).hostname
                 if web.normalized(url)!=url or host!=h["host"] or not isinstance(h["title"],str):continue
                 publisher=web.approved_reader_publisher(host)
-                safe=publisher is not None and url.isascii() and not urlsplit(url).query and bool(h.get("link"))
+                truncated=web.truncated_url(url)
+                safe=not truncated and publisher is not None and url.isascii() and not urlsplit(url).query and bool(h.get("link"))
                 self.parsed_by_query[q].append({"url":url,"title":h["title"][:160],"host":host,"eligible":safe})
                 if any(x["url"]==url for x in self.hits.values()):continue
                 key=secrets.token_urlsafe(16)
-                self.hits[key]={"id":key,"url":url,"title":h["title"][:160],"host":host,"publisher":publisher,"query":q,"search_sha256":r["digest"],"eligible":safe,"provider_opaque":h.get("link") if safe else None}
+                self.hits[key]={"id":key,"url":url,"title":h["title"][:160],"host":host,"publisher":publisher,"query":q,"search_sha256":r["digest"],"eligible":safe,"truncated":truncated,"provider_opaque":h.get("link") if safe else None}
             self.attempts[q]="complete";self.searches[q]=deepcopy(r)
         return {"state":"discovered","query_number":self.queries.index(q)+1}
     def discovery(self):
@@ -154,16 +156,16 @@ class GeneralBingSession:
         if set(self.searches)!=set(self.queries):raise PermissionError("discovery_incomplete")
         with self.lock:
             return {"hits":[{k:v for k,v in x.items() if k!="provider_opaque"} for x in self.hits.values()],"search_receipts":deepcopy(self.searches),"parsed_candidates_by_query":deepcopy(self.parsed_by_query),"trust":"unverified_proxy","sources":[]}
-    def prepare_sources(self,owner,ids,terms,topic,*,visual=False):
+    def prepare_sources(self,owner,ids,terms,topic,*,visual=False,cache_retry=False):
         self.guard()
         if owner!=self.owner or self.proposal is not None or set(self.searches)!=set(self.queries) or type(ids) not in (tuple,list) or not 1<=len(ids)<=2 or len(set(ids))!=len(ids):raise PermissionError("host_source_selection_required")
-        if type(visual) is not bool or type(terms) not in (tuple,list) or not 1<=len(terms)<=4 or any(type(t) is not str or not 1<=len(t.strip())<=60 or any(ord(c)<32 for c in t) for t in terms) or type(topic) is not str or not 1<=len(topic.strip())<=200:raise ValueError("bounded_topic_terms")
+        if type(cache_retry) is not bool or (cache_retry and len(ids)!=1) or type(visual) is not bool or type(terms) not in (tuple,list) or not 1<=len(terms)<=4 or any(type(t) is not str or not 1<=len(t.strip())<=60 or any(ord(c)<32 for c in t) for t in terms) or type(topic) is not str or not 1<=len(topic.strip())<=200:raise ValueError("bounded_topic_terms")
         with self.lock:
             self.guard()
             if any(i not in self.hits or not self.hits[i]["eligible"] for i in ids):raise PermissionError("source_not_observed_or_unapproved_host")
             if len({self.hits[i]["publisher"] for i in ids})!=len(ids):raise PermissionError("distinct_publishers_required")
             selected=tuple((i,self.hits[i]["url"],self.hits[i]["search_sha256"],self.hits[i]["query"],self.hits[i]["publisher"]) for i in ids)
-            self.proposal=SourceProposal(secrets.token_urlsafe(16),self.owner,self.session,self.task,selected,tuple(t.strip() for t in terms),topic.strip(),visual)
+            self.proposal=SourceProposal(secrets.token_urlsafe(16),self.owner,self.session,self.task,selected,tuple(t.strip() for t in terms),topic.strip(),visual,cache_retry)
             return self.proposal
     def confirm_sources(self,owner,exact_user_confirmed_proposal):
         self.guard()
@@ -194,7 +196,36 @@ class GeneralBingSession:
         with self.lock:
             self.guard();self.reads[url]={"url":url,"publisher":publisher,"query":q,"search_sha256":search_sha,"body_sha256":r["digest"],"receipt":deepcopy(r),"passages":deepcopy(parts),"trust":"unverified_proxy"};self.read_attempts[url]="complete"
             if visual is not None:self.reads[url]["visual"]=visual
+            if not parts and self.proposal.cache_retry:self._retry_page=(url,p["page_id"],r["digest"])
         return {"state":"body_observed","matching_passages":len(parts)}
+    def retry_cached_term(self,owner,term):
+        # 只用已批准的单页缓存；首次零命中、显式选择、一次消耗，不发新请求。
+        self.guard()
+        with self.lock:
+            if (owner!=self.owner or not self._retry_page or not self.proposal
+                    or not self.proposal.cache_retry or self.comparison is None
+                    or type(term) is not str or not 1<=len(term.strip())<=60
+                    or any(ord(c)<32 for c in term)
+                    or term.strip().casefold() in {t.casefold() for t in self.proposal.terms}):
+                raise PermissionError("cache_retry_scope")
+            url,page_id,body_sha=self._retry_page
+            old_term=self.proposal.terms[0]
+            observed=self.reads[url]
+            if observed["passages"] or observed["body_sha256"]!=body_sha or not provenance.valid(observed["receipt"],url,"article"):
+                raise ValueError("cache_retry_prior_observation")
+            self._retry_page=None
+        self.guard()
+        x=self.tool.passages(owner,self.key,page_id,[term.strip()])
+        self.guard()
+        if (x["url"]!=url or x["page_id"]!=page_id or x["body_sha256"]!=body_sha
+                or x["trust"]!="unverified_proxy" or x["sources"]!=[]
+                or len(x["passages"])>4 or any(digest(p["text"])!=p["sha256"]
+                  or term.strip().casefold() not in p["text"].casefold() for p in x["passages"])):
+            raise ValueError("cache_retry_binding")
+        return dict(url=url,old_term=old_term,old_passages_count=0,term=term.strip(),
+                    body_sha256=body_sha,query=observed["query"],search_sha256=observed["search_sha256"],
+                    observed_at=observed["receipt"]["observed_at"],passages=x["passages"],trust="unverified_proxy",sources=[])
+
     def _compare(self):
         self.guard()
         if set(self.reads)!={x[1] for x in self.proposal.selected}:raise PermissionError("evidence_incomplete")
@@ -218,5 +249,5 @@ class GeneralBingSession:
         except PermissionError:pass
         finally:
             with self.lock:
-                self.hits.clear();self.searches.clear();self.parsed_by_query.clear();self.reads.clear();self.comparison=None;self.proposal=None
+                self.hits.clear();self.searches.clear();self.parsed_by_query.clear();self.reads.clear();self.comparison=None;self.proposal=None;self._retry_page=None
                 for s in self.stages:s.run.results.clear()

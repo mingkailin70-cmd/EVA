@@ -94,7 +94,7 @@ function clearPair(){
  $('pair-confirm').hidden=true;
  $('pair-confirm').onclick=null;
 }
-for(const id of ['pair-a','pair-b'])$(id).onchange=clearPair;
+for(const id of ['pair-a','pair-b','pair-details'])$(id).onchange=clearPair;
 addEventListener('eva.projectRegistryChanged',clearPair);
 addEventListener('storage',e=>{
  if(!e.key||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))clearPair();
@@ -111,10 +111,13 @@ $('pair-preview').onclick=async()=>{
    if(rev===pairRev&&session===owner())return data;
   }catch{if(rev===pairRev)state.textContent='授权、项目或日程已变化，请重新预览。'}
  }
- const ticket=await send('pair_preview',{projects});
- if(!ticket||rev!==pairRev)return;
+ const details=$('pair-details').checked;
+ const ticket=await send('pair_preview',{projects,details});
+ if(!ticket||rev!==pairRev||ticket.details!==details)return;
  const label=ticket.names.map((name,i)=>name+' ['+projects[i]+']').join(' 与 ');
  state.textContent=label+'。60 秒内确认，只比较明确绑定且同一分钟的任务。';
+ $('pair-confirm').textContent=details?'确认只读时间、名称和任务ID':'确认只读两项目的未完成任务时间';
+ if(details)state.textContent+='。详情最多20个时间点、每侧每点10项，仅本机显示，不传模型。';
  $('pair-confirm').hidden=false;
  $('pair-confirm').onclick=async()=>{
   $('pair-confirm').hidden=true;
@@ -122,6 +125,14 @@ $('pair-preview').onclick=async()=>{
   const result=await send('pair_confirm',{token:ticket.token});
   if(!result||rev!==pairRev)return;
   const lines=result.conflicts.map(x=>new Date(x.minute).toLocaleString('zh-CN')+' · 两项目分别有 '+x.counts.join('、')+' 项任务');
+  if(details){
+   for(let i=0;i<result.conflicts.length;i++){
+    const row=result.conflicts[i];
+    if(!row.tasks)continue;
+    lines[i]+=' | '+row.tasks.map((side,j)=>ticket.names[j]+': '+side.map(t=>'#'+t.id+' '+t.title+(t.titleTruncated?'…':'')).join('；')+(row.counts[j]>side.length?' (另'+(row.counts[j]-side.length)+'项)':'')).join(' | ');
+   }
+   if(result.detailTimesOmitted)lines.push('另'+result.detailTimesOmitted+'个时间点仅显示数量');
+  }
   state.textContent=label+' · '+(lines.join('；')||'未发现同分钟冲突');
  };
 };
@@ -136,7 +147,7 @@ function displayRegistry(data){
  const selected=data.projects.find(x=>x.id===data.selected);
  if(selectedIndexKey!==(selected?.id||null)){clearIndexJob();selectedIndexKey=selected?.id||null}
  registryStatus(selected?'当前已选择：'+selected.name+'；结构记录未纳入 '+selected.omitted+' 行，未解析 '+selected.unsupported+' 个文件/目录。'+
-  (selected.kbIndexed?' 知识库 '+selected.passages+' 段。'+(selected.unsupportedFiles||[]).map(x=>x.file+'（'+unsupportedLabel(x.reason)+'）').join('；'):' 知识库需要明确重新索引。'):
+  (selected.kbIndexed?' 上次登记知识索引 '+selected.passages+' 段（未核对原文件是否改变）。'+(selected.unsupportedFiles||[]).map(x=>x.file+'（'+unsupportedLabel(x.reason)+'）').join('；'):' 知识库需要明确重新索引。'):
   (data.projects.length?'请选择已登记项目。':'暂无本会话已登记项目。'));
  for(const id of ['project-select','project-remove'])$(id).disabled=registryBusy||!picker.options.length;
  $('project-refresh').disabled=registryBusy||!selectedIndexKey||activeIndex(indexJob);loadIndexJob();

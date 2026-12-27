@@ -61,12 +61,13 @@ def confirm(scope, owner, exact_confirmed_proposal):
     hits = []
     for url, text in page.hits.items():
         u = urlsplit(url)
-        if (web.normalized(url) != url or not url.isascii() or u.query
+        if (web.normalized(url) != url or (not url.isascii() and not web.truncated_url(url)) or u.query
                 or u.hostname == "www.baidu.com" or u.hostname == "baidu.com"):
             continue
         # 仅供人查看及显式重新确认地址，不生成正文读取票据。
         hits.append(dict(url=url, title=text, host=u.hostname, eligible=False,
-                         separately_readable=web.approved_reader_publisher(u.hostname) is not None))
+                         **({'truncated': True} if web.truncated_url(url) else {}),
+                         separately_readable=not web.truncated_url(url) and web.approved_reader_publisher(u.hostname) is not None))
     with scope.lock:
         scope.guard()
         if scope.proposal is not None:

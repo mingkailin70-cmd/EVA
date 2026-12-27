@@ -67,7 +67,7 @@ def read(url, route, guard):
 
 def _read(url, route, guard, *, explicit_host=None):
     u = urlsplit(url)
-    if (url != web.normalized(url) or not _allowed(u.hostname,explicit_host) or u.query
+    if (url != web.normalized(url) or web.truncated_url(url) or not _allowed(u.hostname,explicit_host) or u.query
             or not url.isascii() or not url.isprintable()):
         raise PermissionError()
     start = time.monotonic()

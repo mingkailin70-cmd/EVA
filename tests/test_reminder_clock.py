@@ -79,3 +79,82 @@ class ReminderClock(TestCase):
         b=self.add('2026-12-26T00:59:00+00:00')
         reminders.collect(self.connect,self.now)
         self.assertEqual([r['id'] for r in reminders.pending(self.connect,self.now)],[a,b])
+
+    def test_equivalent_due_preserves_ack_and_desktop_receipt(self):
+        old='2026-12-26T09:00:00+08:00'
+        equivalent='2026-12-26T01:00:00Z'
+        eid=self.add(old)
+        reminders.collect(self.connect,self.now)
+        self.assertEqual(desktop_alert.claim_receipts(self.connect,self.now),[(eid,old)])
+        self.assertTrue(reminders.acknowledge(self.connect,eid,old))
+        self.f.write("UPDATE entries SET due=? WHERE id=?",(equivalent,eid))
+        reminders.collect(self.connect,self.now)
+        self.assertEqual(self.f.query("SELECT entry_id,due,acknowledged FROM reminder_inbox"),[(eid,old,1)])
+        self.assertEqual(reminders.pending(self.connect,self.now),[])
+        self.assertEqual(desktop_alert.claim_receipts(self.connect,self.now),[])
+        self.assertEqual(self.f.query("SELECT * FROM desktop_sent"),[(eid,old)])
+
+    def test_equivalent_unread_pending_and_desktop_claim_once(self):
+        old='2026-12-26T09:00:00+08:00'
+        equivalent='2026-12-26T01:00:00Z'
+        eid=self.add(old)
+        reminders.collect(self.connect,self.now)
+        receipt=desktop_alert.claim_receipts(self.connect,self.now)
+        self.f.write("UPDATE entries SET due=? WHERE id=?",(equivalent,eid))
+        reminders.collect(self.connect,self.now)
+        self.assertEqual(self.f.query("SELECT entry_id,due FROM reminder_inbox"),[(eid,old)])
+        self.assertEqual([x['id'] for x in reminders.pending(self.connect,self.now)],[eid])
+        self.assertFalse(desktop_alert.claim(self.connect,self.now))
+        desktop_alert.defer(self.connect,receipt)
+        self.assertTrue(desktop_alert.claim(self.connect,self.now))
+        self.assertFalse(desktop_alert.claim(self.connect,self.now))
+        self.assertTrue(reminders.acknowledge(self.connect,eid,equivalent))
+        self.assertEqual(reminders.pending(self.connect,self.now),[])
+
+    def test_distinct_tasks_and_microsecond_remain_distinct(self):
+        old='2026-12-26T09:00:00+08:00'
+        later='2026-12-26T01:00:00.000001Z'
+        eid=self.add(old)
+        reminders.collect(self.connect,self.now)
+        self.assertTrue(desktop_alert.claim(self.connect,self.now))
+        self.assertTrue(reminders.acknowledge(self.connect,eid,old))
+        self.f.write("UPDATE entries SET due=? WHERE id=?",(later,eid))
+        other=self.add(old)
+        reminders.collect(self.connect,self.now)
+        self.assertEqual({r[0] for r in desktop_alert.claim_receipts(self.connect,self.now)},{eid,other})
+        self.assertEqual({r['id'] for r in reminders.pending(self.connect,self.now)},{eid,other})
+
+    def test_historical_aliases_read_once_ack_once_without_rewrite(self):
+        old='2026-12-26T09:00:00+08:00'
+        equivalent='2026-12-26T01:00:00Z'
+        eid=self.add(equivalent)
+        self.f.write("INSERT INTO reminder_inbox(entry_id,due) VALUES(?,?)",(eid,old))
+        reminders.collect(self.connect,self.now)
+        # Simulate duplicate receipts left by older code.
+        self.f.write("INSERT OR IGNORE INTO reminder_inbox(entry_id,due) VALUES(?,?)",(eid,equivalent))
+        self.f.write("INSERT INTO desktop_sent VALUES(?,?)",(eid,old))
+        self.assertEqual([r['id'] for r in reminders.pending(self.connect,self.now)],[eid])
+        self.assertFalse(desktop_alert.claim(self.connect,self.now))
+        self.assertTrue(reminders.acknowledge(self.connect,eid,old))
+        self.assertEqual(reminders.pending(self.connect,self.now),[])
+        self.assertEqual(len(self.f.query("SELECT due FROM reminder_inbox")),2)
+        self.assertFalse(reminders.acknowledge(self.connect,eid,equivalent))
+
+    def test_acknowledged_historical_alias_and_concurrent_claim(self):
+        from concurrent.futures import ThreadPoolExecutor
+        old='2026-12-26T09:00:00+08:00'
+        equivalent='2026-12-26T01:00:00Z'
+        stale=self.add(equivalent)
+        self.f.write("INSERT INTO reminder_inbox VALUES(?,?,1)",(stale,old))
+        self.f.write("INSERT INTO reminder_inbox VALUES(?,?,0)",(stale,equivalent))
+        active=self.add(old)
+        reminders.collect(self.connect,self.now)
+        self.f.write("UPDATE entries SET due=? WHERE id=?",(equivalent,active))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda _: reminders.collect(self.connect,self.now),range(2)))
+            claims=list(pool.map(lambda _: desktop_alert.claim_receipts(self.connect,self.now),range(2)))
+        self.assertEqual(sum(map(len,claims)),1)
+        self.assertEqual(self.f.query("SELECT entry FROM desktop_sent"),[(active,)])
+        self.assertEqual([r['id'] for r in reminders.pending(self.connect,self.now)],[active])
+        self.assertEqual(len(self.f.query("SELECT entry_id FROM reminder_inbox")),3)
+        self.assertEqual(self.f.query("SELECT acknowledged FROM reminder_inbox WHERE entry_id=1 ORDER BY acknowledged"),[(0,),(1,)])

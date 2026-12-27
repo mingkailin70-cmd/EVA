@@ -280,6 +280,19 @@ def new_entry(payload):
         return eid
 
 
+def project_recovery_note(reason):
+    # 仅投影已知拒绝类别，不回传异常文本、文件名或目录；不自动重索引。
+    if reason in ("pdf_changed_reapprove","pdf_missing_reapprove"):
+        return "已批准PDF来源变更或缺失，须重新明确批准文件和OCR页范围；未展示原文。"
+    if reason in ("ocr_image_changed_reapprove","ocr_image_missing_reapprove"):
+        return "已批准OCR图片变更或缺失，须重新明确批准图片；未展示原文。"
+    if reason in ("pptx_changed_reapprove","pptx_missing_reapprove","xlsx_missing_reapprove","root_identity_changed_reapprove"):
+        return "原登记授权范围已变化，须重新明确登记批准；未展示原文。"
+    if reason in ("source_changed_refresh_required","knowledge_reindex_required","knowledge_index_changed","index_evidence_changed","directory_changed"):
+        return "登记来源或索引版本已变化，请核对文件并明确重新索引已授权项目；未展示原文。"
+    return "登记来源暂不可用，请核对本机登记与授权；未展示原文。"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "EVA-local"
 
@@ -752,10 +765,10 @@ class Handler(BaseHTTPRequestHandler):
                 except Denied:
                     return self.output({"state":"not_delivered","observations":[],"writes":0,
                                         "note":"授权已失效或超时，未展示。"},409)
-                except ProjectRefused:
+                except ProjectRefused as exc:
                     GOAL_HOST.release_idle_managed(owner)
                     return self.output({"state":"not_delivered","observations":[],"writes":0,
-                                        "note":"登记来源已改变或不可读，请重新索引已授权项目。"},409)
+                                        "note":project_recovery_note(str(exc))},409)
                 except (sqlite3.Error,OSError):
                     GOAL_HOST.release_idle_managed(owner)
                     return self.output({"state":"unavailable","observations":[],"writes":0,
@@ -781,12 +794,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output({"error":message,"state":"paused","sources":[]},422)
                 except PreviewUnavailable:
                     return self.output({"error":"未核实独立 Office 预览。请检查应用是否在用，本次不会自动重试。"},503)
-                except PermissionError:
+                except PermissionError as exc:
+                    if str(exc)=="network_changed_reconfirm":
+                        return self.output({"error":"网络已变化，重新预览并确认后再发送。","state":"network_changed","sources":[]},409)
                     return self.output({"error":"授权已失效或范围不符。请重新预览。"},409)
-                except (ValueError, KeyError):
+                except (ValueError, KeyError) as exc:
+                    if str(exc)=="truncated_public_url":
+                        return self.output({"error":"地址疑似截断，请提供完整原页网址。"},422)
                     return self.output({"error":"输入或来源不匹配，请重新预览。"},422)
-                except (OSError, RuntimeError):
-                    return self.output({"error":"网络变化或读取中断，未重发。请重新预览。"},503)
+                except (OSError, RuntimeError) as exc:
+                    if str(exc) in ("network_changed_reconfirm","network_changed_new_confirmation"):
+                        return self.output({"error":"网络已变化，重新预览并确认后再发送。","state":"network_changed","sources":[]},409)
+                    return self.output({"error":"读取中断，未自动重发。请重新预览并确认。","state":"interrupted","sources":[]},503)
 
             if self.path == "/api/agent/unknown-native":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"] or unknown_native is None:
@@ -912,8 +931,8 @@ class Handler(BaseHTTPRequestHandler):
                             return self.output_goal(result,200,commit)
                     with GOAL_HOST.lock:
                         if owner in GOAL_HOST.access_pending:raise PermissionError()
-                        if action=="pair_preview" and set(payload)=={"action","projects"}:
-                            result=PROJECT_GOALS.pair_preview(owner,payload["projects"])
+                        if action=="pair_preview" and set(payload) in ({"action","projects"},{"action","projects","details"}):
+                            result=PROJECT_GOALS.pair_preview(owner,payload["projects"],payload.get("details",False))
                         elif action=="preview":
                             result=PROJECT_GOALS.preview(owner,PROJECTS.selected(owner),payload,now)
                             result["token"]=result.pop("nonce")

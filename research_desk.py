@@ -196,6 +196,8 @@ class ResearchDesk:
 
     def prepare_url(self, owner, url, term, *, verify=False,compare_key=None):
         # Explicit user URL only, same reviewed reader allowlist as staged discovery.
+        if public_web.truncated_url(url):
+            raise ValueError("truncated_public_url")
         if (type(url) is not str or public_web.normalized(url) != url
                 or not url.isascii() or urlsplit(url).query
                 or public_web.approved_reader_publisher(urlsplit(url).hostname) is None
@@ -281,6 +283,12 @@ class ResearchDesk:
                 c=self.compares.get(job.get("compare_key"))
                 if c and c["pending"]==key:c["pending"]=None
 
+    def _expire_retry(self,key,job):
+        with self.lock:
+            if self.jobs.get(key) is not job:return
+            del self.jobs[key]
+        job["scope"].cancel()
+
     def request(self, owner, payload):
         action = payload.get("action")
         if action=="compare_start" and set(payload)=={"action","term"}:
@@ -296,11 +304,14 @@ class ResearchDesk:
             return self.prepare(owner, payload["query"])
         if action in ("prepare_url","prepare_origin") and set(payload)=={"action","url","term"}:
             return self.prepare_url(owner,payload["url"],payload["term"],verify=action=="prepare_origin")
-        fields = {"followup_prepare":{"query"},"followup":{"nonce"},"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
+        fields = {"cache_retry":{"nonce","term"},"followup_prepare":{"query"},"followup":{"nonce"},"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
                   "office":{"nonce","application"}, "save":{"nonce","application"}}
         if action=="select" and "visual" in payload:
             if type(payload["visual"]) is not bool:raise ValueError()
             fields["select"].add("visual")
+        if action=="select" and "cache_retry" in payload:
+            if type(payload["cache_retry"]) is not bool:raise ValueError()
+            fields["select"].add("cache_retry")
         if not isinstance(action,str) or action not in fields or set(payload) != {"action","id"} | fields[action]:
             raise ValueError()
         key = payload["id"]
@@ -332,6 +343,7 @@ class ResearchDesk:
                 job["state"] = "running"
         # 外部 I/O 和取消回调始终在任务表锁外。
         if action == "cancel":
+            if job.get("retry_timer"):job["retry_timer"].cancel()
             if "url" in job:
                 try:
                     job["tool"].cancel(owner, job["ticket"]["id"])
@@ -340,6 +352,21 @@ class ResearchDesk:
             if job.get("scope"):
                 job["scope"].cancel()
             return dict(cancelled=True)
+        if action == "cache_retry":
+            scope=job["scope"]
+            try:
+                if payload["nonce"]!=job["retry_nonce"]:raise PermissionError()
+                result=scope.retry_cached_term(owner,payload["term"])
+                scope.guard()
+                with self.lock:
+                    if self.jobs.get(key) is not job or time.monotonic()>=job["until"]:raise PermissionError()
+                    del self.jobs[key]
+                return result
+            finally:
+                job["retry_timer"].cancel()
+                with self.lock:
+                    if self.jobs.get(key) is job:del self.jobs[key]
+                scope.cancel()
         if action == "direct_read":
             return self.read_url(owner,key,job,payload["nonce"])
         if action in ("office", "save"):
@@ -370,7 +397,7 @@ class ResearchDesk:
                 # 重复URL只展示一次，保留首次命中及每轮观察，不增正文权限。
                 hits=[]
                 for h in found["hits"]:
-                    item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256")}
+                    item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256","truncated")}
                     item["seen_queries"]=[q for q,rows in found["parsed_candidates_by_query"].items()
                                           if any(row["url"]==h["url"] for row in rows)]
                     hits.append(item)
@@ -391,7 +418,7 @@ class ResearchDesk:
                 ids = payload["ids"]
                 if type(ids) is not list or not all(type(x) is str for x in ids):
                     raise ValueError()
-                proposal = scope.prepare_sources(owner,ids,[payload["term"]],query,visual=payload.get("visual",False))
+                proposal = scope.prepare_sources(owner,ids,[payload["term"]],query,visual=payload.get("visual",False),cache_retry=payload.get("cache_retry",False))
                 job["proposal"] = proposal
                 result = dict(nonce=proposal.nonce, urls=[s[1] for s in proposal.selected],term=proposal.terms[0],visual=proposal.visual)
             else:
@@ -427,6 +454,14 @@ class ResearchDesk:
                         self.jobs[key] = dict(owner=owner, state="office", draft=draft,
                                               nonce=result["nonce"], copies=result.get("copies", {}), route=scope.route,
                                               until=min(job["until"], time.monotonic()+60))
+                    elif scope._retry_page is not None:
+                        job["state"]="cache_retry"
+                        job["retry_nonce"]=secrets.token_urlsafe(24)
+                        result["cache_retry"]={"nonce":job["retry_nonce"],"url":scope._retry_page[0],"term":scope.proposal.terms[0],
+                                               "seconds":max(0,job["until"]-time.monotonic())}
+                        # 不改原到期时刻，超时主动销毁已有缓存。
+                        timer=threading.Timer(result["cache_retry"]["seconds"],self._expire_retry,args=(key,job))
+                        timer.daemon=True;job["retry_timer"]=timer;timer.start()
                     else:
                         del self.jobs[key]
                 elif action == "baidu":
@@ -435,7 +470,7 @@ class ResearchDesk:
                     if action in ("search","followup"):job["state"]="baidu" if result.get("fallback") else "select"
                     elif action=="followup_prepare":job["state"]="followup"
                     else:job["state"]="read"
-            if action == "baidu":
+            if action == "baidu" or action=="read" and not result.get("cache_retry"):
                 scope.cancel()
             return result
         except Exception:

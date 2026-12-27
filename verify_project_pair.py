@@ -46,8 +46,9 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
         gc=bound('bob',c,'SYNTHETIC_GOAL_C')
         def pair(action,owner='alice',**args):
             return post('/api/project-goals',dict(action='pair_'+action,session=owner,**args))
-        def preview():
-            code,r=pair('preview',projects=[a,b])
+        def preview(details=False):
+            code,r=pair('preview',projects=[a,b],details=details)
+            assert r.get('details') is details and 'conflicts' not in r
             assert code==200,(code,r)
             return r['token']
         for keys in ([a,a],[a,c],[a,b,c]):
@@ -67,7 +68,20 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
                 return db.execute("SELECT entry_id FROM goal_steps WHERE goal_id=?",(gid,)).fetchone()[0]
             ea,eb=entry(ga),entry(gb)
             assert result['conflicts'][0]['counts']==[1,1]
+            assert 'tasks' not in result['conflicts'][0] and 'SYNTHETIC_GOAL' not in json.dumps(result)
+            db.execute("UPDATE entries SET content=? WHERE id=?",("A-EXACT-TASK",ea))
+            db.execute("UPDATE entries SET content=? WHERE id=?",("B-EXACT-TASK",eb))
             db.execute('UPDATE entries SET due=? WHERE id=?',(due.isoformat(),eb))
+        assert pair('preview',projects=[a,b],details='true')[0]==409
+        assert pair('preview',projects=[a,c],details=True)[0]==409
+        token=preview(True)
+        assert pair('confirm','bob',token=token)[0]==409
+        code,details=pair('confirm',token=token)
+        assert code==200 and details['conflicts'][0]['tasks']==[
+            [dict(id=ea,title='A-EXACT-TASK',titleTruncated=False)],
+            [dict(id=eb,title='B-EXACT-TASK',titleTruncated=False)]],details
+        assert 'SYNTHETIC_GOAL_C' not in json.dumps(details) and details['conflicts'][0]['counts']==[1,1]
+        assert pair('confirm',token=token)[0]==409
         with sync_playwright() as pw:
             browser=pw.chromium.launch(channel='msedge',chromium_sandbox=True)
             page=browser.new_page()
@@ -81,11 +95,40 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
             out=page.locator('#pair-state')
             expect(out).to_contain_text('1、1 项任务')
             assert 'SYNTHETIC_PROJECT_C' not in page.locator('#pair-box').text_content()
+            assert 'A-EXACT-TASK' not in out.text_content()
+            page.check('#pair-details')
+            expect(out).to_be_empty()
+            page.click('#pair-preview')
+            expect(out).not_to_contain_text('A-EXACT-TASK')
+            page.click('#pair-confirm')
+            expect(out).to_contain_text('A-EXACT-TASK')
+            expect(out).to_contain_text('B-EXACT-TASK')
+            expect(out).to_contain_text('#'+str(ea))
+            assert 'SYNTHETIC_GOAL_C' not in out.text_content()
+            page.uncheck('#pair-details')
+            expect(out).to_be_empty()
             page.select_option('#pair-b','')
             expect(out).to_be_empty()
             assert not errors
             browser.close()
         original=s.Handler.send_goal_frame
+        def mutate_before_byte(sql,args):
+            def mutate(handler,frame,commit):
+                with closing(s.connect()) as db,db:db.execute(sql,args)
+                return original(handler,frame,commit)
+            return mutate
+        for sql,args,restore in [
+            ("UPDATE entries SET content=? WHERE id=?",("B-CHANGED",eb),("UPDATE entries SET content=? WHERE id=?",("B-EXACT-TASK",eb))),
+            ("UPDATE entries SET due=? WHERE id=?",((due+timedelta(seconds=10)).isoformat(),eb),("UPDATE entries SET due=? WHERE id=?",(due.isoformat(),eb))),
+            ("UPDATE goal_projects SET project=? WHERE goal_id=?",(a,gb),("UPDATE goal_projects SET project=? WHERE goal_id=?",(b,gb)))]:
+            token=preview(True)
+            with patch.object(s.Handler,'send_goal_frame',mutate_before_byte(sql,args)):
+                code,denied=pair('confirm',token=token)
+                assert code==409 and 'B-EXACT-TASK' not in json.dumps(denied),(code,denied)
+            with closing(s.connect()) as db,db:db.execute(*restore)
+        token=preview(True)
+        s.PROJECTS.select('alice',a);s.PROJECTS.select('alice',b)
+        assert pair('confirm',token=token)[0]==409
         def change_before_byte(handler,frame,commit):
             with closing(s.connect()) as db,db:
                 db.execute('UPDATE entries SET done=1 WHERE id=?',(eb,))
@@ -94,10 +137,36 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
         with patch.object(s.Handler,'send_goal_frame',change_before_byte):
             assert pair('confirm',token=token)[0]==409
         assert pair('confirm',token=preview())[1]['conflicts']==[]
-        token=preview()
+        # Bounds are actual SQLite rows, including other-owner, cancelled and completed tasks.
+        with closing(s.connect()) as db,db:
+            def add(gid,title,when,done=0,kind='task'):
+                eid=db.execute("INSERT INTO entries(kind,content,due,done) VALUES(?,?,?,?)",
+                               (kind,title,when.isoformat(),done)).lastrowid
+                db.execute("INSERT INTO goal_steps VALUES(?,?)",(gid,eid))
+            for i in range(1,22):
+                when=due+timedelta(minutes=i)
+                add(ga,'A-LIMIT-'+('X'*170 if i==1 else str(i)),when)
+                add(gb,'B-LIMIT-'+str(i),when)
+                add(gc,'C-SECRET',when)
+            for i in range(10):add(ga,'A-EXTRA-'+str(i),due+timedelta(minutes=1))
+            add(ga,'A-COMPLETED',due+timedelta(minutes=1),done=1)
+            add(gb,'B-CANCELLED',due+timedelta(minutes=1),kind='cancelled')
+            def snapshot():
+                return [tuple(x) for x in db.execute("SELECT * FROM entries ORDER BY id")]
+            before=snapshot()
+        code,limited=pair('confirm',token=preview(True))
+        assert code==200 and len(limited['conflicts'])==21 and limited['detailTimesOmitted']==1
+        first=limited['conflicts'][0]
+        assert first['counts']==[11,1] and len(first['tasks'][0])==10
+        assert first['tasks'][0][0]['titleTruncated'] and len(first['tasks'][0][0]['title'])==160
+        assert 'tasks' not in limited['conflicts'][-1] and sum('tasks' in row for row in limited['conflicts'])==20
+        assert all(secret not in json.dumps(limited) for secret in ('C-SECRET','A-COMPLETED','B-CANCELLED'))
+        with closing(s.connect()) as db:assert snapshot()==before
+        print('SQLite detail bounds: 21 minutes, 20 detailed, omitted=1, 11/1 count with 10/1 titles, truncated title flag, third-owner/completed/cancelled absent, records unchanged')
+        token=preview(True)
         with closing(s.connect()) as db,db:
             db.execute("DELETE FROM memory_access WHERE session='alice'")
         assert pair('confirm',token=token)[0]==409
-        print('Edge pair preview, mixed offsets, scoped conflict, stale delivery, revoked ACL, replay and completion passed')
+        print('Edge details: default count, explicit detail confirmation, task ID/title, scope/replay, title/due/binding first-byte rejection, completion, switch and revoked ACL passed')
     finally:
         http.shutdown();http.server_close();s.PROJECT_GOALS.close()

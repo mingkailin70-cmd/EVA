@@ -1,6 +1,7 @@
 """后台到期入箱；不依赖模型、浏览器或网络。"""
 from contextlib import closing
 from datetime import datetime, timezone
+import re
 
 
 def initialize(db):
@@ -13,24 +14,49 @@ def initialize(db):
     """)
 
 
+def same_due(a,b):
+    # 保留原始回执键；仅将完整带时区的同一瞬间视为相等。
+    if not isinstance(a,str) or not isinstance(b,str):return False
+    if a==b:return True
+    if any(re.search(r"[.,]\d{7}",v) for v in (a,b)):return False
+    try:
+        left,right=(datetime.fromisoformat(v) for v in (a,b))
+        return left.tzinfo is not None and right.tzinfo is not None and left==right
+    except ValueError:return False
+
+
+def bind_due_comparison(db):
+    db.create_function("same_reminder_due",2,same_due,deterministic=True)
+
+
+# 单个当前任务只出现一次；历史等价回执有一条已读即不再出现。
+UNREAD_TASK = """e.kind='task' AND e.done=0
+    AND EXISTS(SELECT 1 FROM reminder_inbox r WHERE r.entry_id=e.id
+        AND same_reminder_due(r.due,e.due) AND r.acknowledged=0)
+    AND NOT EXISTS(SELECT 1 FROM reminder_inbox r WHERE r.entry_id=e.id
+        AND same_reminder_due(r.due,e.due) AND r.acknowledged=1)"""
+
+
 def collect(connect, now=None):
     cutoff = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
     with closing(connect()) as db, db:
+        bind_due_comparison(db)
         db.execute("""
             INSERT OR IGNORE INTO reminder_inbox(entry_id, due)
-            SELECT id, due FROM entries
-            WHERE kind = 'task' AND done = 0 AND julianday(due) <= julianday(?)
+            SELECT e.id, e.due FROM entries e
+            WHERE e.kind = 'task' AND e.done = 0 AND julianday(e.due) <= julianday(?)
+              AND NOT EXISTS(SELECT 1 FROM reminder_inbox r WHERE r.entry_id=e.id
+                  AND same_reminder_due(r.due,e.due))
         """, (cutoff,))
 
 
 def pending(connect,now=None):
     cutoff=(now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
     with closing(connect()) as db:
-        return [dict(r) for r in db.execute("""
+        bind_due_comparison(db)
+        return [dict(r) for r in db.execute(f"""
             SELECT id,content,due FROM (
-            SELECT e.id, e.content, r.due FROM reminder_inbox r
-            JOIN entries e ON e.id = r.entry_id AND e.due = r.due
-            WHERE r.acknowledged = 0 AND e.done = 0 AND e.kind = 'task'
+            SELECT e.id, e.content, e.due FROM entries e WHERE {UNREAD_TASK}
             UNION ALL SELECT -i.id, i.content, i.delivery FROM life_inbox i
             JOIN life_rules r ON r.id=i.rule_id WHERE i.seen=0
             ) WHERE julianday(due)<=julianday(?) ORDER BY julianday(due),id LIMIT 50
@@ -44,6 +70,8 @@ def acknowledge(connect, entry_id, due):
             return bool(db.execute("""UPDATE life_inbox SET seen=1 WHERE id=? AND delivery=? AND seen=0
                 AND EXISTS(SELECT 1 FROM life_rules WHERE id=life_inbox.rule_id)""",
                                    (-entry_id,due)).rowcount)
+        bind_due_comparison(db)
         return bool(db.execute("""
-            UPDATE reminder_inbox SET acknowledged = 1 WHERE entry_id = ? AND due = ?
+            UPDATE reminder_inbox SET acknowledged = 1
+            WHERE entry_id = ? AND same_reminder_due(due,?) AND acknowledged=0
         """, (entry_id, due)).rowcount)

@@ -400,6 +400,7 @@ for(const app of ['Word','Excel']){
   }
   function reset(message, keep=false){
     version++;
+    $('desk-alt-term')?.remove();
     if(!keep) out.replaceChildren();
     status.textContent=message;
     id=nonce=null;
@@ -409,8 +410,11 @@ for(const app of ['Word','Excel']){
     terms.hidden=cancel.hidden=more.hidden=true;
     moreQuery.value='';morePreview.disabled=false;lastQuery='';
     term.value='';
-    $('desk-visual').checked=false;
+    $('desk-visual').checked=false;$('desk-cache-retry').checked=false;
   }
+  function revokeCache(){if(action==='cache_retry'&&id)cancel.onclick();}
+  window.addEventListener('pagehide',revokeCache);
+  window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')revokeCache();});
   cancel.onclick=()=>{
     const old=id;
     reset('本页已取消。已发出的请求无法撤回。');
@@ -449,13 +453,25 @@ for(const app of ['Word','Excel']){
       body.ids=selected.map(n=>n.value);
       body.term=term.value.trim();
       if($('desk-visual').checked)body.visual=true;
+      if($('desk-cache-retry').checked){if(selected.length!==1){status.textContent='备用词仅支持单页。';return;}body.cache_retry=true;}
+    }else if(action==='cache_retry'){
+      const alt=$('desk-alt-term').value.trim();
+      if(!alt||alt.toLowerCase()===term.value.trim().toLowerCase()){status.textContent='请输入不同的备用词。';return;}
+      body.nonce=nonce;body.term=alt;
     }else body.nonce=nonce;
     next.disabled=query.disabled=true;more.hidden=true;
     status.textContent=action==='search'?'正在检索…':action==='read'?'正在读取已选原页…':'正在核对范围…';
     try{
       const r=await send(body);
       if(stamp!==version)return;
-      if(r.error)return reset(r.error);
+      if(r.error)return reset(r.error,action==='cache_retry'&&!['network_changed','interrupted'].includes(r.state));
+      if(action==='cache_retry'){
+        put(out,'p','原词未匹配；备用词 '+r.term+'（同页缓存、未联网、仅供参考）');
+        for(const part of r.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
+        put(out,'small','原页 SHA-256 '+r.body_sha256);
+        $('desk-alt-term')?.remove();
+        return reset(r.passages.length?'备用词匹配完成。':'备用词仍未匹配。',true);
+      }
       cancel.hidden=false;
       next.disabled=false;
       out.replaceChildren();
@@ -477,7 +493,7 @@ for(const app of ['Word','Excel']){
             const box=put(label,'input','');
             box.type='checkbox';box.value=hit.id;box.dataset.publisher=hit.publisher;
           }
-          put(label,'span',hit.title+(hit.eligible?'':' · 仅发现'));
+          put(label,'span',hit.title+(hit.truncated?' · 地址疑似截断，请提供完整网址':hit.eligible?'':' · 仅发现'));
           put(label,'small',hit.url);
           put(label,'small','首次命中：'+hit.query+'；观察轮次：'+hit.seen_queries.join(' / '));
         }
@@ -498,7 +514,7 @@ for(const app of ['Word','Excel']){
       }else if(action==='baidu'){
         if(r.discovery_only!==true || r.engine!=='百度' || !Array.isArray(r.hits))return reset('百度结果未核实。');
         for(const hit of r.hits){
-          put(out,'p',hit.title+' · 仅发现');
+          put(out,'p',hit.title+(hit.truncated?' · 地址疑似截断，请提供完整网址':' · 仅发现'));
           put(out,'small',hit.url);
           if(hit.separately_readable)offerVerification(out,hit.url,lastQuery.length<=60?lastQuery:'');
         }
@@ -537,6 +553,14 @@ for(const app of ['Word','Excel']){
             e.excerpt_sha256.forEach((hash,i)=>put(record,'p','摘录 '+(i+1)+' SHA-256 '+hash));
             toggle.onclick=()=>{record.hidden=!record.hidden;toggle.textContent=record.hidden?'查看来源记录':'收起来源记录';};
           }
+        }
+        if(r.cache_retry){
+          nonce=r.cache_retry.nonce;action='cache_retry';
+          put(out,'p','原词未匹配，可在原授权剩余时间内输入一次备用词。');
+          const alt=put(out,'input','');alt.id='desk-alt-term';alt.maxLength=60;
+          next.textContent='确认仅在同页缓存查词';next.disabled=false;
+          status.textContent='原词未匹配，等待备用词；不联网。';
+          return;
         }
         if(r.draft)offerOffice(id,r);
         reset((r.status==='two_distinct_publisher_observations'?'两个发布方均有匹配段落。':'缺少两个不同发布方的匹配正文。')+'代理上游及结论一致性未核验，仅供参考。',true);
@@ -741,7 +765,7 @@ for(const app of ['Word','Excel']){
           for(const text of obs.passages)put(row,'blockquote',text);
           next('单页观察，代理上游未经独立核实。',true,'ok',obs.passages.length);
         }else if(kb){
-          if(r.completion!=='registered_project_kb_search')return next('未获本次检索结果。');
+          if(r.completion!=='registered_project_kb_search')return next(['not_delivered','unavailable'].includes(r.state)&&typeof r.note==='string'?r.note:'未获本次检索结果。');
           const data=r.observations.find(o=>o.tool===key).data;
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
           for(const item of data.items){
@@ -753,6 +777,12 @@ for(const app of ['Word','Excel']){
               item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 '+item.number:
               (item.locator==='paragraph'?'正文段落 ':'行 ')+item.number;
             put(row,'p',item.file+' · '+where+' · 字符 '+item.start+'–'+item.end+'：'+item.quote+' / SHA-256 '+item.content_sha256+' / 来源 '+item.ref);
+              // OCR 是机器转录而不是已人工核实的原文；保留实际栅格及行框证据。
+              if(item.ocr){
+                const o=item.ocr;
+                put(row,'p','OCR机器识别，未经人工核对；引擎未提供置信度。实际栅格 '+o.width+'×'+o.height+' 像素，行框(x,y,w,h)：'+o.box.join(', '));
+                if(item.locator==='pdf_ocr_line')put(row,'p','PDF 实际渲染 SHA-256 '+o.render_sha256);
+              }
           }
             // 登记冲突是独立来源证据；不能因另一条原文未单独命中关键词而隐藏。
             if(data.conflicts?.length){

@@ -6,7 +6,7 @@ import ssl
 import time
 from html.parser import HTMLParser
 from ports.web.static_blocks import StaticBlocks
-from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
 from research import network
 import source_receipt as provenance
@@ -62,6 +62,17 @@ def normalized(url):
         return None
 
 
+def truncated_url(url):
+    # 仅识别末尾显式省略标记；不推测或补全地址，普通文件扩展名不受影响。
+    if not isinstance(url, str):
+        return False
+    try:
+        path = unquote(urlsplit(url).path).rstrip("/")
+        return path.endswith(("...", "\u2026"))
+    except ValueError:
+        return False
+
+
 class BaiduSearchStopped(ValueError):
     """百度跳转或验证时暂停尝试，不追随、不重发。"""
     def __init__(self,reason):
@@ -71,7 +82,7 @@ class BaiduSearchStopped(ValueError):
 
 def fetch(url,route,guard,events):
     u=urlsplit(url)
-    if normalized(url)!=url or not readable(u.netloc) and u.netloc not in {urlsplit(x).netloc for x in ENGINES.values()}:
+    if normalized(url)!=url or truncated_url(url) or not readable(u.netloc) and u.netloc not in {urlsplit(x).netloc for x in ENGINES.values()}:
         raise ValueError("不支持该站点")
     start=time.monotonic()
     guard()
@@ -182,7 +193,8 @@ def find(query, engine, route, guard, events):
     return [dict(id=i,title=title,url=url,host=urlsplit(url).hostname,
                  search_event=before if observed else None,
                  search_sha256=observed["digest"] if observed else None,
-                 readable=bool(observed) and readable(urlsplit(url).hostname) and urlsplit(url).hostname!="www.baidu.com" and url.isascii() and not urlsplit(url).query)
+                 readable=bool(observed) and readable(urlsplit(url).hostname) and urlsplit(url).hostname!="www.baidu.com" and url.isascii() and not urlsplit(url).query and not truncated_url(url),
+                 truncated=truncated_url(url))
             for i,(url,title) in enumerate(page.hits.items(),1)]
 
 

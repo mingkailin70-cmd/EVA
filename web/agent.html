@@ -7,6 +7,7 @@
 <h2>文件副本</h2><p>仅在已登记并选中的目录中，本机选择文件和新文件名。网页不会写入文件。</p>
 <fieldset id="pair-box" hidden><legend>双项目时间冲突</legend>
 <select id="pair-a" aria-label="项目甲"></select><select id="pair-b" aria-label="项目乙"></select>
+<label><input type="checkbox" id="pair-details"> 显示两项目冲突任务名称与任务ID（仅本机显示，不发送模型）</label>
 <button id="pair-preview">预览范围</button><button id="pair-confirm" hidden>确认只读两项目的未完成任务时间</button>
 <p id="pair-state" role="status"></p></fieldset>
 <button id="file-list-start">读取当前登记目录文件信息</button>
@@ -31,7 +32,7 @@
 <p role="status" id="desk-status">预览不会发送查询。</p>
 <div id="desk-output"></div>
 <div id="desk-terms" hidden><label>正文关键词<input id="desk-term" maxlength="60"></label>
-<label><input id="desk-visual" type="checkbox"> 若所选原页正文未命中，允许离线后台截图与本机OCR（不联网，不作为引用）。</label></div>
+<label><input id="desk-visual" type="checkbox"> 若所选原页正文未命中，允许离线后台截图与本机OCR（不联网，不作为引用）。</label><label><input id="desk-cache-retry" type="checkbox"> 单页未命中时允许在本次剩余授权时间内手动再查一个词（不联网）</label></div>
 <div id="desk-more" hidden><label>第二轮公开检索词（手动输入）<input id="desk-more-query" maxlength="100"></label>
 <button id="desk-more-preview" type="button">预览第二轮查询（不联网）</button></div>
 <button id="desk-next" type="button">预览搜索词</button>

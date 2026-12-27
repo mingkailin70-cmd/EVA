@@ -20,7 +20,7 @@ class TextBlocks(StaticBlocks):
 
 def checked(url):
     u=web.normalized(url)
-    if not u or not u.isascii() or urlsplit(u).query or not web.readable(urlsplit(u).hostname):
+    if not u or web.truncated_url(u) or not u.isascii() or urlsplit(u).query or not web.readable(urlsplit(u).hostname):
         raise ValueError("unsupported_public_url")
     return u
 
@@ -45,7 +45,11 @@ class WebTools:
     def confirm(self,owner,ticket):
         with self._lock:
             j=self._sessions.get(ticket.get('id'))
-            if not j or j['owner']!=owner or j['ticket']!=ticket or j['active'] or j['end']<=time.monotonic() or j['route']!=web.network():raise PermissionError("invalid_confirmation")
+            if not j or j['owner']!=owner or j['ticket']!=ticket or j['active'] or j['end']<=time.monotonic():raise PermissionError("invalid_confirmation")
+            if j['route']!=web.network():
+                # 只在真实指纹不同时标记切网，原未发送票据立即作废。
+                del self._sessions[ticket['id']]
+                raise PermissionError("network_changed_reconfirm")
             j['active']=True;j['end']=time.monotonic()+115
             j['origins'].update({token:{'kind':'explicit_url','url':url} for token,url in j['links'].items()})
             return {"id":ticket['id'],"links":dict(j['links'])}

@@ -19,7 +19,7 @@ class Reschedule(unittest.TestCase):
         life.initialize(db)
         weekly_review.initialize(db)
         db.execute("INSERT INTO memory_access VALUES('a')")
-        db.execute("INSERT INTO goals VALUES(1,'学习',NULL,0,3)")
+        db.execute("INSERT INTO goals VALUES(1,'学习',NULL,0,0)")
         db.execute("""INSERT INTO life_rules VALUES(1,'reminder','早会','daily','08:30',0,
                     '2026-12-01T00:00:00+08:00')""")
 
@@ -28,6 +28,7 @@ class Reschedule(unittest.TestCase):
         self.db.execute("INSERT INTO entries VALUES(?,'task','练习',?,?)", (key, due, done))
         if not other:
             self.db.execute("INSERT INTO goal_steps VALUES(1,?)", (key,))
+            self.db.execute("UPDATE goals SET total=total+1 WHERE id=1")
 
     def view(self):
         return reschedule.preview(self.db, "a", 1, self.now)
@@ -55,6 +56,7 @@ class Reschedule(unittest.TestCase):
 
     def test_permissions_and_revision(self):
         self.assertRaises(ValueError, reschedule.preview, self.db, "b", 1, self.now)
+        self.add(9,"09:00",done=True)
         version = self.view()["rev"]
         self.add(1, "08:10", other=True)
         self.assertGreater(self.view()["rev"], version)
