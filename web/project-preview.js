@@ -16,7 +16,7 @@ function showIndexJob(j){
  start.disabled=registryBusy||indexStarting||activeIndex(j)||!selectedIndexKey||$('project-picker').value!==selectedIndexKey
  if(!j||j.state==='none'){state.textContent='仅明确选择项目并确认后，可以后台重新索引。';return}
  const labels={accepted:'已受理，准备读取',reading:'正在有界读取登记文件',indexing:'正在核对并原子更新索引',completed:'已完成，索引版本已更新',cancelled:'已取消，未提交新索引',interrupted:'上次任务未提交，已中断；不会自动重放',failed:'未完成，原索引保持',unknown:'无法确认上次版本，请核对登记并重新明确授权'}
- const reasons={source_requires_review:'来源变化或不可读；图片/PDF变化须重新授权原范围。',authorization_or_selection_changed:'会话许可或项目选择已变化。',read_unavailable:'本机读取暂不可用。',local_store_busy:'本机记录暂忙，未自动重试索引。',restart_no_commit:'旧授权不会跨重启复用。',execution_not_active:'任务已结束，未提交索引，需重新确认。',registration_changed:'原登记代次已发生变化。',selection_changed:'已切换项目。',user_cancelled:'用户已取消。'}
+ const reasons={source_requires_review:'来源变化或不可读，请核对本机文件、登记和授权。',source_scope_reapproval:'原登记授权范围失效（目录或明确批准的图片、PDF、Excel、PPTX、CSV 来源变化或缺失）；请重新明确批准原范围，普通刷新不能替代批准。未提交新索引。',authorization_or_selection_changed:'会话许可或项目选择已变化。',read_unavailable:'本机读取暂不可用。',local_store_busy:'本机记录暂忙，未自动重试索引。',restart_no_commit:'旧授权不会跨重启复用。',execution_not_active:'任务已结束，未提交索引，需重新确认。',registration_changed:'原登记代次已发生变化。',selection_changed:'已切换项目。',user_cancelled:'用户已取消。'}
  state.textContent=(labels[j.state]||'状态未知')+'。'+(reasons[j.reason]||'')+(j.state==='completed'?' 结构记录 '+j.records+' 条，知识索引 '+j.passages+' 段。'+(j.resultCurrent===false?' 当前登记版本已另行改变，此处是历史任务回执。':''):'')+(j.updated?' · '+new Date(j.updated).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'')
  if(j.sourceChanges){
   const c=j.sourceChanges,labels={added:'新增',removed:'删除',modified:'内容修改',replaced:'文件替换',unchanged:'未变'}
@@ -57,7 +57,7 @@ async function loadIndexJob(){
 }
 async function startIndexJob(){
  const s=owner(),key=selectedIndexKey;if(registryBusy||indexStarting||activeIndex(indexJob)||!s||!key||$('project-picker').value!==key)return
- if(!confirm('再次同意仅在后台重新读取当前已选择的登记项目并更新索引？关闭此页面后仍可继续，原文件不修改；取消或授权失效会在提交前停止。服务重启不自动重试，旧引用仅在提交新版本后失效。'))return
+ if(!confirm('再次同意仅在后台重新读取当前已选择的登记项目并更新索引？关闭此页面后仍可继续，原文件不修改；取消或授权失效会在提交前停止。服务重启不自动重试；来源已变化时旧引用拒绝读取，新版本提交后旧引用同样失效。'))return
  const old=ticket;clear('已清除此前的预览。请在项目索引状态中查看进度。');if(old)post(old.s,'revoke',old.id).catch(()=>{})
  registryChanged()
  indexStarting=true;const rev=++indexSeq

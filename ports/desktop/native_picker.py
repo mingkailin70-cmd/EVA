@@ -4,7 +4,7 @@ from threading import RLock, Event, Thread
 import time
 from .selected_host import InstallPin, verify_native, _sha
 from . import desktop_port as native
-from .native_handoff import LocalWriteConsent
+from .native_handoff import LocalWriteConsent, LocalReadObservation
 
 
 def installed_notepad():
@@ -106,7 +106,7 @@ class NativePicker:
         if native.window_identity(identity["hwnd"]) != identity:
             raise PermissionError("foreground_identity_changed")
         pin.check(identity["image"])
-        if type(proposal) is not str or len(proposal) > 1024 or "\0" in proposal:
+        if proposal is not None and (type(proposal) is not str or len(proposal) > 1024 or "\0" in proposal):
             raise ValueError("invalid_owned_draft")
         with self.lock:
             self._active(task)
@@ -120,6 +120,9 @@ class NativePicker:
                 with self.lock:
                     if self.closed or self.inflight.get(task) is not token:
                         raise PermissionError("picker_cancelled")
+                    if type(result) is LocalReadObservation:
+                        result.valid()
+                        return result
                     if type(result) is LocalWriteConsent:
                         result.valid()
                         del self.inflight[task]
@@ -200,7 +203,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
         controls = tk.Listbox(root, height=7, exportselection=False)
         controls.pack(fill="x", padx=12)
         ttk.Entry(root, textvariable=draft, width=65).pack(pady=4)
-        ttk.Checkbutton(root, text="这是我自己的临时草稿，允许仅预览", variable=owned).pack()
+        ttk.Checkbutton(root, text="这是我自己的临时草稿，允许本机读取或预览", variable=owned).pack()
 
         # 切换任务或重新选窗时，作废旧倒计时和草稿确认。
         pending = None
@@ -231,6 +234,8 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
 
         write_state = {}
         write_frame = None
+        read_state={}
+        read_frame=None
         def clear_write():
             if write_state:
                 picker.cancel_pending(write_state.pop("task"))
@@ -239,6 +244,13 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 write_frame.pack_forget()
                 for text in (old_text,new_text):
                     text.configure(state="normal");text.delete("1.0","end");text.configure(state="disabled")
+        def clear_read():
+            if read_state:
+                # Only the local chooser retains the transient value.
+                read_state.clear()
+            if read_frame is not None:
+                read_frame.pack_forget()
+                read_text.configure(state="normal");read_text.delete("1.0","end");read_text.configure(state="disabled")
         def reset(*_):
             nonlocal pending
             if pending is not None:
@@ -249,6 +261,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 operation[2] = None
                 picker.cancel_pending(operation[0])
             clear_write()
+            clear_read()
             draft.set("")
             owned.set(False)
             state.clear()
@@ -305,7 +318,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
 
             run_operation(chosen, lambda:picker.capture(chosen, pin), finish)
 
-        def preview():
+        def preview(read_only=False):
             nonlocal pending
             if operation is not None:
                 return
@@ -314,7 +327,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 return fail()
             snap = dict(state)
             control = snap["items"][chosen[0]]["id"]
-            proposal = draft.get()
+            proposal = None if read_only else draft.get()
             reset()
             message.set("请在 5 秒内自行切回原目标窗口；只预览，不写入。")
             def done():
@@ -325,7 +338,14 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                         offer=future.result()
                     except Exception:
                         return fail()
-                    if allow_write and type(offer) is LocalWriteConsent:
+                    if type(offer) is LocalReadObservation:
+                        try:offer.valid()
+                        except PermissionError:return fail()
+                        read_state.update(task=snap["task"],offer=offer)
+                        read_text.configure(state="normal");read_text.delete("1.0","end");read_text.insert("1.0",offer.text);read_text.configure(state="disabled")
+                        read_frame.pack(fill="both",padx=12,pady=3)
+                        message.set("\u4ec5\u672c\u673a\u8bfb\u53d6\u5b8c\u6210\uff0c\u672a\u5199\u5165")
+                    elif allow_write and type(offer) is LocalWriteConsent:
                         write_state.update(task=snap["task"], offer=offer)
                         for text,value in ((old_text,offer.old),(new_text,offer.new)):
                             text.configure(state="normal");text.delete("1.0","end");text.insert("1.0",value);text.configure(state="disabled")
@@ -358,6 +378,11 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
         ttk.Button(app_row, text="指定已安装的记事本", command=lambda:capture(True)).pack(side="left")
         ttk.Button(app_row, text="选择程序并登记控件", command=capture).pack(side="left", padx=5)
         ttk.Button(root, text="明确确认并切回目标", command=preview).pack(pady=3)
+        ttk.Button(root,text="\u660e\u786e\u786e\u8ba4\u4ec5\u672c\u673a\u8bfb\u53d6",command=lambda:preview(True)).pack(pady=3)
+        read_frame=ttk.Frame(root)
+        ttk.Label(read_frame,text="\u672c\u673a\u8bfb\u53d6\u7ed3\u679c\uff08\u4e0d\u5199\u5165\uff0c\u4e0d\u4e0a\u4f20\uff09").pack()
+        read_text=tk.Text(read_frame,height=5,wrap="char",state="disabled")
+        read_text.pack(fill="x")
         def reject():
             chosen = task.get()
             running = operation is not None and operation[0] == chosen and operation[2] is not None
@@ -417,6 +442,9 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 fail()
             if operation is None and write_state and not picker.has_write(write_state["task"],write_state["offer"]):
                 fail()
+            if read_state:
+                try:read_state["offer"].valid()
+                except PermissionError:clear_read()
             root.after(300, refresh)
         def close():
             picker.shutdown()

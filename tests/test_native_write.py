@@ -138,7 +138,11 @@ def hidden(root):
   except BaseException as e:errors.append(str(e));done.set()
  def step3():
   try:
-   frames=[w for w in root.children.values() if w.winfo_class()=='TFrame' and any(c.winfo_class()=='Text' for c in w.winfo_children())];assert len(frames)==1
+   frames=[w for w in root.children.values() if w.winfo_class()=='TFrame' and any(c.winfo_class()=='Text' for c in w.winfo_children())]
+   # Hidden Tk root: check which panel is packed, not screen visibility.
+   inactive=[w for w in frames if not w.winfo_manager()]
+   assert len(inactive)==1 and all(not c.get('1.0','end-1c') for c in inactive[0].winfo_children() if c.winfo_class()=='Text')
+   frames=[w for w in frames if w.winfo_manager()=='pack'];assert len(frames)==1
    children=list(frames[0].children.values());texts=[w for w in children if w.winfo_class()=='Text']
    assert [w.get('1.0','end-1c') for w in texts]==[old,new]
    assert all(w.cget('state')=='disabled' for w in texts) and not commit_calls

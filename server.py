@@ -290,6 +290,8 @@ def project_recovery_note(reason):
         return "已批准PDF来源变更或缺失，须重新明确批准文件和OCR页范围；未展示原文。"
     if reason in ("ocr_image_changed_reapprove","ocr_image_missing_reapprove"):
         return "已批准OCR图片变更或缺失，须重新明确批准图片；未展示原文。"
+    if reason in ("csv_changed_reapprove","csv_missing_reapprove"):
+        return "已批准CSV来源变更或缺失，须重新明确批准文件名及原始 SHA-256；普通刷新不能替代批准，未展示原文。"
     if reason in ("pptx_changed_reapprove","pptx_missing_reapprove","xlsx_missing_reapprove","root_identity_changed_reapprove"):
         return "原登记授权范围已变化，须重新明确登记批准；未展示原文。"
     if reason in ("source_changed_refresh_required","knowledge_reindex_required","knowledge_index_changed","index_evidence_changed","directory_changed"):

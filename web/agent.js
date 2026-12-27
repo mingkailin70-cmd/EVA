@@ -646,6 +646,8 @@ for(const app of ['Word','Excel']){
         if(task!==id)return;
         const result=await send({action:'status',id});
         if(task!==id)return;
+        if(result.state==='complete' && result.review?.state==='read_only' && result.review.writes===0)
+          return finish('\u672c\u673a\u8bfb\u53d6\u5b8c\u6210\uff0c\u672a\u5199\u5165\uff0c\u539f\u6587\u53ea\u5728\u672c\u673a\u6388\u6743\u7a97\u5c55\u793a\u3002');
         if(result.state==='complete' && result.review?.writes===0)
           return finish(result.review.changed?'已预览差异，未写入。':'内容一致，未写入。');
         if(result.state==='read_back'&&result.writes===1)return finish('本机明确确认后已写入一次并读回核对。');
@@ -1177,6 +1179,7 @@ function offerVerification(box,link,word){
           const result=r.result;
           state.textContent='未知发布方原站观察，非可信引用；事实未核验。';
           put(out,'p',result.url);
+          if(result.data_selector==='first_two_fields_year_month')put(out,'p','按指定首两字段的年、月整数匹配，不判断字段真实含义。');
           if(result.data_observation==='literal_physical_lines')put(out,'p','仅展示数据文件的原始物理行，不解析表头、公式或跨行记录，也不认定来源可信。');
           for(const part of result.passages){
             const where=Number.isInteger(part.line)?'原文第 '+part.line+' 行':'';

@@ -11,6 +11,13 @@ LIMIT_SECONDS=45
 SHA=re.compile(r"[0-9a-f]{64}")
 CHANGE_STATES=("added","removed","modified","replaced")
 MAX_MANIFEST_FILES=32
+# 仅已知的登记授权失效类别，禁止持久化异常文本或路径。
+REAPPROVAL_REASONS=frozenset((
+    'pdf_changed_reapprove','pdf_missing_reapprove',
+    'ocr_image_changed_reapprove','ocr_image_missing_reapprove',
+    'pptx_changed_reapprove','pptx_missing_reapprove','xlsx_missing_reapprove',
+    'csv_changed_reapprove','csv_missing_reapprove','root_identity_changed_reapprove',
+))
 
 def stamp():return datetime.now(timezone.utc).isoformat()
 def manifest_files(manifest):
@@ -288,7 +295,7 @@ class IndexJobs:
                     WHERE owner=? AND project=? AND job=?""",(stamp(),len(prepared[0]),len(prepared[2]),j['owner'],j['project'],j['job']))
             self.host.bind_project(j['owner'],None)
         except Exception as exc:
-            reason='authorization_or_selection_changed' if isinstance(exc,Denied) else ('source_requires_review' if isinstance(exc,Refused) else ('local_store_busy' if isinstance(exc,sqlite3.OperationalError) and any(w in str(exc).lower() for w in ('locked','busy')) else 'read_unavailable'))
+            reason='authorization_or_selection_changed' if isinstance(exc,Denied) else (('source_scope_reapproval' if str(exc) in REAPPROVAL_REASONS else 'source_requires_review') if isinstance(exc,Refused) else ('local_store_busy' if isinstance(exc,sqlite3.OperationalError) and any(w in str(exc).lower() for w in ('locked','busy')) else 'read_unavailable'))
             # Never persist exception text: it may contain a path.
             try:self.reconcile(j,reason=reason)
             except (sqlite3.Error,OSError):pass  # active state remains for explicit restart recovery

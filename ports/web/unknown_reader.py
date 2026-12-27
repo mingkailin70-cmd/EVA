@@ -1,7 +1,7 @@
 """单次明确新域读取：可信本机宿主专用，不提供模型或通用HTTP授权。"""
 from dataclasses import dataclass
 from threading import Lock
-import re,time
+import csv,re,time
 from urllib.parse import urlsplit
 
 import origin_reader
@@ -35,6 +35,24 @@ class ChallengeArticle(web.Article):
         super().handle_starttag(tag, attrs)
 
 
+def year_month(term):
+    # 明确的年月选择只比较首两列，不猜测哪一列是日期或单位。
+    m=re.fullmatch(r"ym:([0-9]{4})-(0[1-9]|1[0-2])",term)
+    return tuple(map(int,m.groups())) if m and int(m[1])>0 else None
+
+
+def matching_month(line,expected,is_csv):
+    try:
+        cols=next(csv.reader([line],strict=True)) if is_csv else line.split(maxsplit=2)
+    except csv.Error:
+        return False
+    if len(cols)<2:return False
+    year,month=(part.strip() for part in cols[:2])
+    return (bool(re.fullmatch(r"[0-9]{4}",year)) and
+            bool(re.fullmatch(r"0?[1-9]|1[0-2]",month)) and
+            (int(year),int(month))==expected)
+
+
 class UnknownRead:
     """单次用户本机输入；宿主必须显示完整 proposal 并获得独立明确同意。"""
     def __init__(self,owner,session,task,current,url,term,*,visual=False):
@@ -49,6 +67,8 @@ class UnknownRead:
                 or (u.query and not origin_reader.explicit_data_url(url)) or u.fragment or u.username or u.password or u.port is not None
                 or re.search(r"%0[0-9a-f]|%1[0-9a-f]|%7f",u.path,re.I)):
             raise PermissionError("unsupported_new_host")
+        if origin_reader.explicit_data_url(url) and term.strip().startswith("ym:") and not year_month(term.strip()):
+            raise ValueError("data_year_month_selector")
         if type(visual) is not bool:raise ValueError("visual_option")
         self.owner,self.session,self.task,self.current=owner,session,task,current
         self.proposal=UnknownProposal(url,u.hostname,term.strip(),visual=visual)
@@ -97,11 +117,19 @@ class UnknownRead:
             if len(lines)>20000 or any(len(line)>4096 for line in lines):
                 raise OSError("new_host_data_size")
             hits=[]
+            ym=year_month(proposal.term)
+            is_csv=urlsplit(proposal.url).path.lower().endswith(".csv")
             for i,line in enumerate(lines,1):
                 if i % 256 == 0:self.guard()
-                m=re.search(re.escape(proposal.term),line,re.I)
-                if m:
-                    start=max(0,m.start()-180);piece=line[start:start+590]
+                if ym:
+                    matched=matching_month(line,ym,is_csv)
+                    start=0
+                else:
+                    m=re.search(re.escape(proposal.term),line,re.I)
+                    matched=bool(m)
+                    start=max(0,m.start()-180) if m else 0
+                if matched:
+                    piece=line[start:start+590]
                     hit=dict(text=piece,sha256=digest(piece.encode()),line=i)
                     if piece!=line:
                         hit.update(start=start+1,end=start+len(piece),line_sha256=digest(line.encode()))
@@ -110,7 +138,8 @@ class UnknownRead:
             self.guard()
             return dict(url=proposal.url,publisher=proposal.publisher,receipt=r,passages=hits,sources=[],
                         trust="origin_tls_unknown_publisher",publisher_independence_verified=False,
-                        claim_proven=False,navigation=[],data_observation="literal_physical_lines")
+                        claim_proven=False,navigation=[],data_observation="literal_physical_lines",
+                        **({"data_selector":"first_two_fields_year_month"} if ym else {}))
         a=ChallengeArticle();a.feed(html);a.close()
         title=next((t for tag,t in a.blocks if tag=="title"),"")
         challenge=re.search(r"<(?:form|iframe|div)\b[^>]{0,2048}(?:captcha|challenge-form|cf-chl|geetest)",html,re.I)

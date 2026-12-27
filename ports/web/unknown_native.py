@@ -136,7 +136,7 @@ def choose_unknown_dialog(picker,task,parent):
         if task not in picker.pending():raise PermissionError()
         url=picker.selected_url(task) or simpledialog.askstring("EVA 新公开网址","请输入完整 HTTPS 公开原页地址（未知发布方）",parent=parent)
         if not url:return
-        term=simpledialog.askstring("EVA 关键词","输入要匹配的关键词",parent=parent)
+        term=simpledialog.askstring("EVA 关键词","输入要匹配的关键词；确定CSV/TXT首两字段为年、月时可用 ym:2024-05",parent=parent)
         if not term:return
         proposal=picker.choose_local(task,url,term,visual=True)
         text=(f"网址：{proposal.url}\n域名：{proposal.host}\n关键词：{proposal.term}\n"

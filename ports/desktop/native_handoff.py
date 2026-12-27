@@ -16,6 +16,13 @@ class LocalWriteConsent:
     valid: object
 
 
+@dataclass(frozen=True, eq=False, repr=False)
+class LocalReadObservation:
+    # The value stays inside the native controller; no browser/model projection.
+    text: str
+    valid: object
+
+
 class NativePreviewHandoff:
     """One host-owned task. Browser cannot submit a HWND or native grant."""
     def __init__(self, binding, current, *, seconds=60):
@@ -65,6 +72,22 @@ class NativePreviewHandoff:
             if not selection.selected or selection.opened or selection.bound:
                 raise PermissionError('fresh_selection_required')
             with selection.open() as desktop:
+                if set(desktop.steps()) == {'desktop.inspect'}:
+                    observed = selection.port.read()
+                    guard()
+                    if observed.get('writes') != 0 or observed.get('state') != 'read_only' or type(observed.get('text')) is not str:
+                        raise PermissionError('native_read_unavailable')
+                    def valid():
+                        with self.lock:
+                            self._check(binding)
+                            if self.state != 'complete' or self.review != {'state':'read_only','writes':0}:
+                                raise PermissionError('native_read_expired')
+                    result=LocalReadObservation(observed['text'],valid)
+                    with self.lock:
+                        guard()
+                        self.review={'state':'read_only','writes':0}
+                        self.state='complete'
+                    return result
                 run = HostRun(guard, desktop=desktop)
                 names = run.plan(['desktop.preview_value'])
                 for name in names:

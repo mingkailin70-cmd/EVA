@@ -664,16 +664,30 @@ el('access').onchange=async()=>{
   }finally{accessPending=false;taskBusy=false;sessionBusy(false)}
   refreshPersonal()
 }
-let desktopBusy=false
+let desktopBusy=false,desktopEpoch=0
+function showDesktop(enabled,prefix=''){
+  const node=el('desktop')
+  if(typeof enabled!=='boolean')throw Error('暂时无法核对桌面提醒状态')
+  node.checked=enabled;node.indeterminate=false;node.disabled=false
+  el('desktop-state').textContent=prefix+(enabled?
+    '已开启。22:00 至次日 07:00 静默；系统可能隐藏横幅，是否已送达以实际显示为准。未读提醒请查看收件箱。':
+    '已关闭桌面提示，提醒仍会进入收件箱。')
+}
 el('desktop').onchange=async e=>{
-  const node=e.target
-  desktopBusy=true;node.disabled=true
+  const node=e.target,desired=node.checked
+  desktopBusy=true;++desktopEpoch;node.disabled=true
+  el('desktop-state').textContent='正在更新桌面提醒设置…'
   try{
-    const response=await req('/api/desktop',{enabled:node.checked})
-    node.checked=response.desktop
-    el('desktop-state').textContent=node.checked?'已开启，提示内容仅为“有新提醒”。':'已关闭，提醒仍会进入收件箱。'
-  }catch(err){node.checked=!node.checked;el('desktop-state').textContent=err.message}
-  finally{desktopBusy=false;node.disabled=false}
+    const response=await req('/api/desktop',{enabled:desired})
+    showDesktop(response.desktop)
+  }catch(_){
+    // 响应丢失不表示写入失败；只读回，不重试写入。
+    try{showDesktop((await req('/api/life')).desktop,'更新结果未确认，已重新核对：')}
+    catch(_){
+      node.indeterminate=true;node.disabled=true
+      el('desktop-state').textContent='暂时无法核对当前设置，等待刷新后再操作。提醒仍会进入收件箱。'
+    }
+  }finally{desktopBusy=false;++desktopEpoch}
 }
 const cadence=el('cadence')
 Array.from('一二三四五六日').forEach((x,i)=>cadence.add(new Option('每周'+x,String(i))))
@@ -699,15 +713,12 @@ function lifeNode(box,tag,value){
 }
 let briefSeq=0
 async function refreshBrief(){
-  const seq=++briefSeq
+  const seq=++briefSeq,epoch=desktopEpoch
   try{
     const d=await req('/api/life')
     if(seq!==briefSeq)return
     el('brief-stamp').textContent=d.day+' · 北京时间'
-    if(!desktopBusy){
-      el('desktop').disabled=false
-      el('desktop').checked=d.desktop
-    }
+    if(!desktopBusy&&epoch===desktopEpoch)showDesktop(d.desktop)
     const stats=el('counts'),body=el('brief-details'),rules=el('rules')
     stats.replaceChildren();body.replaceChildren();rules.replaceChildren()
     for(const [title,n] of [['已逾期',d.late.length],['今日剩余',d.today.length],['明日',d.tomorrow.length],['今日完成',d.completed.length],['未定时间',d.open]]){
