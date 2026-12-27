@@ -84,20 +84,21 @@ class LocalProjects:
   db.execute("DELETE FROM project_rows WHERE project=?",(key,))
   db.executemany("INSERT INTO project_rows VALUES(?,?,?)",[(key,i,encode(x)) for i,x in enumerate(rows)])
   db.execute("UPDATE projects SET gen=?,manifest=?,excluded=?,record_count=? WHERE id=?",(gen,encode(pin.manifest()),excluded,len(rows),key))
- def register(self,owner,name,root,ocr_names=(),pdf_grant=None,*,xlsx_grant=None,pptx_grant=None,csv_grant=None):
+ def register(self,owner,name,root,ocr_names=(),pdf_grant=None,*,xlsx_grant=None,pptx_grant=None,csv_grant=None,guard=None):
   """Host-only: caller obtained explicit directory approval. No HTTP/model dispatch to this method."""
   owner_key(owner)
   if not isinstance(name,str) or not 1<=len(name.strip())<=60 or any(ord(x)<32 for x in name):raise Refused("invalid_project_name")
-  pin=PinnedFiles(root,ocr_names,pdf_grant=pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant,csv_grant=csv_grant)
+  guard=guard or (lambda:None);guard()
+  pin=PinnedFiles(root,ocr_names,pdf_grant=pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant,csv_grant=csv_grant,guard=guard)
   try:
    with self.lock:
     key=secrets.token_hex(16);gen=secrets.token_hex(16)
     with closing(self.connect()) as db,db:
-     db.execute("BEGIN IMMEDIATE")
+     db.execute("BEGIN IMMEDIATE");guard()
      if db.execute("SELECT COUNT(*) FROM projects WHERE owner=?",(owner,)).fetchone()[0]>=16:raise Refused("project_limit")
      # Each directory registration is scoped to owner; do not silently reuse another project.
      db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)",(key,owner,name.strip(),str(pin.root),gen,"{}",0,0))
-     self._write_index(db,key,gen,pin)
+     self._write_index(db,key,gen,pin);guard()
      if not pin.current():raise Refused("directory_changed")
     return key
   finally:pin.close()

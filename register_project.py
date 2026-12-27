@@ -1,6 +1,6 @@
 """可信本机登记入口。仅在用户明确批准具体目录时运行；不由 Agent/model 调用。"""
 from pathlib import Path
-import argparse,sys,re
+import argparse,sys,re,os
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from local_projects import LocalProjects
 from project_files import Refused
@@ -10,6 +10,7 @@ def main():
  p.add_argument('--session',required=True,help='从当前对话工作台取得的登记会话码')
  p.add_argument('--name',required=True)
  p.add_argument('--ocr-image',help='单张明确批准的非敏感PNG文件名（不自动扫描其他图片）')
+ p.add_argument('--choose-csv',action='store_true',help='本机选择并单独确认一个 CSV（默认关闭）')
  p.add_argument('--csv-file',help='明确批准一个 UTF-8 CSV 文件')
  p.add_argument('--csv-sha256',help='原始 CSV 文件 SHA-256')
  p.add_argument('--xlsx-file',help='明确批准一个静态 XLSX 文件名，不自动扫描表格')
@@ -21,6 +22,8 @@ def main():
  p.add_argument('--pdf-pages',help='明确授权页范围，例如 2 或 1-3；最多3页')
  g=p.add_mutually_exclusive_group(required=True);g.add_argument('--directory');g.add_argument('--choose',action='store_true')
  args=p.parse_args()
+ if args.choose_csv and (os.environ.get('EVA_NATIVE_CSV_PICKER')!='1' or args.csv_file is not None or args.csv_sha256 is not None):
+  p.error('本机 CSV 选择默认关闭，且不能与显式 CSV 范围参数混用')
  csv_grant=None
  if args.csv_file is not None or args.csv_sha256 is not None:
   from project_csv import grant_ok
@@ -57,7 +60,7 @@ def main():
   finally:app.destroy()
   if not directory:return
  expected=str(Path(directory).absolute())
- print('只读登记指定顶层目录；不递归、不联网、不改原文件。')
+ print('此操作登记整个顶层目录中符合条件的 TXT、MD 和 DOCX 正文。CSV 需另外批准。不递归、不联网、不改原文件。')
  print(expected)
  if input('再次输入上方完整路径确认登记：').strip()!=expected:
   print('已取消，未登记。');return
@@ -83,7 +86,13 @@ def main():
   print(confirm)
   if input("再次输入 文件名:页码:SHA-256 确认：").strip()!=confirm:
    print("未批准幻灯片范围，不登记。");return
- try:key=LocalProjects(args.index).register(args.session,args.name,expected,(args.ocr_image,) if args.ocr_image else (),pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant,csv_grant=csv_grant)
+ try:
+  options=dict(ocr_names=(args.ocr_image,) if args.ocr_image else (),pdf_grant=pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant)
+  if args.choose_csv:
+   from native_csv_register import native_csv_register
+   key=native_csv_register(lambda:LocalProjects(args.index),args.session,args.name,expected,**options)
+   if key is None:print('未批准 CSV 范围，未登记。');return
+  else:key=LocalProjects(args.index).register(args.session,args.name,expected,csv_grant=csv_grant,**options)
  except Refused as e:
   print('登记拒绝，未建立该项目索引：'+str(e));raise SystemExit(2) from None
  print('已登记项目：'+key+'。返回工作台刷新已登记项目。')
