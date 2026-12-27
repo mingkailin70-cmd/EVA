@@ -246,7 +246,12 @@ def search(rows,query):
     # 跨文件比较先保障每份文件一条最佳原文，再补充其余高分证据。
     by_file={}
     for _,row in matches:by_file.setdefault(row["file"],[]).append(row)
-    found=[rows[0] for rows in by_file.values()][:MAX_RESULTS]
+    # 同内容的多个文件仍可定位，但优先列出不同内容。
+    distinct={}
+    for hits in by_file.values():
+        row=hits[0]
+        distinct.setdefault(row.get("content_sha256") or row["file"],row)
+    found=list(distinct.values())[:MAX_RESULTS]
     chosen={row["ref"] for row in found};counts={row["file"]:1 for row in found}
     for _,row in matches:
         if len(found)==MAX_RESULTS:break
@@ -254,7 +259,7 @@ def search(rows,query):
         counts[row["file"]]=counts.get(row["file"],0)+1;found.append(row)
     result={"items":found,"matchedPassages":len(matches),"matchedFiles":len(by_file),
             "truncated":len(found)<len(matches),"method":"lexical_and"}
-    if len(by_file)>1:
+    if len({r.get('content_sha256') for r in found if r.get('content_sha256')})>1:
         # 只显示本次回传的原文引用；不推断文字相等、冲突或来源独立性。
         groups={}
         for row in found:groups.setdefault(row["file"],[]).append(row["ref"])
@@ -279,7 +284,10 @@ def search(rows,query):
     if not remaining and len({row["file"] for row,_ in chosen})==1:
         # 高分原文可能集中在一个文件；已有其他文件的真实命中时，从该文件开始重新覆盖。
         primary=chosen[0][0]["file"]
-        outside=[x for x in partial if x[1]["file"]!=primary]
+        primary_sha=chosen[0][0].get("content_sha256")
+        # 同一内容的文件副本不作为本次额外来源；也不推断不同内容的语义独立性。
+        outside=[x for x in partial if x[1]["file"]!=primary and primary_sha
+                 and x[1].get("content_sha256") and x[1]["content_sha256"]!=primary_sha]
         if outside:
             _,row,covered=min(outside,key=lambda x:(
                 -len(x[2]),-x[0],x[1]["file"],x[1].get('page',0),x[1]["number"],x[1]["start"],x[1]["ref"]))

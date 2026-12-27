@@ -144,6 +144,19 @@ class CrossDocumentKB(unittest.TestCase):
                 self.assertIn(t["term"],docs.key(by[ref]["quote"]))
         self.assertEqual({x["term"] for x in result["coverage"]["termEvidence"]},{"alpha","beta","gamma"})
 
+    def test_exact_duplicate_file_not_used_as_extra_source(self):
+        self.a.write_text("alpha alpha alpha\nbeta beta beta\n",encoding="utf8")
+        duplicate=self.root/"duplicate.txt"
+        duplicate.write_bytes(self.a.read_bytes())
+        self.store.refresh("alice",self.project)
+        result=self.search("alpha beta")
+        self.assertEqual(result["coverage"]["state"],"no_cross_file_evidence")
+        self.assertFalse(result["items"])
+        self.assertEqual(digest(self.a),digest(duplicate))
+        full=self.search("alpha")
+        self.assertEqual(full["matchedFiles"],2)
+        self.assertNotIn("comparison",full)
+
     def test_full_match_comparison_keeps_low_rank_file_and_exact_sources(self):
         # Three high frequency files exhaust the old eight-passage quota.
         for i in range(3):

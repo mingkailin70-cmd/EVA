@@ -119,3 +119,61 @@ class KnowledgeStageTest(unittest.TestCase):
                 with self.assertRaises(Denied):
                     confirm_knowledge(self.host,'alice',rid,20,self.dispatch,deliver)
         self.assertEqual(sent,['valid'])
+
+    def test_excerpt_copy_only_after_delivery_and_separate_consent(self):
+        from kb_excerpt_copy import ExcerptCopy
+        from project_report import TempOutput
+        import zipfile
+        self.host.fence_connect=self.connect
+        with closing(self.connect()) as db,db:
+            db.executescript("CREATE TABLE memory_acl_epoch(session TEXT PRIMARY KEY,rev INTEGER); INSERT INTO memory_acl_epoch VALUES('alice',1);")
+        folder=tempfile.TemporaryDirectory(prefix="eva-report-output-")
+        self.addCleanup(folder.cleanup)
+        root=Path(folder.name)
+        output=TempOutput(folder.name)
+        other=LocalProjects(self.store.path)
+        a=other.selected('alice')
+        second=self.root/'sibling'
+        second.mkdir()
+        (second/'b.txt').write_text('not selected')
+        b=other.register('alice','second',str(second))
+        for mode in ("undelivered","cancel","switch","regrant","existing","valid"):
+            copy=ExcerptCopy(output)
+            self.addCleanup(copy.cancel)
+            rid=self.prepare()
+            if mode=="undelivered":
+                with self.assertRaises(Denied):
+                    confirm_knowledge(self.host,"alice",rid,20,self.dispatch,lambda raw,code,first:first(lambda:0),export=copy)
+                self.assertEqual(copy.state,"closed")
+                continue
+            body,_=confirm_knowledge(self.host,"alice",rid,20,self.dispatch,self.emit,export=copy)
+            item=body["observations"][0]["data"]["items"][0]
+            offer=copy.preview("alice",[item["ref"]])
+            path=root/offer["filename"]
+            self.assertFalse(path.exists())
+            with self.assertRaises(Denied):copy.confirm("bob",offer["token"])
+            with self.assertRaises(Denied):copy.confirm("alice",rid)
+            if mode=="cancel":copy.cancel()
+            if mode=="switch":
+                other.select("alice",b)
+                other.select("alice",a)
+            if mode=="regrant":
+                with closing(self.connect()) as db,db:
+                    db.execute("UPDATE memory_acl_epoch SET rev=rev+2")
+            if mode=="existing":
+                path.write_bytes(b"existing")
+                with self.assertRaises(FileExistsError):copy.confirm("alice",offer["token"])
+                self.assertEqual(path.read_bytes(),b"existing")
+                path.unlink()
+            elif mode=="valid":
+                result=copy.confirm("alice",offer["token"])
+                self.assertEqual(result["state"],"saved")
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),offer["sha256"])
+                with zipfile.ZipFile(path) as doc:
+                    xml=doc.read("word/document.xml").decode()
+                    for key in ("ref","content_sha256","quote"):self.assertIn(item[key],xml)
+            else:
+                with self.assertRaises(Denied):copy.confirm("alice",offer["token"])
+                self.assertFalse(path.exists())
+            with self.assertRaises(Denied):copy.confirm("alice",offer["token"])
+        self.assertEqual(len(list(root.iterdir())),1)
