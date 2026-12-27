@@ -17,6 +17,9 @@ class ReaderUnification(unittest.TestCase):
         guard(); self.calls.append(url)
         if urlsplit(url).hostname=='cn.bing.com':
             html=''.join(f'<h2><a href="https://{h}/reference">reference {h}</a></h2>' for h in self.hosts)
+        elif getattr(self,"distinct",False):
+            topic="regional transport timetables" if urlsplit(url).hostname=="www.fujian.gov.cn" else "PowerShell scripting commands"
+            html=f'<title>Public Reference</title><p>Reference guide for {topic}.</p>'
         else:
             html=f'<title>Public Reference</title><p>Public reference content from the requested reader: {url}.</p>'
         events.append(web.provenance.event(url,html.encode(),'TLSv1.3',b'fixture',1))
@@ -32,6 +35,7 @@ class ReaderUnification(unittest.TestCase):
         self.assertEqual(len(self.calls),1)
 
     def test_new_official_readers_evidence_not_verified(self):
+        self.distinct=True
         hits=self.call('search',query='reference')['hits']
         by_host={urlsplit(h['url']).hostname:h['id'] for h in hits}
         proposal=self.call('select',ids=[by_host['learn.microsoft.com'],by_host['www.fujian.gov.cn']],term='reference')
@@ -39,6 +43,15 @@ class ReaderUnification(unittest.TestCase):
         self.assertEqual(len(self.calls),3)
         self.assertEqual(data['sources'],[])
         self.assertEqual(data['status'],'two_distinct_publisher_observations')
+
+    def test_shared_template_with_distinct_urls_is_not_corroboration(self):
+        hits=self.call('search',query='reference')['hits']
+        by_host={urlsplit(h['url']).hostname:h['id'] for h in hits}
+        proposal=self.call('select',ids=[by_host['learn.microsoft.com'],by_host['www.fujian.gov.cn']],term='reference')
+        data=self.call('read',nonce=proposal['nonce'])
+        self.assertTrue(data['overlapping_passage_content'])
+        self.assertEqual(data['status'],'insufficient_distinct_observations')
+        self.assertEqual(data['sources'],[])
 
     def test_same_city_publisher_cannot_count_twice(self):
         hits=self.call('search',query='reference')['hits']; by_host={urlsplit(h['url']).hostname:h['id'] for h in hits}
