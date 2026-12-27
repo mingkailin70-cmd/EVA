@@ -17,11 +17,53 @@ function Digest($file){
 }
 $kind=$env:EVA_OFFICE
 $word=$kind -eq 'Word'
-$name=if($word){'WINWORD'}else{'EXCEL'}
+$name=if($kind -eq 'PowerPoint'){'POWERPNT'}elseif($word){'WINWORD'}else{'EXCEL'}
 if(Get-Process -Name $name -ErrorAction SilentlyContinue){exit 2}
 $text=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))
 $app=New-Object -ComObject ($kind+'.Application')
 $doc=$null
+if($kind -eq 'PowerPoint'){
+  $docs=$app.Presentations
+  if(!$env:EVA_STAGE -or $docs.Count -ne 0 -or $app.Visible){exit 3}
+  try {
+    $base=Join-Path $env:EVA_STAGE 'blank.pptx'
+    $copy=Join-Path $env:EVA_STAGE 'copy.pptx'
+    $doc=$docs.Add(0)
+    $null=$doc.Slides.Add(1,12)
+    $doc.SaveAs($base,24)
+    $doc.Close()
+    $doc=$null
+    $sha=Digest $base
+    [IO.File]::Copy($base,$copy,$false)
+    $doc=$docs.Open($copy,0,0,0)
+    $pieces=@([regex]::Matches($text,'(?s).{1,380}(?![\uDC00-\uDFFF])'))
+    for($i=1;$i -le $pieces.Count;$i++){
+      if($i -gt 1){$null=$doc.Slides.Add($i,12)}
+      $box=$doc.Slides.Item($i).Shapes.AddTextbox(1,28,28,$doc.PageSetup.SlideWidth-56,$doc.PageSetup.SlideHeight-56)
+      $box.TextFrame.WordWrap=-1
+      $box.TextFrame.TextRange.Text=$pieces[$i-1].Value.Replace("`n","`r")
+      $box.TextFrame.TextRange.Font.Size=15
+      $box.TextFrame2.AutoSize=2
+    }
+    $doc.Save()
+    $doc.Close()
+    $doc=$null
+    $doc=$docs.Open($copy,-1,0,0)
+    if($doc.Slides.Count -ne $pieces.Count){exit 9}
+    $value=''
+    foreach($slide in $doc.Slides){
+      if($slide.Shapes.Count -ne 1){exit 9}
+      $value+=$slide.Shapes.Item(1).TextFrame.TextRange.Text.Replace("`r","`n")
+    }
+    if(!$value.Equals($text) -or (Digest $base) -ne $sha){exit 9}
+    "COPY_OK:$sha"
+    "READ_OK"
+  } finally {
+    if($doc){$doc.Saved=-1;$doc.Close()}
+    if(!$app.Visible -and $docs.Count -eq 0){$app.Quit()}
+  }
+  exit 0
+}
 try {
   $docs=if($word){,$app.Documents}else{,$app.Workbooks}
   if($docs.Count -ne 0 -or $app.Visible){exit 3}
@@ -78,7 +120,7 @@ try {
 
 def deliver(kind, text, keep, *, guard=None, stage=None):
     import base64
-    if kind not in ("Word", "Excel") or not text.strip():
+    if (kind not in ("Word", "Excel") and not (kind=="PowerPoint" and stage and not keep)) or not text.strip():
         raise ValueError("请选择 Office 应用并核对草稿")
     with _lock:
         if guard is not None:
@@ -121,9 +163,9 @@ def output_root(path):
 
 
 def save_copy(kind, text, guard, root):
-    if kind != "Excel":
+    if kind not in ("Excel","PowerPoint"):
         raise PreviewUnavailable()
-    suffix = ".xlsx"
+    suffix = ".xlsx" if kind=="Excel" else ".pptx"
     try:
         with tempfile.TemporaryDirectory(dir=output_root(root)) as folder:
             stage = Path(folder)

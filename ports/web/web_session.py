@@ -125,23 +125,30 @@ class WebTools:
             return self._finish(owner,key,j,g,{"hits":out,"receipt":receipt,"trust":"unverified_proxy","sources":[]})
         finally:
             with self._lock:j['busy']=False
-    def read(self,owner,key,link):
+    def read(self,owner,key,link,*,verify_origin=False):
         j,g=self._begin(owner,key)
         try:
             g()
             if link not in j['links'] or j['reads']>=4:raise PermissionError("scope_or_budget")
             url=checked(j['links'].pop(link)); origin=j['origins'].pop(link); j['reads']+=1
             start=len(j['events'])
-            html=web.fetch(url,j['route'],g,j['events'])
-            if len(j['events'])!=start+1:raise OSError("missing_receipt")
-            e=j['events'][-1];e['phase']='article'
-            if not provenance.valid(e,url,'article'):raise OSError("invalid_receipt")
+            if verify_origin:
+                if origin != {"kind":"explicit_url","url":url}:raise PermissionError()
+                import origin_reader
+                html,e=origin_reader.read(url,j["route"],g)
+                if e["url"]!=url or e["trust"]!="origin_tls":raise OSError("wrong_origin")
+                j["events"].append(e)
+            else:
+                html=web.fetch(url,j['route'],g,j['events'])
+                if len(j['events'])!=start+1:raise OSError("missing_receipt")
+                e=j['events'][-1];e['phase']='article'
+                if not provenance.valid(e,url,'article'):raise OSError("invalid_receipt")
             article=web.Article();article.feed(html)
             title=next((s for tag,s in article.blocks if tag=='title'),'')
-            if not title or re.search(r'captcha|access denied|just a moment|sign in',title,re.I):raise OSError("blocked_page")
+            if not title or re.search(r'captcha|access denied|just a moment|sign in|人机验证|安全验证|百度验证|登录',title,re.I):raise OSError("blocked_page")
             page_id=secrets.token_urlsafe(12);j['pages'][page_id]=(url,html,e.copy())
             return self._finish(owner,key,j,g,dict(page_id=page_id,url=url,receipt=e.copy(),
-                                                 origin=origin,sources=[],trust='unverified_proxy'))
+                                                 origin=origin,sources=[],trust=e['trust']))
         finally:
             with self._lock:j['busy']=False
     def passages(self,owner,key,page_id,terms):
@@ -162,6 +169,6 @@ class WebTools:
                 if all(x.casefold() in piece.casefold() for x in terms):
                     hits.append({"text":piece,"sha256":provenance.digest(piece.encode())})
                 if len(hits)>=4:break
-            return self._finish(owner,key,j,g,{"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":"unverified_proxy","sources":[]})
+            return self._finish(owner,key,j,g,{"url":url,"page_id":page_id,"body_sha256":e['digest'],"passages":hits,"trust":e["trust"],"sources":[]})
         finally:
             with self._lock:j['busy']=False

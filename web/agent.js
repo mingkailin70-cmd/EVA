@@ -464,6 +464,7 @@ for(const app of ['Word','Excel']){
         for(const page of r.pages){
           const link=put(out,'a',page.url);
           link.href=page.url;link.target='_blank';link.rel='noopener noreferrer';
+          offerVerification(out,page.url,term.value);
           if(!page.passages.length) put(out,'p','没有匹配的正文段落。');
           for(const text of page.passages) put(out,'blockquote',text);
           if(page.evidence){
@@ -566,21 +567,24 @@ for(const app of ['Word','Excel']){
       if(job.copy){
         put(panel,'p','可选 · 仅保存下方公开摘录，不包含项目或日程。60 秒内有效。');
         put(panel,'pre',job.copy.draft).style.whiteSpace='pre-wrap';
-        const save=button('确认另存为新 Excel 副本',async()=>{
+        for(const application of job.copy.pptNonce?['Excel','PowerPoint']:['Excel']){
+        button('确认另存为新 '+application+' 副本',async()=>{
           if(!job.copy || active!==job || owner()!==job.owner)return;
-          const {id,nonce}=job.copy;
+          const {id}=job.copy;
+          const nonce=application==='Excel'?job.copy.nonce:job.copy.pptNonce;
           job.copy=null;
           job.dropCopy=null;
-          save.disabled=true;
+          for(const b of panel.querySelectorAll('button'))b.disabled=true;
           status.textContent='已提交另存，清空页面不能撤回已提交的文件操作。';
           let note='结果未核实，请检查输出目录，不会自动重发。';
           try{
-            const r=await post('/api/agent/research-desk',{action:'save',application:'Excel',id,nonce});
+            const r=await post('/api/agent/research-desk',{action:'save',application,id,nonce});
             if(r.state==='saved')note='已重新打开并核对 '+r.filename+' · SHA-256 '+r.sha256;
             else if(r.error)note=r.error;
           }catch{}
           if(active===job)status.textContent=note;
         });
+        }
       }
       return;
     }
@@ -591,7 +595,8 @@ for(const app of ['Word','Excel']){
     function next(note,ok=false,state=ok?'ok':'failed',count=0){
       if(!current())return;
       put(row,'p',note);
-      job.revoke=null;
+      if(!ok&&job.queue){job.revoke?.();job.queue=null;}
+      if(!job.queue||job.index===job.steps.length-1)job.revoke=null;
       job.results.push({state,count:Math.min(99,count)});
       job.index++;
       // 缺失上游结果时暂停。只有用户确认独立的剩余步骤才能提前执行。
@@ -647,6 +652,7 @@ for(const app of ['Word','Excel']){
           const obs=r.review?.['web.excerpt'];
           if(!obs?.passages?.length)return next('未取得匹配正文，不能引用。',false,'empty');
           put(row,'p',obs.url);
+          offerVerification(row,obs.url,job.keyword);
           for(const text of obs.passages)put(row,'blockquote',text);
           next('单页观察，代理上游未经独立核实。',true,'ok',obs.passages.length);
         }else if(kb){
@@ -657,6 +663,12 @@ for(const app of ['Word','Excel']){
         }else if(r.tool===key && r.writes===0)next(r.note,true,'ok',r.cards||0);
         else next('未取得只读预览。');
       }catch{next('请求失败，未自动重试。');}
+    }
+    // 自动执行仅消费本轮逐项确认的票据。失败后销毁未执行授权。
+    if(job.queue?.has(key)){
+      const payload=job.queue.get(key);
+      job.queue.delete(key);
+      return run(payload);
     }
     if(!web&&!job.owner)put(panel,'p','请先在主页选择会话并授权。');
     else if(web||kb){
@@ -672,9 +684,51 @@ for(const app of ['Word','Excel']){
           const revoke=()=>post(api,web?{action:'cancel',id}:{session:job.owner,action:'revoke',requestId:id}).catch(()=>{});
           if(!current()){if(id)revoke();return;}
           if(!id||r.error||kb&&r.state!=='await_consent')return next(r.error||r.note||'未取得授权票据。');
+          if(web)job.keyword=r.keyword;
           job.revoke=revoke;
           put(panel,'p',web?'向 Bing 发送「'+r.query+'」，仅读取 '+r.domain+' 中匹配「'+r.keyword+'」的一页。':r.note+' · '+body.question);
           button('同意仅本次读取',()=>run(web?{action:'preview_export',id}:{session:job.owner,action:'confirm',requestId:id}));
+          if(web && job.owner && job.steps.join(',')==='web.search,project.search_passages,plan.review'){
+            button('同时预览后续只读范围',()=>{
+              panel.replaceChildren();
+              const local=field('仅在本机检索项目关键词',80);
+              button('获取项目范围',async()=>{
+                const question=local.value.trim();
+                panel.replaceChildren();
+                const path='/api/agent/project-preview';
+                try{
+                  const scope=await post(path,{session:job.owner,action:'prepare_kb',question});
+                  const requestId=scope.requestId;
+                  const clear=()=>{revoke();if(requestId)post(path,{session:job.owner,action:'revoke',requestId}).catch(()=>{});};
+                  if(!current()){clear();return;}
+                  if(!requestId||scope.state!=='await_consent')throw Error();
+                  job.revoke=clear;
+                  const checks=[
+                    '向 Bing 发送「'+r.query+'」，读取 '+r.domain+' 匹配「'+r.keyword+'」的一页',
+                    scope.note+' · 本地检索「'+question+'」',
+                    '只读今日计划与目标进度，不写入日程'
+                  ].map(text=>{
+                    const label=put(panel,'label','');
+                    const box=put(label,'input','');
+                    box.type='checkbox';label.append(text);return box;
+                  });
+                  put(panel,'p','按上列顺序执行，未命中或失败即暂停。文件导出另行确认。');
+                  const go=button('确认并连续执行三项只读任务',()=>{
+                    if(!current()||!go.isConnected||checks.some(c=>!c.checked))return;
+                    job.queue=new Map([
+                      ['project.search_passages',{session:job.owner,action:'confirm',requestId}],
+                      ['plan.review',{session:job.owner,action:'review'}]
+                    ]);
+                    run({action:'preview_export',id});
+                  });
+                  go.disabled=true;
+                  for(const c of checks)c.onchange=()=>{go.disabled=checks.some(x=>!x.checked);};
+                  skip();
+                }catch{if(current()){revoke();next('本地项目范围不可用，未执行。');}}
+              });
+              skip();
+            });
+          }
           skip();
         }catch{next('范围核对失败，未执行。');}
       });
@@ -699,8 +753,21 @@ for(const app of ['Word','Excel']){
   };
 }
 
-// Direct URL stays outside model planning; only the exact visible proposal can be confirmed.
+// 搜索命中只预填地址，重新核对和确认前不发请求。
+function offerVerification(box,link,word){
+  const b=put(box,'button','单独核验此原页');
+  b.onclick=()=>{
+    const url=$('direct-url');
+    url.closest('details').open=true;
+    url.value=link;
+    url.dispatchEvent(new Event('input'));
+    $('direct-term').value=word;
+    $('direct-origin').checked=false;
+    url.focus();
+  };
+}
 {
+  const verify=$('direct-origin');
   const url=$('direct-url'), term=$('direct-term'), next=$('direct-next'), stop=$('direct-stop');
   const status=$('direct-state'), out=$('direct-output');
   const send=body=>post('/api/agent/research-desk',body);
@@ -709,7 +776,8 @@ for(const app of ['Word','Excel']){
     generation++;
     const old=ticket; ticket=null;
     if(old)send({action:'cancel',id:old.id}).catch(()=>{});
-    url.disabled=term.disabled=next.disabled=false;
+    url.disabled=term.disabled=next.disabled=verify.disabled=false;
+    verify.checked=false;
     stop.hidden=true; next.textContent='核对范围'; status.textContent=message;
     out.replaceChildren();
   }
@@ -718,11 +786,11 @@ for(const app of ['Word','Excel']){
   window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')reset('会话已切换。');});
   next.onclick=async()=>{
     const g=generation, old=ticket;
-    next.disabled=url.disabled=term.disabled=true;
+    next.disabled=url.disabled=term.disabled=verify.disabled=true;
     stop.hidden=false;
     try{
       const r=await send(old?{action:'direct_read',id:old.id,nonce:old.nonce}:
-        {action:'prepare_url',url:url.value.trim(),term:term.value.trim()});
+        {action:verify.checked?'prepare_origin':'prepare_url',url:url.value.trim(),term:term.value.trim()});
       if(g!==generation){
         if(!old&&r.id)send({action:'cancel',id:r.id}).catch(()=>{});
         return;
@@ -730,14 +798,16 @@ for(const app of ['Word','Excel']){
       if(r.error){reset(r.error);return;}
       if(!old){
         ticket=r;
-        status.textContent='只读取 '+r.url+'，匹配关键词 '+r.term+'；60 秒内确认。';
+        status.textContent=(r.verify?'向 Google Public DNS 查询域名并直连公网 IP。':'使用现有代理。')+'只读取 '+r.url+'，匹配关键词 '+r.term+'；60 秒内确认。';
         next.textContent='确认读取';next.disabled=false;
         return;
       }
       ticket=null;
-      reset('公开原页观察，来源未经独立验证，不作为可信引用。');
+      reset(r.sources?.length?'已核对原站连接与摘录。仅单源，未核实结论。':r.trust==='origin_tls'?'原站核验完成，未命中关键词。':'公开原页观察，来源未经独立验证，不作为可信引用。');
       for(const page of r.pages){
-        put(out,'p',page.url);
+        const a=put(out,'a',page.url);
+        a.href=page.url;a.target='_blank';a.rel='noopener noreferrer';
+        if(page.receipt.peer)put(out,'p','对端 '+page.receipt.peer+' · '+page.receipt.observed_at+' · 无跳转');
         for(const part of page.passages)put(out,'blockquote',part.text+' / SHA-256 '+part.sha256);
         put(out,'p','原页 SHA-256 '+page.receipt.digest+' / '+page.receipt.tls);
         if(!page.passages.length)put(out,'p','没有匹配段落。');

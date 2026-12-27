@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def check(root):
-    entries = (ROOT / "release-1.15.sha256").read_text("ascii").splitlines()
+    entries = (ROOT / "release-1.16.sha256").read_text("ascii").splitlines()
     seen = set()
     errors = []
     for entry in entries:
@@ -18,12 +18,12 @@ def check(root):
         seen.add(name)
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
             errors.append(name)
-    if len(seen)!=67:
+    if len(seen)!=90:
         raise ValueError("发布清单不完整")
     return errors
 
 
 if __name__ == "__main__":
     errors = check(Path(sys.argv[1]).resolve() if len(sys.argv)>1 else ROOT)
-    print("V1.15",67-len(errors),"/ 67",*errors)
+    print("V1.16",90-len(errors),"/ 90",*errors)
     sys.exit(bool(errors))

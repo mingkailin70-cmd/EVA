@@ -38,15 +38,15 @@ class ResearchDesk:
         if not self.copy_dir or not page.get("passages"):
             return None
         draft = office_draft(query, [page])
-        key, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        key, nonce, ppt = (secrets.token_urlsafe(24) for _ in range(3))
         with self.lock:
             now = time.monotonic()
             self.jobs = {k:j for k,j in self.jobs.items() if j["until"] > now}
             if len(self.jobs) >= 16:
                 return None
             self.jobs[key] = dict(owner=owner, state="office", draft=draft, nonce=None,
-                                  copies={"Excel":nonce}, route=route, until=now+60)
-        return dict(id=key, nonce=nonce, draft=draft)
+                                  copies={"Excel":nonce,"PowerPoint":ppt}, route=route, until=now+60)
+        return dict(id=key, nonce=nonce, pptNonce=ppt, draft=draft)
 
     def prepare(self, owner, query):
         key = secrets.token_urlsafe(24)
@@ -72,7 +72,7 @@ class ResearchDesk:
                 self.jobs.pop(key, None)
             raise
 
-    def prepare_url(self, owner, url, term):
+    def prepare_url(self, owner, url, term, *, verify=False):
         # Explicit user URL only, same reviewed reader allowlist as staged discovery.
         if (type(url) is not str or public_web.normalized(url) != url
                 or not url.isascii() or urlsplit(url).query
@@ -89,8 +89,8 @@ class ResearchDesk:
             if len(self.jobs) >= 16:
                 raise PermissionError()
             self.jobs[key] = dict(owner=owner, state="direct_read", until=now+60,
-                                  tool=tool, ticket=ticket, nonce=nonce, url=url, term=term.strip())
-        return dict(id=key, nonce=nonce, url=url, term=term.strip())
+                                  tool=tool, ticket=ticket, nonce=nonce, url=url, term=term.strip(),verify=verify)
+        return dict(id=key, nonce=nonce, url=url, term=term.strip(),verify=verify)
 
     def read_url(self, owner, key, job, nonce):
         tool, ticket, url = job["tool"], job["ticket"], job["url"]
@@ -100,10 +100,10 @@ class ResearchDesk:
             links = tool.confirm(owner, ticket)["links"]
             if tuple(links.values()) != (url,):
                 raise PermissionError()
-            page = tool.read(owner, ticket["id"], next(iter(links)))
+            page = tool.read(owner, ticket["id"], next(iter(links)),verify_origin=job["verify"])
             receipt = page["receipt"]
             if (page["url"] != url or page["origin"] != {"kind":"explicit_url","url":url}
-                    or not public_web.provenance.valid(receipt,url,"article")):
+                    or (not job["verify"] and not public_web.provenance.valid(receipt,url,"article"))):
                 raise ValueError("direct_receipt")
             parts = tool.passages(owner,ticket["id"],page["page_id"],[job["term"]])
             if (parts["url"] != url or parts["body_sha256"] != receipt["digest"]
@@ -114,7 +114,13 @@ class ResearchDesk:
                 if self.jobs.get(key) is not job or job["until"] <= time.monotonic():
                     raise PermissionError()
                 del self.jobs[key]
-            return dict(status="explicit_url_observed",trust="unverified_proxy",sources=[],
+            sources=[]
+            if job["verify"] and parts["passages"]:
+                if receipt.get("trust")!="origin_tls" or receipt["url"]!=url or receipt["redirects"]!=0:
+                    raise PermissionError()
+                sources.append(dict(url=url,body_sha256=receipt["digest"],observed_at=receipt["observed_at"],
+                                    excerpt_sha256=[p["sha256"] for p in parts["passages"]]))
+            return dict(status="explicit_url_observed",trust=receipt["trust"],sources=sources,
                         pages=[dict(url=url,passages=parts["passages"],receipt=receipt)])
         finally:
             try:
@@ -129,8 +135,8 @@ class ResearchDesk:
         action = payload.get("action")
         if action == "prepare" and set(payload)=={"action","query"}:
             return self.prepare(owner, payload["query"])
-        if action == "prepare_url" and set(payload)=={"action","url","term"}:
-            return self.prepare_url(owner,payload["url"],payload["term"])
+        if action in ("prepare_url","prepare_origin") and set(payload)=={"action","url","term"}:
+            return self.prepare_url(owner,payload["url"],payload["term"],verify=action=="prepare_origin")
         fields = {"direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
                   "office":{"nonce","application"}, "save":{"nonce","application"}}
         if not isinstance(action,str) or action not in fields or set(payload) != {"action","id"} | fields[action]:
@@ -144,7 +150,7 @@ class ResearchDesk:
                 raise PermissionError()
             if action in ("office", "save"):
                 app = payload["application"]
-                if job["state"] != "office" or app not in ("Word","Excel"):
+                if job["state"] != "office" or app not in (("Word","Excel") if action=="office" else ("Excel","PowerPoint")):
                     raise PermissionError()
                 expected = job["nonce"] if action == "office" else job["copies"].get(app)
                 if not expected or payload["nonce"] != expected:

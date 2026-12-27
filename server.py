@@ -55,7 +55,11 @@ from workbench import Workbench, StepFailure
 from planner_route import route as planner_policy, TokenLimit, StepRouter
 from research_desk import ResearchDesk
 from office_preview import PreviewUnavailable
-research_desk = ResearchDesk(os.getenv("EVA_OFFICE_COPY_DIR"))
+# 正式工作台只向预置目录保存经单独确认的新副本。
+copy_dir = os.getenv("EVA_OFFICE_COPY_DIR")
+if copy_dir is None and "EVA_DB" not in os.environ and (ROOT/"state"/"exports").is_dir():
+    copy_dir = ROOT/"state"/"exports"
+research_desk = ResearchDesk(copy_dir)
 workbench = Workbench(copies=research_desk)
 # 只有可信本机选择器已注册时才开放桌面预览。
 native_previews = None
