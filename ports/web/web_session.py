@@ -76,6 +76,20 @@ class WebTools:
         with self._lock:
             if self._sessions.get(key) is not j or j['end']<=time.monotonic():raise PermissionError("cancelled_or_expired")
             return result
+    def extend_query(self,owner,key,query):
+        """仅可信宿主在第二轮新词明确确认后调用，不发网络。"""
+        j,g=self._begin(owner,key)
+        try:
+            g()
+            approved=j["ticket"]["queries"]
+            if (type(query) is not str or not 2<=len(query)<=100 or query!=" ".join(query.split())
+                    or "://" in query or len(approved)!=1 or set(approved)!=j["queries"] or query in approved):
+                raise PermissionError("followup_query_scope")
+            approved.append(query)
+            return self._finish(owner,key,j,g,dict(approved=True))
+        finally:
+            with self._lock:j["busy"]=False
+
     def search(self,owner,key,query):
         j,g=self._begin(owner,key)
         try:

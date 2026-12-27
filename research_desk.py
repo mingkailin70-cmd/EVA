@@ -296,7 +296,7 @@ class ResearchDesk:
             return self.prepare(owner, payload["query"])
         if action in ("prepare_url","prepare_origin") and set(payload)=={"action","url","term"}:
             return self.prepare_url(owner,payload["url"],payload["term"],verify=action=="prepare_origin")
-        fields = {"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
+        fields = {"followup_prepare":{"query"},"followup":{"nonce"},"baidu":{"nonce"}, "direct_read":{"nonce"}, "search":{"query"}, "select":{"ids","term"}, "read":{"nonce"}, "cancel":set(),
                   "office":{"nonce","application"}, "save":{"nonce","application"}}
         if action=="select" and "visual" in payload:
             if type(payload["visual"]) is not bool:raise ValueError()
@@ -323,6 +323,9 @@ class ResearchDesk:
                 del self.jobs[key]
                 c=self.compares.get(job.get("compare_key"))
                 if c and c["pending"]==key:c["pending"]=None
+            elif action=="followup_prepare" and job["state"] in ("select","baidu"):
+                if len(job["scope"].queries)!=1:raise PermissionError()
+                job["state"]="running"
             elif job["state"] != action:
                 raise PermissionError()
             else:
@@ -349,19 +352,35 @@ class ResearchDesk:
             return office_preview.check_draft(payload["application"], job["draft"], before_open)
         try:
             query = job["ticket"]["queries"][0]
-            if action == "search":
-                if payload["query"] != query:
-                    raise PermissionError()
-                scope = GeneralBingSession(owner,owner,key,job["current"],job["tool"],job["ticket"])
-                job.update(scope=scope, until=scope.deadline)
-                found = execute(scope.discovery(),"web.general.search.1")["web.general.discovery"]
-                hits = [{k:h[k] for k in ("id","url","title","eligible","publisher")} for h in found["hits"]]
-                result = dict(hits=hits, sources=[])
+            if action == "followup_prepare":
+                scope=job["scope"]
+                proposal=scope.prepare_followup(owner,payload["query"])
+                job["followup"]=proposal
+                result=dict(nonce=proposal.nonce,query=proposal.query,engine="Bing")
+            elif action in ("search","followup"):
+                if action=="search":
+                    if payload["query"]!=query:raise PermissionError()
+                    scope=GeneralBingSession(owner,owner,key,job["current"],job["tool"],job["ticket"])
+                    job.update(scope=scope,until=scope.deadline)
+                    found=execute(scope.discovery(),"web.general.search.1")["web.general.discovery"]
+                else:
+                    scope=job["scope"]
+                    if payload["nonce"]!=job["followup"].nonce:raise PermissionError()
+                    found=execute(scope.confirm_followup(owner,job["followup"]),"web.general.search.2")["web.general.discovery"]
+                # 重复URL只展示一次，保留首次命中及每轮观察，不增正文权限。
+                hits=[]
+                for h in found["hits"]:
+                    item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256")}
+                    item["seen_queries"]=[q for q,rows in found["parsed_candidates_by_query"].items()
+                                          if any(row["url"]==h["url"] for row in rows)]
+                    hits.append(item)
+                result=dict(hits=hits,sources=[],rounds=len(scope.queries),
+                            queries=list(scope.queries),search_receipts=found["search_receipts"])
                 if not any(h["eligible"] for h in hits):
-                    proposal = baidu_fallback.prepare(scope,owner,query)
-                    job["baidu_proposal"] = proposal
-                    job["baidu_nonce"] = secrets.token_urlsafe(24)
-                    result["fallback"] = dict(engine=proposal.engine,query=proposal.query,nonce=job["baidu_nonce"])
+                    proposal=baidu_fallback.prepare(scope,owner,scope.queries[-1])
+                    job["baidu_proposal"]=proposal
+                    job["baidu_nonce"]=secrets.token_urlsafe(24)
+                    result["fallback"]=dict(engine=proposal.engine,query=proposal.query,nonce=job["baidu_nonce"])
             elif action == "baidu":
                 scope = job["scope"]
                 if payload["nonce"] != job["baidu_nonce"]:
@@ -413,7 +432,9 @@ class ResearchDesk:
                 elif action == "baidu":
                     del self.jobs[key]
                 else:
-                    job["state"] = ("baidu" if result.get("fallback") else "select") if action=="search" else "read"
+                    if action in ("search","followup"):job["state"]="baidu" if result.get("fallback") else "select"
+                    elif action=="followup_prepare":job["state"]="followup"
+                    else:job["state"]="read"
             if action == "baidu":
                 scope.cancel()
             return result

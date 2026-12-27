@@ -354,7 +354,8 @@ for(const app of ['Word','Excel']){
   const query=$('desk-query'), status=$('desk-status'), out=$('desk-output');
   const next=$('desk-next'), cancel=$('desk-cancel'), term=$('desk-term'), terms=$('desk-terms');
   const send=body=>post('/api/agent/research-desk',body);
-  let id, nonce, version=0, action='prepare';
+  let id, nonce, version=0, action='prepare', lastQuery='';
+  const more=$('desk-more'),moreQuery=$('desk-more-query'),morePreview=$('desk-more-preview');
   let discardDraft=null;
   function revokeDraft(){
     if(discardDraft)discardDraft();
@@ -405,7 +406,8 @@ for(const app of ['Word','Excel']){
     action='prepare';
     query.disabled=next.disabled=false;
     next.textContent='预览搜索词';
-    terms.hidden=cancel.hidden=true;
+    terms.hidden=cancel.hidden=more.hidden=true;
+    moreQuery.value='';morePreview.disabled=false;lastQuery='';
     term.value='';
     $('desk-visual').checked=false;
   }
@@ -413,6 +415,21 @@ for(const app of ['Word','Excel']){
     const old=id;
     reset('本页已取消。已发出的请求无法撤回。');
     if(old) send({id:old,action:'cancel'}).catch(()=>{});
+  };
+  morePreview.onclick=async()=>{
+    if(!id||!['select','baidu'].includes(action))return;
+    const q=moreQuery.value.trim().replace(/\s+/g,' ');
+    if(q.length<2||q===lastQuery||q.includes('://')){status.textContent='请手动输入不同的公开检索词。';return;}
+    const stamp=version;next.disabled=morePreview.disabled=true;
+    try{
+      const r=await send({id,action:'followup_prepare',query:q});
+      if(stamp!==version)return;
+      if(r.error)return reset(r.error);
+      if(r.query!==q||r.engine!=='Bing'){send({id,action:'cancel'}).catch(()=>{});return reset('第二轮范围未核实。');}
+      nonce=r.nonce;action='followup';
+      status.textContent='第一轮发现保留。仅在再次确认后向 Bing 发送公开词「'+r.query+'」。';
+      next.textContent='确认第二轮搜索';next.disabled=false;more.hidden=terms.hidden=true;
+    }catch{if(stamp===version)reset('第二轮未核实，不会自动重试。');}
   };
   next.onclick=async()=>{
     const stamp=version;
@@ -433,7 +450,7 @@ for(const app of ['Word','Excel']){
       body.term=term.value.trim();
       if($('desk-visual').checked)body.visual=true;
     }else body.nonce=nonce;
-    next.disabled=query.disabled=true;
+    next.disabled=query.disabled=true;more.hidden=true;
     status.textContent=action==='search'?'正在检索…':action==='read'?'正在读取已选原页…':'正在核对范围…';
     try{
       const r=await send(body);
@@ -450,7 +467,10 @@ for(const app of ['Word','Excel']){
         put(readers,'p',r.readers.join('、'));
         put(readers,'p','搜索后仍需选择具体原页并确认。其他站点只展示链接，域名不同也可能来自同一发布方。');
         next.textContent='确认搜索';action='search';
-      }else if(action==='search'){
+      }else if(action==='search'||action==='followup'){
+        lastQuery=r.queries[r.queries.length-1];
+        for(const q of r.queries)put(out,'p','已观察查询：'+q+' / 搜索响应 SHA-256 '+r.search_receipts[q].digest+'（未核代理）');
+        more.hidden=r.rounds>=2;morePreview.disabled=false;
         for(const hit of r.hits){
           const label=put(out,'label','');
           if(hit.eligible){
@@ -459,9 +479,10 @@ for(const app of ['Word','Excel']){
           }
           put(label,'span',hit.title+(hit.eligible?'':' · 仅发现'));
           put(label,'small',hit.url);
+          put(label,'small','首次命中：'+hit.query+'；观察轮次：'+hit.seen_queries.join(' / '));
         }
         if(!r.hits.some(h=>h.eligible)){
-          if(!r.fallback || r.fallback.query!==query.value || r.fallback.engine!=='百度'){
+          if(!r.fallback || r.fallback.query!==lastQuery || r.fallback.engine!=='百度'){
             send({id,action:'cancel'}).catch(()=>{});
             return reset('没有可读取的匹配页，未生成引用。',true);
           }
@@ -479,7 +500,7 @@ for(const app of ['Word','Excel']){
         for(const hit of r.hits){
           put(out,'p',hit.title+' · 仅发现');
           put(out,'small',hit.url);
-          if(hit.separately_readable)offerVerification(out,hit.url,query.value.length<=60?query.value:'');
+          if(hit.separately_readable)offerVerification(out,hit.url,lastQuery.length<=60?lastQuery:'');
         }
         return reset(r.hits.length?'百度补检完成，仅发现；正文另行确认，未生成引用。':'百度没有合格结果，未生成引用。',true);
       }else if(action==='select'){

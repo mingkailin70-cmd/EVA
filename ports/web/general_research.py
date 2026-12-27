@@ -37,6 +37,11 @@ class SourceProposal:
     terms:tuple
     topic:str
     visual:bool=False
+@dataclass(eq=False,frozen=True)
+class FollowupProposal:
+    nonce:str
+    query:str
+
 class NamesStage:
     """Thin outer host view of actual existing ToolRun, no model raw arguments/results."""
     def __init__(self,session,steps,kind):
@@ -119,6 +124,31 @@ class GeneralBingSession:
             deps=() if i==1 else (f"web.general.search.{i-1}",)
             steps[f"web.general.search.{i}"]=(deps,lambda *_,q=q:self._search(q))
         stage=NamesStage(self,steps,'discovery');self.stages.append(stage);return stage
+    def prepare_followup(self,owner,query):
+        self.guard()
+        q=clean_queries([query])[0]
+        with self.lock:
+            if (owner!=self.owner or len(self.queries)!=1 or q in self.queries
+                    or set(self.searches)!=set(self.queries) or self.proposal is not None
+                    or getattr(self,"_followup",None) is not None or getattr(self,"_baidu_attempted",False)):
+                raise PermissionError("followup_unavailable")
+            self._followup=FollowupProposal(secrets.token_urlsafe(16),q)
+            return self._followup
+
+    def confirm_followup(self,owner,proposal):
+        self.guard()
+        with self.lock:
+            if (owner!=self.owner or type(proposal) is not FollowupProposal or proposal is not getattr(self,"_followup",None) or len(self.queries)!=1
+                    or self.proposal is not None or getattr(self,"_baidu_attempted",False)):
+                raise PermissionError("followup_confirmation")
+            self.tool.extend_query(owner,self.key,proposal.query)
+            self.queries=self.queries+(proposal.query,)
+            # 旧百度预览未确认，由明确第二轮替代，旧票据不再可用。
+            self._baidu_proposal=None
+            stage=NamesStage(self,{"web.general.search.2":((),lambda *args:self._search(proposal.query))},'discovery')
+            self.stages.append(stage)
+            return stage
+
     def host_discovery(self):
         self.guard()
         if set(self.searches)!=set(self.queries):raise PermissionError("discovery_incomplete")
