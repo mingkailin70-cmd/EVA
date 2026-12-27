@@ -75,6 +75,8 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
             data=r.json();assert data['candidate_pairs']==[[a,b]] and not data['claim_proven'] and not data['publisher_independence_verified']
             expect(state).to_contain_text('候选来源对 1')
             expect(page.locator('#compare-output')).to_contain_text('SHA-256')
+            expect(page.locator('#compare-output blockquote')).to_have_count(2)
+            expect(page.locator('#compare-output blockquote').first).to_contain_text('Python matching')
             assert len(calls)==2
             # Compare cancel clears pending ticket, no request.
             r=prepare('https://www.w3.org/new')

@@ -842,8 +842,12 @@ function offerVerification(box,link,word){
       for(const o of r.observations){
         put(compareOut,'p',o.publisher+' · '+o.url+' · '+o.trust);
         put(compareOut,'small','正文 SHA-256 '+o.body_sha256+' · '+o.observed_at);
-        for(const digest of o.excerpt_sha256)put(compareOut,'small','摘录 SHA-256 '+digest);
+        for(const [i,text] of o.excerpts.entries()){
+          put(compareOut,'blockquote',text);
+          put(compareOut,'small','摘录 SHA-256 '+o.excerpt_sha256[i]);
+        }
       }
+      for(const pair of r.overlapping_pairs)put(compareOut,'p','正文、摘录或命中句重复，已排除该对：'+pair.join(' / '));
       for(const pair of r.candidate_pairs)put(compareOut,'p','候选对：'+pair.join(' / '));
     }catch{if(comparison===c)compareState.textContent='比较结果未核实。';}
     finally{compareReview.disabled=false;}

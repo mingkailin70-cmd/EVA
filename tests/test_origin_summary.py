@@ -72,3 +72,20 @@ class OriginSummaryTests(TestCase):
         with self.assertRaises(PermissionError): self.compare([(replace(a[0],task="other"),a[1])])
         calls = iter([True,True,False])
         with self.assertRaises(PermissionError): self.compare([a], lambda *_: next(calls))
+
+    def test_reprinted_sentence_with_different_context(self):
+        a = self.record("https://docs.python.org/a","a","Intro. Python 3.14 supports this feature. More.")
+        b = self.record("https://developer.mozilla.org/b","b","Other. PYTHON  3.14 supports this feature.")
+        result = self.compare([a,b])
+        self.assertEqual(result["candidate_pairs"], [])
+        self.assertEqual(len(result["overlapping_pairs"]),1)
+        self.assertEqual(result["observations"][0]["excerpts"],[a[1]["pages"][0]["passages"][0]["text"]])
+
+    def test_negative_not_equivalent_and_proxy_excluded(self):
+        a = self.record("https://docs.python.org/a","a","Python 支持该功能。")
+        b = self.record("https://developer.mozilla.org/b","b","Python 不支持该功能。")
+        result = self.compare([a,b])
+        self.assertEqual(result["overlapping_pairs"],[])
+        self.assertFalse(result["claim_proven"])
+        c = self.record("https://docs.python.org/a","c","Python proxy only",verify=False)
+        self.assertEqual(self.compare([c])["observations"][0]["excerpts"],[])

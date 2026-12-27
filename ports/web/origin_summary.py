@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 import ipaddress
+import re
+import unicodedata
 
 import public_web as web
 import source_receipt as provenance
@@ -34,6 +36,16 @@ def _origin_valid(receipt, url):
                 and all(ip.is_global and not ip.is_multicast for ip in peers))
     except (ValueError, TypeError, KeyError):
         return False
+
+
+def _matched_sentences(excerpts, term):
+    # 只比较包含检索词的句子。保留数字、单位、否定词和标点，不推断语义。
+    def normalize(text):
+        return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+    keyword = normalize(term)
+    return {normalize(sentence) for text in excerpts
+            for sentence in re.split(r"[。！？!?]|\.(?=\s|$)", text)
+            if keyword in normalize(sentence)}
 
 
 def summarize(owner, session, task, term, records, current):
@@ -87,14 +99,25 @@ def summarize(owner, session, task, term, records, current):
                       excerpt_sha256=hashes)
         if result["sources"] != ([source] if origin and hashes else []):
             raise ValueError("source_summary_binding")
-        observed.append(dict(source, publisher=publisher, trust=receipt["trust"]))
+        observed.append(dict(source, publisher=publisher, trust=receipt["trust"],
+                             excerpts=[p["text"] for p in passages] if origin else []))
     # 同发布方或同正文/相同摘录，不能作不同来源计数。
     matches = [o for o in observed if o["trust"] == "origin_tls" and o["excerpt_sha256"]]
-    pairs = [(a["url"], b["url"]) for i, a in enumerate(matches) for b in matches[i+1:]
-             if a["publisher"] != b["publisher"] and a["body_sha256"] != b["body_sha256"]
-             and not set(a["excerpt_sha256"]) & set(b["excerpt_sha256"])]
+    sentences = {o["url"]: _matched_sentences(o["excerpts"], term) for o in matches}
+    pairs, overlaps = [], []
+    for i, a in enumerate(matches):
+        for b in matches[i+1:]:
+            if a["publisher"] == b["publisher"]:
+                continue
+            pair = (a["url"], b["url"])
+            if (a["body_sha256"] == b["body_sha256"]
+                    or set(a["excerpt_sha256"]) & set(b["excerpt_sha256"])
+                    or sentences[pair[0]] & sentences[pair[1]]):
+                overlaps.append(pair)
+            else:
+                pairs.append(pair)
     guard()
     return dict(status="distinct_publisher_origin_observations" if pairs else "insufficient_origin_observations",
-                term=term, observations=observed, candidate_pairs=pairs,
+                term=term, observations=observed, candidate_pairs=pairs, overlapping_pairs=overlaps,
                 matching_origin_publisher_count=len({o["publisher"] for o in matches}),
                 publisher_independence_verified=False, semantic_agreement_evaluated=False, claim_proven=False)
