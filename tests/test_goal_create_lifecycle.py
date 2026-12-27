@@ -1,7 +1,7 @@
 """Goal creation preview authorization: isolated SQLite, no model or notices."""
 import sqlite3
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from unittest.mock import patch
 import goals_local
 import life

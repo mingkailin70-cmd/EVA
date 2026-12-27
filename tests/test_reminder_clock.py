@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import datetime,timedelta
+from datetime import timedelta
 from unittest import TestCase
 from unittest.mock import patch
 import subprocess
@@ -25,7 +25,7 @@ class ReminderClock(TestCase):
 
     def test_absolute_due_not_lexical(self):
         past=self.add('2026-12-26T09:00:00+08:00')
-        future=self.add('2026-12-26T00:05:00-08:00')
+        self.add('2026-12-26T00:05:00-08:00')
         reminders.collect(self.connect,self.now)
         self.assertEqual(self.f.query('SELECT entry_id FROM reminder_inbox'),[(past,)])
         self.assertTrue(desktop_alert.claim(self.connect,self.now))
@@ -34,7 +34,7 @@ class ReminderClock(TestCase):
 
     def test_already_collected_future_not_claimed(self):
         past=self.add('2026-12-26T09:00:00+08:00')
-        future=self.add('2026-12-26T00:05:00-08:00')
+        self.add('2026-12-26T00:05:00-08:00')
         self.f.write('INSERT INTO reminder_inbox(entry_id,due) SELECT id,due FROM entries')
         self.assertEqual([r['id'] for r in reminders.pending(self.connect,self.now)],[past])
         self.assertTrue(desktop_alert.claim(self.connect,self.now))
@@ -189,7 +189,7 @@ class ReminderClock(TestCase):
         self.assertEqual(desktop_alert.claim_receipts(self.connect,self.now),[])
 
     def test_mixed_receipt_failure_keeps_inbox_and_no_retry(self):
-        task=self.add(self.now.astimezone(life.UTC).isoformat())
+        self.add(self.now.astimezone(life.UTC).isoformat())
         self.recurring()
         reminders.collect(self.connect,self.now)
         life.collect(self.connect,self.now)

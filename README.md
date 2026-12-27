@@ -1,8 +1,8 @@
 # EVA
 
-正式版本 V1.16-local
+当前发布 **V1.16.11**，健康接口沿用 `1.16-local`。见[最近五版与验收范围](V116-PLAN.md)。
 
-用 python -B verify_baseline.py 目录路径 核对 90 个产品文件。运行测试用 python -B -m unittest discover -s tests。
+用 python -B verify_baseline.py 目录路径 按最新发布清单核对产品文件。运行测试用 python -B -m unittest discover -s tests。
 
 ### V1.16 的操作范围
 
@@ -46,9 +46,9 @@ vision_local.page_reader 供受信宿主调用，须由宿主先完成授权与�
 | tool_policy.py、workspace_loop.py、agent_loop.py | 工具权限、组合查询、日程确认 |
 | session_memory.py、profile_local.py、memory_review.py、semantic_local.py | 个人画像、记忆确认与检索 |
 | plan.py、weekly_review.py、goals_local.py | 排期计算、下周复习、目标及进度 |
-| proposal_adapter.py | 校验外部计划快照，生成只读差异 |
+| qa/proposal_adapter.py | 校验外部计划快照，生成只读差异 |
 | life.py、reminders.py、desktop_alert.py | 周期规则、提醒收件箱和桌面提示 |
-| web/、tests/、experiments/search/ | 工作台、单元测试、隔离联网实验 |
+| web/、tests/、qa/ | 工作台、单元测试、独立验收脚本 |
 
 ## 网页截图识别（开发接口）
 
@@ -61,12 +61,11 @@ vision_local.read_screen 供本机宿主在已有生成队列内调用，输入�
 ## 组合工具与记忆
 
 - 输入「助理：列出明天的待办并检查同一时段冲突」。本地模型根据可用工具、已完成步骤及观察摘要继续规划。宿主绑定会话和日期，最多 7 轮，25 秒后不接收迟到结果。取消会丢弃结果，已提交给推理引擎的请求可能仍需自然结束。
-- 基础目录共 14 项，其中 4 项用于跨工具任务。组合入口支持日期、待办、冲突、目标进度、简报、行动建议、会话便笺、个人目标和长期记忆的只读查询。改期预览只在独立待办流程开放，需要用户确认才能提交。工具结果按实际读取内容分块展示。未接入任意桌面操作或自动网页检索。
+- 组合入口支持日期、待办、冲突、目标进度、简报、行动建议、会话便笺、个人目标和长期记忆的只读查询。改期预览只在独立待办流程开放，需要用户确认才能提交。工具结果按实际读取内容分块展示。未接入任意桌面操作或自动网页检索。
 - 临时记忆替换、清空、到期时隔离先前模型上下文。长期记忆经明确保存或确认，按会话授权检索，撤销授权或修改记忆后隔离旧上下文。历史聊天仍可查看。使用「助理：查看我的长期记忆中的饮食偏好」查询相关资料。
 - 「临时记住：…」「查看临时记忆」「清空临时记忆」。每会话一条，8 小时后失效。
 - EVA_CONTEXT 可选 16384、32768、65536，默认 32768。扩大窗口需要额外资源。
-- verify_local.py 在合成库运行，需 Playwright、Edge、tokenizers 及下述 BGE 资源。不会启动 Qwen。
-- experiments/search 为独立研究代码，未接正式服务。测试中使用固定数据。不要直接运行 route_live.py，除非同意通过系统代理向 GitHub 和 Stack Exchange 发送示例公开查询。显式运行需加 --allow-public-fixtures。它不验证最终公网 IP，不生成已核引用。
+- python -B -m qa.verify_local 在合成库运行，需 Playwright、Edge、tokenizers 及下述 BGE 资源。不会启动 Qwen。
 
 ## 快速体验
 
@@ -83,7 +82,7 @@ python -B -X utf8 server.py
 - 在项目目录执行 `python -m venv runtime/eva`，使用该环境的 Python 安装 `tokenizers==0.23.3`。
 - 本机推理需要 `runtime/PolyStrata/strata-poly.exe` 和配套依赖，在 `models/IQ4_XS/` 准备同版本的两片 GGUF 及 tokenizer.json。引擎应支持 engine.py 使用的管道协议。
 - 可选语义匹配需要 `runtime/memory-deps/` 下的 numpy 和 onnxruntime，以及 `models/bge-small-zh-v1.5/` 下与 semantic_local.py 校验值一致的模型和分词器。
-- 基础测试可执行 `python -B -m unittest discover -v`。联网实验离线测试执行 `python -B -m unittest discover -s experiments/search`。请勿提交 state 目录或本地测试产物。
+- 基础测试可执行 `python -B -m unittest discover -v`。独立验收从仓库根目录用 python -B -m qa.模块名 启动。请勿提交 state 目录或本地测试产物。
 
 ## 使用说明
 
@@ -98,7 +97,7 @@ python -B -X utf8 server.py
 - 提醒：2027-01-01 08:00 新年计划
 - 今天有什么待办
 
-按北京时间后台入箱，打开网页可查看。记忆按会话授权读取。没有云端回退、手机推送或联网搜索。网页仅监听本机，个人记录位于 state/eva.sqlite3。不要公开 state 目录。
+按北京时间后台入箱，打开网页可查看。记忆按会话授权读取。本地提醒不需要联网，不提供手机推送。联网检索请在 Agent 页单独确认。网页仅监听本机，个人记录位于 state/eva.sqlite3。不要公开 state 目录。
 
 
 ### 目标计划
@@ -139,13 +138,13 @@ python -B -X utf8 server.py
 
 先关闭 EVA，再运行 `runtime\eva\Scripts\python.exe -X utf8 launch.py --background-only`。后台先提供待办、提醒和记忆，不加载 Qwen4；第一次模型问答会等同一个 Qwen4 启动，空闲十分钟后释放模型。常规启动脚本仍保留原有预热模式。没有注册任何开机任务。
 
-### V1.15 工具执行与授权
+### 工具执行与授权
 
 工作区组合查询和版本工作流共用 tool_run.ToolRun。宿主提供本轮允许的工具与绑定函数，先验证依赖和整批名称，再执行。规划错误最多修正一次，已完成调用不自动重放。此实现没有开放网页、项目文件或桌面写入权限。
 
 测试入口示例为“助理：查看本机配置和明天的待办与冲突”。仅以明确的本机硬件查询起句时提供硬件工具。原始设备字段不进入下一轮规划摘要。
 
-### V1.15 自然语言组合任务
+### 自然语言组合任务
 
 在 /agent 输入需求，例如“对照本机配置，预览周末测试 PolyStrata 的提醒，再结合日程与目标给出下一步建议”。本机模型选择目标，工作台展示完整调用范围，确认后执行。只选日程和目标时不访问网络。当前支持七个步骤，涵盖发布查询、硬件、版本比较、周末预览、日程、目标和综合建议。
 

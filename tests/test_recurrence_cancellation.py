@@ -44,7 +44,7 @@ class RecurrenceCancellation(unittest.TestCase):
         life.collect(self.connect,self.now)
         old=reminders.pending(self.connect)[0]
         self.assertTrue(self.cancel(stale))
-        active=self.rule(created=self.now+timedelta(minutes=1))
+        self.rule(created=self.now+timedelta(minutes=1))
         self.now+=timedelta(days=1)
         life.collect(self.connect,self.now)
         life.collect(self.connect,self.now)

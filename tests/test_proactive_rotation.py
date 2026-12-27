@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import sqlite3
 import subprocess
 import sys
@@ -152,7 +152,7 @@ with connect() as db: print(json.dumps(proactive.view(db,now)))
         self.assertTrue(self.ack(fresh));self.assertIsNone(self.conflict())
 
     def test_legacy_task_receipt_migrates_behind_periodic_conflict(self):
-        ids=self.insert('10:00','10:00')
+        self.insert('10:00','10:00')
         self.old_receipt('2026-12-26 02:00')
         self.rule('synthetic period one','09:00',cadence=str(self.now.weekday()))
         self.rule('synthetic period two','09:00',cadence=str(self.now.weekday()))

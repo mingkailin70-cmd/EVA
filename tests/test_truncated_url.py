@@ -1,6 +1,5 @@
 from unittest import TestCase
 from unittest.mock import patch
-from urllib.parse import urlsplit
 import public_web as web
 from research_desk import ResearchDesk
 from ports.web.web_session import WebTools

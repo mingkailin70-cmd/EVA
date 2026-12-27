@@ -7,7 +7,6 @@ from unittest.mock import patch
 import index_jobs as ij
 from goal_host import GoalHost, Denied
 from local_projects import LocalProjects
-from project_files import PinnedFiles
 import project_port as pp
 
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -161,7 +160,6 @@ class IndexReceiptTests(unittest.TestCase):
     def test_failure_with_changed_source_clears_staged_receipt(self):
         self.alter()
         j,_=self.jobs.start("alice",self.key)
-        original=self.store.commit_refresh
         def fail(*a,**k):raise ij.Refused("source_changed_refresh_required")
         with patch.object(self.store,"commit_refresh",fail):
             self.jobs.run(j)

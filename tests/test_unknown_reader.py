@@ -113,7 +113,7 @@ class UnknownTests(TestCase):
             self.assertEqual(receipt["peer"],"8.8.8.8")
             tcp.connect.assert_called_once_with(("8.8.8.8",443))
             ctx.wrap_socket.assert_called_once_with(tcp,server_hostname=host)
-            dns.assert_called_once_with(host,(123,),unittest_guard:=dns.call_args.args[2],explicit_host=host)
+            dns.assert_called_once_with(host,(123,),dns.call_args.args[2],explicit_host=host)
             r.status=302
             with self.assertRaises(OSError):reader._read(self.url,(123,),lambda:None,explicit_host=host)
             r.status=200;r.getheader.side_effect=lambda name,default:"attachment" if name=="Content-Disposition" else default

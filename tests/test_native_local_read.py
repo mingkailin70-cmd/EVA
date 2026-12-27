@@ -1,5 +1,5 @@
 
-import unittest,json,time
+import unittest,json
 from contextlib import contextmanager
 from unittest.mock import patch,Mock
 from ports.desktop import native_picker as p

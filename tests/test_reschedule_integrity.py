@@ -1,9 +1,6 @@
-from contextlib import closing
 from datetime import datetime,timedelta,timezone
 from unittest import TestCase
 
-import life
-import reschedule
 from tests import test_move_lifecycle
 
 

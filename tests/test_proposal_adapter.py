@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from proposal_adapter import build_review
+from qa.proposal_adapter import build_review
 
 def demo_input():
     def s(day,a,b):

@@ -1,5 +1,5 @@
 """Synthetic legal OOXML XLSX package, actual NTFS/SQLite/GoalHost regression."""
-import hashlib,io,json,sqlite3,tempfile,unittest,zipfile
+import io,json,sqlite3,tempfile,unittest,zipfile
 from pathlib import Path
 from contextlib import closing
 from unittest.mock import patch
@@ -8,7 +8,7 @@ import project_xlsx as x
 import project_documents as docs
 import project_port as pp
 from local_projects import LocalProjects
-from project_files import Refused,PinnedFiles
+from project_files import Refused
 from goal_host import GoalHost,Denied
 from agent_loop import AgentLoop
 from tests.test_project_kb_cross_doc import digest

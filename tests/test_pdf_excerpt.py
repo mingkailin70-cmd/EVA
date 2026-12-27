@@ -1,5 +1,4 @@
 from contextlib import closing
-from hashlib import sha256
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import unittest,zipfile

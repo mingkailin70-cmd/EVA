@@ -1,8 +1,7 @@
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import timedelta
 from unittest import TestCase
 
-import life
 import proactive
 import profile_local
 import memory_origin

@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import session_memory as memory
 

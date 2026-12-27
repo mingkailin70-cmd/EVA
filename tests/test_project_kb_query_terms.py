@@ -1,5 +1,5 @@
 """Explicit keyword grammar and real consent-bound KB sources, no model."""
-import hashlib,json,sqlite3,tempfile,unittest
+import json,sqlite3,tempfile,unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch

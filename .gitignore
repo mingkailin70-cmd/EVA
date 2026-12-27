@@ -23,6 +23,6 @@ runtime/
 .idea/
 
 local-result.json
-edge-check.json
-route-live.json
 /ports/desktop/DesktopBridge.exe
+
+.ruff_cache/

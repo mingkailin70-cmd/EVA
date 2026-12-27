@@ -1,6 +1,5 @@
 import unittest
 from unittest.mock import patch
-from pathlib import Path
 from ports.desktop import selected_host as s
 from ports.desktop.native_handoff import NativePreviewHandoff
 from tests.test_selected_desktop_host import Port, fixture_pin_path

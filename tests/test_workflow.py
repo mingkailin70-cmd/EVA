@@ -1,4 +1,3 @@
-import sqlite3
 import unittest
 import tempfile
 from pathlib import Path

@@ -1,7 +1,6 @@
 """Content-version count and exact links over real authorized project sources."""
 import hashlib
 import json
-from pathlib import Path
 import unittest
 
 from tests import test_project_kb_cross_doc as base
