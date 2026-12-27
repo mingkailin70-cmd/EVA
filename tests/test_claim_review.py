@@ -88,3 +88,13 @@ class ClaimReview(TestCase):
                 return json.dumps([["支持","A1"],["反对","B1"]])
             with self.assertRaises(PermissionError):
                 desk.compare_claim("alice",payload,infer)
+
+    def test_only_complete_json_wrapper_is_accepted(self):
+        summary=self.fixture.compare([self.a,self.b])
+        fence=chr(96)*3
+        answer=json.dumps([["支持","A1"],["反对","B1"]])
+        block=f"{fence}json\n{answer}\n{fence}"
+        self.assertEqual(compare(summary,0,self.claim,lambda *_:block)["verdict"],"conflict")
+        for unsafe in (block+" extra",block+block,block.replace("A1","B1")):
+            with self.assertRaises(ValueError):
+                compare(summary,0,self.claim,lambda *_:unsafe)
