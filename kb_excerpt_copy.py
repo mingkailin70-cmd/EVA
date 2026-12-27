@@ -8,7 +8,7 @@ import threading
 import time
 
 from goal_host import Denied
-from kb_excerpt_docx import render_excerpt_docx
+from kb_excerpt_docx import render_excerpt_docx, checklist_lines
 from project_files import Close, identity, open_checked
 from project_report import TempOutput
 from file_copy_port import read_pinned, staged
@@ -33,6 +33,8 @@ class ExcerptCopy:
                 raise Denied()
             self.host, self.owner, self.query = host, owner, binding.question
             self.items = deepcopy(review["items"])
+            self.method = review.get("method")
+            self.source_scope = binding.source_scope
             self.project = binding.project.store.open_selected(owner, ttl=60)
             if not self.project:
                 raise Denied()
@@ -73,7 +75,7 @@ class ExcerptCopy:
             raise Denied()
         p.guard(p.ticket)
 
-    def preview(self, owner, refs):
+    def preview(self, owner, refs, *, checklist=None):
         with self.lock:
             if self.state != "read" or owner != self.owner:
                 raise Denied()
@@ -83,12 +85,20 @@ class ExcerptCopy:
                     raise Denied()
                 with self.host.lock:
                     self.check()
-                actual = self.project.knowledge(self.project.ticket,self.query)["items"]
+                review = (self.project.knowledge(self.project.ticket,self.query,self.source_scope)
+                          if self.source_scope else self.project.knowledge(self.project.ticket,self.query))
+                actual = review["items"]
                 if actual != self.items:
                     raise Denied()
                 by_ref = {r["ref"]:r for r in actual}
                 if any(ref not in by_ref for ref in refs):
                     raise Denied()
+                # 清单只关联此次已完整匹配且位于不同文件的引用；标签不触发额外读取。
+                if checklist is not None:
+                    checklist_lines(checklist)
+                    if (self.method != "lexical_and" or review.get("method") != self.method
+                            or len({by_ref[ref]["file_id"] for ref in refs})<2):
+                        raise Denied()
                 self.sources = []
                 verified_pdf = None
                 for ref in refs:
@@ -96,20 +106,23 @@ class ExcerptCopy:
                     name = r["file"]
                     if name.lower().endswith((".txt",".md")):
                         loc = f'{r["file"]} 行 {r["number"]} 字符 {r["start"]}–{r["end"]}'
-                    elif name.lower().endswith(".docx") and r["locator"] == "paragraph":
+                    elif name.lower().endswith(".docx") and r["locator"] in ("paragraph","docx_table_cell_paragraph"):
                         pin = self.project.files.pin
                         instance, raw = read_pinned(pin.root,name)
                         if (instance != pin.sources[name]["instance"]
                                 or sha256(raw).hexdigest() != r["content_sha256"]):
                             raise Denied()
+                        table = r["locator"] == "docx_table_cell_paragraph"
+                        kind = f'docx_table_{r["table"]}_{r["row"]}_{r["cell"]}_{r["cellParagraph"]}' if table else "paragraph"
                         try:
-                            paragraphs = {n:t for kind,n,t in docx_segments(raw,literal_only=True)
-                                          if kind == "paragraph"}
+                            segments = docx_segments(raw,literal_only=True,literal_tables=True) if table else docx_segments(raw,literal_only=True)
+                            paragraphs = {n:t for k,n,t in segments if k == kind}
                         except ValueError:
                             raise Denied() from None
                         if paragraphs.get(r["number"],"")[r["start"]-1:r["end"]] != r["quote"]:
                             raise Denied()
-                        loc = f'{name} 段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
+                        loc = (f'{name} 表格 {r["table"]} XML行 {r["row"]} XML单元格 {r["cell"]} 格内段落 {r["cellParagraph"]} 正文全局'
+                               if table else f'{name} ')+f'段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
                     elif name.lower().endswith(".xlsx") and r["locator"] == "xlsx_cell":
                         pin = self.project.files.pin
                         grant = pin.xlsx_grant
@@ -134,9 +147,11 @@ class ExcerptCopy:
                         # Only the existing explicitly approved, visible slide may be excerpted.
                         pin = self.project.files.pin
                         grant = pin.pptx_grant
-                        if (not grant or grant["name"] != name or grant["sha256"] != r["content_sha256"]
-                                or r["locator"] != f"pptx_slide_{grant['slide']}_paragraph"):
-                            raise Denied()
+                        if not grant or grant["name"] != name or grant["sha256"] != r["content_sha256"]:raise Denied()
+                        table = r["locator"]=="pptx_table_cell_paragraph"
+                        if table and (not grant.get("tables") or r["slide"]!=grant["slide"]):raise Denied()
+                        if not table and r["locator"]!=f"pptx_slide_{grant['slide']}_paragraph":raise Denied()
+                        expected_kind=f'pptx_slide_{r["slide"]}_table_{r["table"]}_{r["row"]}_{r["cell"]}_paragraph' if table else r["locator"]
                         instance, raw = read_pinned(pin.root,name)
                         if (instance != pin.sources[name]["instance"]
                                 or sha256(raw).hexdigest() != grant["sha256"]):
@@ -146,11 +161,11 @@ class ExcerptCopy:
                         except ValueError:
                             raise Denied() from None
                         text = next((text for kind,n,text in segments
-                                     if kind==r["locator"] and n==r["number"]),None)
+                                     if kind==expected_kind and n==r["number"]),None)
                         if (text is None or not 1<=r["start"]<=r["end"]<=len(text)
                                 or text[r["start"]-1:r["end"]]!=r["quote"]):
                             raise Denied()
-                        loc = f'{name} 幻灯片 {grant["slide"]} 静态段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
+                        loc = (f'{name} 幻灯片 {grant["slide"]} XML表格 {r["table"]} 行 {r["row"]} 单元格 {r["cell"]} ' if table else f'{name} 幻灯片 {grant["slide"]} ')+f'静态段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
                     elif name.lower().endswith(".pdf") and r["locator"] == "pdf_ocr_line":
                         # Fresh sealed rendering/OCR: a cached observation alone is never an export witness.
                         pin = self.project.files.pin
@@ -186,7 +201,7 @@ class ExcerptCopy:
                     else:
                         raise Denied()
                     self.sources.append(dict(ref=ref,quote=r["quote"],locator=loc,content_sha256=r["content_sha256"]))
-                self.raw = render_excerpt_docx(self.sources)
+                self.raw = render_excerpt_docx(self.sources, checklist=checklist)
                 self.digest = sha256(self.raw).hexdigest()
                 self.name = "EVA-"+secrets.token_hex(12)+".docx"
                 self.nonce = secrets.token_urlsafe(24)
@@ -194,7 +209,7 @@ class ExcerptCopy:
                     self.check()
                     self.state = "preview"
                     return dict(token=self.nonce, sources=deepcopy(self.sources), filename=self.name,
-                                sha256=self.digest, writes=0)
+                                sha256=self.digest, writes=0, **({"checklist":deepcopy(checklist)} if checklist is not None else {}))
             except Exception:
                 self.cancel()
                 raise
@@ -266,8 +281,10 @@ class ExcerptRegistry:
     def request(self, owner, payload):
         action = payload["action"]
         fields = {"excerpt_preview":{"refs"}, "excerpt_confirm":{"token"}, "excerpt_cancel":set()}
-        if (action not in fields or set(payload)!={"action","session","offer"} | fields[action]
-                or type(payload["offer"]) is not str):
+        extra = {"checklist"} if action=="excerpt_preview" and "checklist" in payload else set()
+        if (action not in fields or set(payload)!={"action","session","offer"} | fields[action] | extra
+                or type(payload["offer"]) is not str
+                or (extra and type(payload["checklist"]) is not dict)):
             raise Denied()
         key = owner,payload["offer"]
         with self.lock:
@@ -281,7 +298,7 @@ class ExcerptRegistry:
                 job.cancel()
             return dict(state="cancelled",writes=0)
         if action=="excerpt_preview":
-            result=job.preview(owner,payload["refs"])
+            result=job.preview(owner,payload["refs"],checklist=payload.get("checklist"))
             # 页面已有原文。预览只补充本机目标和写票，绝不重复传递原文。
             result.pop("sources")
             return dict(result,directory=str(job.output.root),state="await_save")

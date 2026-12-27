@@ -44,13 +44,25 @@ def _paragraph(text):
         elif piece:parts.append('<w:t xml:space="preserve">'+escape(piece)+'</w:t>')
     return "<w:p><w:r>"+"".join(parts)+"</w:r></w:p>"
 
-def render_excerpt_docx(sources):
+def checklist_lines(checklist):
+    # 用户录入的核查事项不是检索结论，不能证明资料不存在。
+    if type(checklist) is not dict or set(checklist)!={"topic","pending"}:
+        raise ValueError("checklist_schema")
+    return ["资料核查主题（用户录入）："+_text(checklist["topic"],80),
+            "待补/待核项（用户录入，未核实）："+_text(checklist["pending"],160),
+            "下列原文为用户选择的并列资料，不证明该待核项不存在或来源独立。"]
+
+
+def render_excerpt_docx(sources, *, checklist=None):
     """已审定1–3条证据：quote/ref/content_sha256/locator。返回静态DOCX bytes。
     无路径参数，仅验证结构/字符/边界；不证明来源真实性或授权。
     """
     if type(sources) not in (list,tuple) or not 1<=len(sources)<=3:
         raise ValueError("excerpt_count_bound")
     lines=[TITLE];refs=set()
+    if checklist is not None:
+        if len(sources)<2:raise ValueError("checklist_count_bound")
+        lines.extend(checklist_lines(checklist))
     for item in sources:
         if type(item) is not dict or set(item)!={"quote","ref","content_sha256","locator"}:
             raise ValueError("excerpt_schema")

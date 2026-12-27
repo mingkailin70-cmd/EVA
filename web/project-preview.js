@@ -91,10 +91,13 @@ let pairRev=0;
 function clearPair(){
  pairRev++;
  $('pair-state').textContent='';
+ $('pair-options').replaceChildren();
+ $('pair-weekly-result').replaceChildren();
+ $('pair-today-result').replaceChildren();
  $('pair-confirm').hidden=true;
  $('pair-confirm').onclick=null;
 }
-for(const id of ['pair-a','pair-b','pair-details'])$(id).onchange=clearPair;
+for(const id of ['pair-a','pair-b','pair-details','pair-compare','pair-weekly','pair-today'])$(id).onchange=clearPair;
 addEventListener('eva.projectRegistryChanged',clearPair);
 addEventListener('storage',e=>{
  if(!e.key||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))clearPair();
@@ -111,12 +114,18 @@ $('pair-preview').onclick=async()=>{
    if(rev===pairRev&&session===owner())return data;
   }catch{if(rev===pairRev)state.textContent='授权、项目或日程已变化，请重新预览。'}
  }
- const details=$('pair-details').checked;
- const ticket=await send('pair_preview',{projects,details});
- if(!ticket||rev!==pairRev||ticket.details!==details)return;
+ const compare=$('pair-compare').checked,weekly=$('pair-weekly').checked,today=$('pair-today').checked,details=$('pair-details').checked||compare||weekly||today;
+ const ticket=await send('pair_preview',{projects,details,compare,weekly,today});
+ if(!ticket||rev!==pairRev||ticket.details!==details||ticket.compare!==compare||ticket.weekly!==weekly||ticket.today!==today)return;
  const label=ticket.names.map((name,i)=>name+' ['+projects[i]+']').join(' 与 ');
  state.textContent=label+'。60 秒内确认，只比较明确绑定且同一分钟的任务。';
  $('pair-confirm').textContent=details?'确认只读时间、名称和任务ID':'确认只读两项目的未完成任务时间';
+ if(compare){
+  state.textContent+='将比较首个明确的一对一未来冲突，计算改期时也会读取两个项目以外的个人待办与周期规则占用，不写计划。';
+  $('pair-confirm').textContent='确认只读两项目详情和个人日程占用';
+ }
+ if(weekly)state.textContent+='将按登记关联复盘两项目本周进度及下周待办，含目标和任务名称与ID，只读，不涉及外部日历。';
+ if(today)state.textContent+='将只读查看今日登记任务、当前完成状态、到期/未定事项及同分钟冲突；不涉及外部日历。';
  if(details)state.textContent+='。详情最多20个时间点、每侧每点10项，仅本机显示，不传模型。';
  $('pair-confirm').hidden=false;
  $('pair-confirm').onclick=async()=>{
@@ -134,8 +143,73 @@ $('pair-preview').onclick=async()=>{
    if(result.detailTimesOmitted)lines.push('另'+result.detailTimesOmitted+'个时间点仅显示数量');
   }
   state.textContent=label+' · '+(lines.join('；')||'未发现同分钟冲突');
+  if(compare)showAlternatives(result.alternatives,ticket.names);
+  if(weekly)showWeeklyPair(result.weekly,ticket.names);
+  if(today)showTodayPair(result.today,ticket.names);
  };
 };
+function showTodayPair(result,names){
+ const box=$('pair-today-result');box.replaceChildren();
+ const add=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;box.append(n);return n};
+ if(!result)return;
+ const clock=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
+ add('h3','今日双项目日程简报');
+ add('p','北京时间 '+result.date+' · 核对时刻 '+clock(result.captured)+'。按登记计划日期和当前完成状态，不代表实际执行时间或外部日历。');
+ for(const [i,p] of result.projects.entries()){
+  const c=p.counts;
+  add('h4',names[i]+' · 今日 '+c.today+' 项，已完 '+c.done+' 项，未完 '+c.pending+' 项');
+  add('p','今天已逾期 '+c.overdueToday+' 项；此前逾期转入 '+c.carryOver+' 项；未定时 '+c.undated+' 项。');
+  const labels={today:'今日计划',carry_over:'此前逾期',undated:'未定时'};
+  for(const task of p.items)add('p',labels[task.category]+' · '+(task.done?'当前已完':'当前未完')+' · 目标 #'+task.goalId+' / 任务 #'+task.id+' '+task.title+(task.titleTruncated?'…':'')+' · '+(task.due?clock(task.due):'未定时'));
+  if(p.unresolved.length)add('p','登记来源待核目标：'+p.unresolved.map(x=>'#'+x).join('、')+'，不计入统计。');
+  if(p.omitted)add('p','另有 '+p.omitted+' 项未展开，总数仍包含。');
+ }
+ add('h4','今日登记同分钟冲突 '+result.conflictTimeCount+' 处（仅未完成事项）');
+ for(const row of result.conflicts)add('p',clock(row.minute)+' · '+row.tasks.map((side,i)=>names[i]+' '+side.map(x=>'#'+x.id+' '+x.title+(x.titleTruncated?'…':'')).join('、')+(row.counts[i]>side.length?'（另 '+(row.counts[i]-side.length)+' 项）':'')).join(' | '));
+ if(result.conflictTimesOmitted)add('p','另有 '+result.conflictTimesOmitted+' 个冲突时点未展开。');
+ add('p','同分钟是登记时间冲突，不代表实际活动重叠；未自动联查或调整。');
+ const close=add('button','关闭今日简报');close.type='button';close.onclick=()=>box.replaceChildren();
+}
+function showWeeklyPair(result,names){
+ const box=$('pair-weekly-result');box.replaceChildren();
+ const add=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;box.append(n);return n};
+ if(!result)return;
+ add('h3','双项目周度复盘');
+ add('p','本周 '+result.thisWeek+' 至 '+result.nextWeek+'（不含）；下周至 '+result.endExclusive+'（不含）。按北京计划日期及当前完成状态统计，不代表实际完成日期或外部日历。');
+ for(const [i,p] of result.projects.entries()){
+  const c=p.counts;
+  add('h4',names[i]+' · 目标累计完成 '+c.done+'/'+c.total);
+  add('p','本周计划 '+c.thisWeekDue+' 项，其中当前已完成 '+c.thisWeekDone+' 项；逾期 '+c.overdue+' 项，本周剩余 '+c.thisWeekPending+' 项，未定时 '+c.undated+' 项，下周待办 '+c.nextWeekPending+' 项。');
+  for(const g of p.goals)add('p','目标 #'+g.id+' '+g.title+' · '+g.done+'/'+g.total);
+  if(p.unresolved.length)add('p','来源待核目标：'+p.unresolved.map(x=>'#'+x).join('、')+'，不计入已核实统计。');
+  const labels={overdue:'先处理逾期',this_week:'本周剩余',undated:'先确认日期',next_week:'下周待办'};
+  for(const task of p.priorities)add('p',labels[task.reason]+' · 目标 #'+task.goalId+' / 任务 #'+task.id+' '+task.title+' · '+(task.due?new Date(task.due).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'未定时'));
+  if(p.omitted)add('p','另有 '+p.omitted+' 项待办未展开；总数仍包含。');
+  if(c.overdue||c.thisWeekPending||c.undated)add('p','延期风险：先核对逾期、本周剩余和未定时任务；未自动安排下周。');
+ }
+ const cancel=add('button','关闭周度复盘');cancel.type='button';cancel.onclick=()=>box.replaceChildren();
+}
+function showAlternatives(result,names){
+ const box=$('pair-options');box.replaceChildren();
+ const add=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;box.append(n);return n};
+ if(!result||result.status!=='proposal_only'){add('p','没有可比较的一对一未来冲突。');return}
+ const clock=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
+ add('p','仅比较 '+clock(result.minute)+' 的冲突。按本地登记时段估算：未来7天、07:00—22:00，每项30分钟；外部日历未知。');
+ const status=add('p','请选择一个备选方案，或者取消。');
+ const picks=[];
+ for(const option of result.options){
+  const name=names[option.side];
+  if(option.status!=='proposal_only'){add('p',name+'：未找到可展示的完整避冲方案。');continue}
+  add('p',name+' · 目标 #'+option.goalId+' · '+option.items.length+' 项拟调整，'+option.completedPreserved+' 项已完成保留，'+option.unresolved+' 项仍待核；另一项目不改。');
+  for(const item of option.items){
+   const reason=({registered_conflict_or_outside_window:'登记冲突或超出时段',not_scheduled:'未安排',past_slot:'原时段已过'})[item.reason]||item.reason;
+   add('p','#'+item.id+' '+item.title+(item.titleTruncated?'…':'')+'：'+(item.before?clock(item.before):'未安排')+' → '+clock(item.due)+'（'+reason+'）');
+  }
+  const button=add('button','选择 '+name+' 方案（不写入）');picks.push(button);
+  button.type='button';button.onclick=()=>{for(const b of picks)b.disabled=true;status.textContent='已选择 '+name+' 的本次只读方案，尚未改期。如需执行，请另行进入目标改期确认。'};
+ }
+ const cancel=add('button','取消本次比较');cancel.type='button';cancel.onclick=()=>{box.replaceChildren();$('pair-state').textContent='已取消比较，未改日程。';};
+}
 function displayRegistry(data){
  clearPair();
  $('pair-box').hidden=!data.pairEnabled||data.projects.length<2;
@@ -224,14 +298,14 @@ try{
 
 function put(parent,tag,text){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
 function kbLocation(item){
- return (item.locator==='csv_cell'?item.file+' · CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 ':item.locator==='docx_table_cell_paragraph'?'正文直系表格 '+item.table+' · XML行 '+item.row+' · XML单元格 '+item.cell+' · 格内段落 '+item.cellParagraph+' · 正文全局段落 ':item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number)+
+ return (item.locator==='csv_cell'?item.file+' · CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.file+' · '+(item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell+' · 行 ':item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 ':item.locator==='ocr_line'?'OCR 行 ':item.locator==='pptx_table_cell_paragraph'?'幻灯片 '+item.slide+' 页 XML表格 '+item.table+' 行 '+item.row+' 单元格 '+item.cell+' · 静态段 ':/^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段落 ':item.locator==='docx_table_cell_paragraph'?'正文直系表格 '+item.table+' · XML行 '+item.row+' · XML单元格 '+item.cell+' · 格内段落 '+item.cellParagraph+' · 正文全局段落 ':item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 ':item.locator==='paragraph'?'正文段落 ':'行 ')+item.number)+
      ' · 字符 '+item.start+'–'+item.end
 }
 function kbSourceLink(parent,by,ref,prefix='kb-source-'){
  const item=by.get(ref);if(!item)return;
  const a=put(parent,'a','查看 '+kbLocation(item)+' ');a.href='#'+prefix+ref
 }
-function showPartialEvidence(box,coverage){
+function showPartialEvidence(box,coverage,prefix='kb-partial-'){
  const partial=coverage?.partialEvidence;
  if(!['incomplete','no_cross_file_evidence'].includes(coverage?.state)||!partial?.items?.length)return;
  const by=new Map(partial.items.map(item=>[item.ref,item]));
@@ -240,11 +314,11 @@ function showPartialEvidence(box,coverage){
  const terms=put(box,'ul','');
  for(const entry of partial.termEvidence){
   const row=put(terms,'li',entry.term+'：');
-  for(const ref of entry.refs)kbSourceLink(row,by,ref,'kb-partial-')
+  for(const ref of entry.refs)kbSourceLink(row,by,ref,prefix)
  }
  const detail=put(box,'ol','');
  for(const item of partial.items){
-  const row=put(detail,'li',kbLocation(item));row.id='kb-partial-'+item.ref;
+  const row=put(detail,'li',kbLocation(item));row.id=prefix+item.ref;
   put(row,'small','文件 '+item.file_id+' · 内容版本 SHA-256 '+item.content_sha256+' · 来源 '+item.ref);
   put(row,'blockquote',item.quote).className='kb-quote';
   if(item.ocr)put(row,'small','OCR机器识别，未经人工核对；引擎未提供置信度。');

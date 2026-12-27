@@ -8,6 +8,7 @@ import origin_reader
 import public_web as web
 from source_receipt import digest, valid
 from ports.web.web_session import TextBlocks, navigation_candidates
+from ports.web import table_records,embedded_records,section_records
 
 
 @dataclass(eq=False,frozen=True)
@@ -20,6 +21,7 @@ class UnknownProposal:
     notice:str="目标站点将看到本机出口地址；未知发布方，非可信引用；仅本次明确确认，不自动跳转。"
     seconds:int=60
     visual:bool=False
+    json_records:bool=False
 
 
 class ChallengeArticle(web.Article):
@@ -55,7 +57,7 @@ def matching_month(line,expected,is_csv):
 
 class UnknownRead:
     """单次用户本机输入；宿主必须显示完整 proposal 并获得独立明确同意。"""
-    def __init__(self,owner,session,task,current,url,term,*,visual=False):
+    def __init__(self,owner,session,task,current,url,term,*,visual=False,json_records=False):
         if current(owner,session,task) is not True:
             raise PermissionError()
         if (type(url) is not str or not url.isascii() or not url.isprintable() or
@@ -63,15 +65,31 @@ class UnknownRead:
                 or any(ord(c)<32 for c in term)):
             raise ValueError("unsupported_explicit_url")
         u=urlsplit(url)
-        if (not origin_reader.explicit_public_host(u.hostname) or u.hostname in web.READERS
-                or (u.query and not origin_reader.explicit_data_url(url)) or u.fragment or u.username or u.password or u.port is not None
+        if type(json_records) is not bool or (json_records and (visual or not origin_reader.explicit_json_enabled() or not origin_reader.explicit_json_url(url))):
+            raise PermissionError("json_scope")
+        if (not origin_reader.explicit_public_host(u.hostname) or (u.hostname in web.READERS and not json_records)
+                or (u.query and not (origin_reader.explicit_data_url(url) or json_records)) or u.fragment or u.username or u.password or u.port is not None
                 or re.search(r"%0[0-9a-f]|%1[0-9a-f]|%7f",u.path,re.I)):
             raise PermissionError("unsupported_new_host")
         if origin_reader.explicit_data_url(url) and term.strip().startswith("ym:") and not year_month(term.strip()):
             raise ValueError("data_year_month_selector")
+        if term.strip().startswith("embed:"):
+            if (not embedded_records.enabled() or term!=term.strip() or not embedded_records.selector(term)
+                    or json_records or visual or origin_reader.explicit_data_url(url) or not embedded_records.public_scope(url)):
+                raise PermissionError("embedded_scope")
+        if term.strip().startswith("ptr:"):
+            from ports.web.json_records import pointer_selector
+            if not json_records or term!=term.strip() or not pointer_selector(term):
+                raise PermissionError("json_pointer_scope")
+        if term.strip().startswith("table:") and (not table_records.enabled() or not table_records.selector(term)
+                or json_records or visual or origin_reader.explicit_data_url(url)):
+            raise PermissionError("table_scope")
+        if term.strip().startswith("section:") and (not section_records.enabled() or not section_records.selector(term)
+                or json_records or visual or origin_reader.explicit_data_url(url)):
+            raise PermissionError("section_scope")
         if type(visual) is not bool:raise ValueError("visual_option")
         self.owner,self.session,self.task,self.current=owner,session,task,current
-        self.proposal=UnknownProposal(url,u.hostname,term.strip(),visual=visual)
+        self.proposal=UnknownProposal(url,u.hostname,term.strip(),visual=visual,json_records=json_records)
         self.route=web.network()
         self.end=time.monotonic()+60
         self.lock=Lock()
@@ -87,7 +105,8 @@ class UnknownRead:
         with self.lock:
             if self.cancelled or time.monotonic()>=self.end:
                 raise PermissionError("expired_or_cancelled")
-        if self.current(self.owner,self.session,self.task) is not True or web.network()!=self.route:
+        if (self.current(self.owner,self.session,self.task) is not True or web.network()!=self.route
+                or self.proposal.term.startswith("section:") and not section_records.enabled()):
             self.cancel(self.owner)
             raise PermissionError("scope_or_route_changed")
 
@@ -98,11 +117,23 @@ class UnknownRead:
                 raise PermissionError("new_host_confirmation")
             self.used=True
         # 不修改全局白名单；仅此次精确目标，复用原站固定IP、SNI证书及无跳转。
-        html,r=origin_reader._read(proposal.url,self.route,self.guard,explicit_host=proposal.host)
+        options={"json_records":True} if proposal.json_records else {}
+        html,r=origin_reader._read(proposal.url,self.route,self.guard,explicit_host=proposal.host,**options)
         self.guard()
         if (r.get("trust")!="origin_tls" or r.get("redirects")!=0
                 or not valid(dict(r,trust="unverified_proxy"),proposal.url,"article")):
             raise OSError("new_host_receipt")
+        if proposal.json_records:
+            from ports.web.json_records import observations,pointer_selector
+            if (r.get("content_type")!="application/json" or digest(html.encode("utf8"))!=r.get("digest")
+                    or len(html.encode("utf8"))!=r.get("bytes")):
+                raise OSError("new_host_json_receipt")
+            hits=observations(html,proposal.term,self.guard)
+            self.guard()
+            return dict(url=proposal.url,publisher=proposal.publisher,receipt=r,passages=hits,sources=[],
+                        trust="origin_tls_unknown_publisher",publisher_independence_verified=False,claim_proven=False,
+                        navigation=[],data_observation="json_scalar_fields",
+                        **({"data_selector":"exact_json_pointer"} if pointer_selector(proposal.term) else {}))
         if origin_reader.explicit_data_url(proposal.url):
             # Data is a literal in-memory observation, never HTML/OCR/navigation.
             if (r.get("content_type") not in ("text/csv","text/plain")
@@ -145,6 +176,31 @@ class UnknownRead:
         challenge=re.search(r"<(?:form|iframe|div)\b[^>]{0,2048}(?:captcha|challenge-form|cf-chl|geetest)",html,re.I)
         if a.challenge or challenge or not title or re.search(r"captcha|access denied|just a moment|sign in|人机验证|安全验证|登录|验证中心",title,re.I):
             raise OSError("new_host_challenge")
+        if section_records.selector(proposal.term):
+            data=section_records.observe(proposal.url,html,r,proposal.term,self.guard)
+            self.guard()
+            return dict(url=proposal.url,publisher=proposal.publisher,receipt=r,sources=[],
+                        trust="origin_tls_unknown_publisher",publisher_independence_verified=False,claim_proven=False,
+                        navigation=[],data_observation="html_section_paragraphs",**data)
+        if embedded_records.selector(proposal.term):
+            if (not embedded_records.enabled() or re.search(r"\b(?:login|log in|authentication|unauthorized|forbidden|401|403|404|error)\b",title,re.I)
+                    or digest(html.encode("utf8"))!=r.get("digest")
+                    or len(html.encode("utf8"))!=r.get("bytes")):
+                raise OSError("embedded_receipt")
+            data=embedded_records.observe(html,proposal.term,self.guard)
+            self.guard()
+            return dict(url=proposal.url,publisher=proposal.publisher,receipt=r,sources=[],
+                        trust="origin_tls_unknown_publisher",publisher_independence_verified=False,claim_proven=False,
+                        navigation=[],data_observation="embedded_json_scalar",**data)
+        if table_records.selector(proposal.term):
+            if (not table_records.enabled() or digest(html.encode("utf8"))!=r.get("digest")
+                    or len(html.encode("utf8"))!=r.get("bytes")):
+                raise OSError("table_receipt")
+            hits=table_records.observations(html,table_records.selector(proposal.term),self.guard)
+            self.guard()
+            return dict(url=proposal.url,publisher=proposal.publisher,receipt=r,passages=hits,sources=[],
+                        trust="origin_tls_unknown_publisher",publisher_independence_verified=False,claim_proven=False,
+                        navigation=[],data_observation="html_table_rows")
         parser=TextBlocks();parser.feed(html);parser.flush()
         hits=[]
         for line in dict.fromkeys(parser.lines):
@@ -155,9 +211,13 @@ class UnknownRead:
             if len(hits)>=4:break
         self.guard()
         # 原站连接身份并不证明发布方独立或内容真实，不加入九域来源列表。
+        from ports.web import visible_links
+        details=visible_links.observations(proposal.url,html,r,self.guard) if visible_links.enabled() else None
         result=dict(url=proposal.url,publisher=proposal.publisher,receipt=r,passages=hits,sources=[],
                     trust="origin_tls_unknown_publisher",publisher_independence_verified=False,claim_proven=False,
-                    navigation=navigation_candidates(proposal.url,html,r,explicit_host=proposal.host))
+                    navigation=[item["url"] for item in details] if details is not None else navigation_candidates(proposal.url,html,r,explicit_host=proposal.host))
+        if details is not None:
+            result.update(navigation_details=details,navigation_scope="static_anchor_text")
         if proposal.visual and not hits:
             # Only UTF-8 bytes that reproduce the original receipt may be rendered.
             # Other encodings deliberately remain text-only.

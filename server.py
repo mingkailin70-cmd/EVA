@@ -415,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
         try:self.wfile.write(frame[1:])
         except OSError:self.close_connection=True
 
-    def plan_review(self, owner, *, evening=False):
+    def plan_review(self, owner, *, evening=False, attention_goal=None):
         import secrets
         task=secrets.token_urlsafe(24)
         with GOAL_HOST.lock:
@@ -429,12 +429,17 @@ class Handler(BaseHTTPRequestHandler):
                         and owner not in GOAL_HOST.access_pending
                         and GOAL_HOST.version(owner,personal=True)==version)
 
-        port=PlanReviewPort(connect,owner,owner,task,current,evening=evening)
+        port=PlanReviewPort(connect,owner,owner,task,current,evening=evening,
+                            goal_id=attention_goal,attention=attention_goal is not None)
         results=run_readonly(port)
         snapshot=port.host_review(results)
-        body=dict(state="preview_only",writes=0,tool="plan.review",
-                  note=host_note(snapshot), focus=snapshot["daily"]["focus"],
-                  cards=len(snapshot["proactive"]["cards"]))
+        if attention_goal is None:
+            body=dict(state="preview_only",writes=0,tool="plan.review",
+                      note=host_note(snapshot), focus=snapshot["daily"]["focus"],
+                      cards=len(snapshot["proactive"]["cards"]))
+        else:
+            body=dict(state="preview_only",writes=0,tool="plan.review",
+                      goal_attention=snapshot["goal_attention"],quiet=snapshot["quiet"],captured=snapshot["captured"])
 
         def commit(send_one):
             # 与权限变更同序，最后复核快照；首字节之后不持锁发送。
@@ -609,8 +614,11 @@ class Handler(BaseHTTPRequestHandler):
                                 if send_one()!=1:raise OSError("file list first byte unavailable")
                                 db.rollback()
                         return self.output_goal(result,200,commit)
-                    if action=="today_status" and set(payload)=={"session","action"}:
+                    if action in ("today_status","kb_sources") and set(payload)=={"session","action"}:
                         def metadata(db):
+                            if action=="kb_sources":
+                                key,gen,data=PROJECTS.source_catalog(owner)
+                                return (key,gen),data
                             selected=PROJECTS.selected_status(owner)
                             if not selected:return None,{"state":"not_selected"}
                             job=INDEX_JOBS.row(db,owner,selected[0])
@@ -722,7 +730,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self.output(result)
                     is_project=action=="prepare_project" and set(payload)=={"session","action"}
                     is_report=action=="prepare_report" and set(payload)=={"session","action"}
-                    is_kb=action=="prepare_kb" and set(payload)=={"session","action","question"}
+                    kb_keys={"session","action","question"}
+                    is_kb=action=="prepare_kb" and set(payload) in (kb_keys,kb_keys|{"sourceSelection"})
                     base_keys={"session","action","question","scope"}
                     use_experience=set(payload)==base_keys|{"useExperience"} and payload.get("useExperience") is True
                     review_keys=set(payload)==base_keys or use_experience
@@ -732,6 +741,7 @@ class Handler(BaseHTTPRequestHandler):
                         if is_kb:
                             import project_documents as documents
                             question=payload["question"]
+                            if "sourceSelection" in payload and type(payload["sourceSelection"]) is not dict:raise Denied()
                             try:documents.terms(question)
                             except documents.ParseRefused:raise ValueError("关键词需在80字内，1–6词。") from None
                         if is_review:
@@ -749,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
                             if project is None:raise Denied()
                             GOAL_HOST.bind_project(owner,project)
                         try:
-                            if is_kb:return self.output(GOAL_HOST.prepare(owner,goal=pp.KB_GOAL,question=question,scope=pp.SCOPE))
+                            if is_kb:return self.output(GOAL_HOST.prepare(owner,goal=pp.KB_GOAL,question=question,scope=pp.SCOPE,source_selection=payload.get("sourceSelection")))
                             if is_report:return self.output(GOAL_HOST.prepare(owner,goal=pp.REPORT_GOAL,question=pp.REPORT_QUESTION,scope="未来7天"))
                             return self.output(GOAL_HOST.prepare(owner,goal=pp.PERSONAL_REVIEW_GOAL if is_personal else pp.REVIEW_GOAL,question=question,scope=scope,use_experience=use_experience) if is_review else GOAL_HOST.prepare(owner))
                         except Denied:
@@ -906,6 +916,13 @@ class Handler(BaseHTTPRequestHandler):
                 owner = session_key(payload["session"])
                 action = payload["action"]
                 try:
+                    if action == "goal_attention":
+                        if set(payload)!={"session","action","id"} or type(payload["id"]) is not int:
+                            raise ValueError()
+                        try:
+                            return self.plan_review(owner,attention_goal=payload["id"])
+                        except (Denied,PermissionError,ValueError):
+                            return self.output({"error":"目标关注预览不可用，请核对个人目标及授权。"},409)
                     if action == "review":
                         if not (set(payload)=={"session","action"} or
                                 set(payload)=={"session","action","mode"} and payload["mode"]=="evening"):
@@ -950,8 +967,8 @@ class Handler(BaseHTTPRequestHandler):
                             return self.output_goal(result,200,commit)
                     with GOAL_HOST.lock:
                         if owner in GOAL_HOST.access_pending:raise PermissionError()
-                        if action=="pair_preview" and set(payload) in ({"action","projects"},{"action","projects","details"}):
-                            result=PROJECT_GOALS.pair_preview(owner,payload["projects"],payload.get("details",False))
+                        if action=="pair_preview" and {"action","projects"}<=set(payload)<={"action","projects","details","compare","weekly","today"}:
+                            result=PROJECT_GOALS.pair_preview(owner,payload["projects"],payload.get("details",False),payload.get("compare",False),payload.get("weekly",False),payload.get("today",False))
                         elif action=="preview":
                             result=PROJECT_GOALS.preview(owner,PROJECTS.selected(owner),payload,now)
                             result["token"]=result.pop("nonce")

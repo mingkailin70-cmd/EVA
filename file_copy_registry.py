@@ -27,6 +27,7 @@ class FileCopyRegistry:
             epoch = self.acl(owner)
             if epoch is None:
                 raise PermissionError()
+            version = self.picker.registry_version(self.projects.path)
             with self.projects.lock, closing(self.projects.connect(True)) as db:
                 project = self.projects.selected(owner)
                 if project is None:
@@ -40,7 +41,8 @@ class FileCopyRegistry:
                 if not ok or who != owner or self.acl(owner) != epoch:
                     return False
                 with self.projects.lock:
-                    return self.projects.current(owner, project, gen)
+                    active = self.projects.current(owner, project, gen)
+                return active and self.picker.registry_version(self.projects.path) == version
             def root_allowed(who, selected):
                 if who != owner or selected != root:
                     return False
@@ -57,7 +59,8 @@ class FileCopyRegistry:
                             if result["state"]!="created":raise ValueError("directory_receipt")
                             job.update(state="created",writes=1)
                         else:
-                            job.update(state="copied", sha256=result["sha256"], bytes=result["bytes"], writes=1)
+                            if result["state"] not in ("copied","renamed","rename_undone"):raise ValueError("file_receipt")
+                            job.update(state=result["state"],sha256=result["sha256"],bytes=result["bytes"],writes=1)
             with self.lock:
                 self.jobs = {key: j for key, j in self.jobs.items() if time.monotonic() < j["end"]}
                 if len(self.jobs) >= 16 or any(j["owner"] == owner and j["state"] == "await_native" for j in self.jobs.values()):
@@ -68,8 +71,8 @@ class FileCopyRegistry:
                 with self.lock:
                     if job["state"] == "await_native":
                         job["state"] = state
-            extra={"directory_root":root} if directory else {}
-            task = self.picker.offer_file(owner, current, root_allowed, publish, settle=settle, **extra)
+            extra={"directory_root":root} if directory else {"file_root":(root,instance)}
+            task = self.picker.offer_file(owner, current, root_allowed, publish, settle=settle, rename_scope=(owner,project,gen,instance,epoch,version), **extra)
             with self.lock:
                 self.jobs[task] = job
                 return dict(id=task, state=job["state"], writes=0)
@@ -84,7 +87,7 @@ class FileCopyRegistry:
         if state == "created":
             if data["action"]=="cancel":raise PermissionError()
             return dict(id=task,state="created",writes=1)
-        if state == "copied":
+        if state in ("copied","renamed","rename_undone"):
             if data["action"] == "cancel":
                 raise PermissionError()
             return dict(id=task, state=state, sha256=job["sha256"], bytes=job["bytes"], writes=1)
@@ -92,26 +95,21 @@ class FileCopyRegistry:
             return dict(id=task, state=state)
         if state != "await_native":
             return dict(id=task, state=state, writes=0)
-        if data["action"] == "cancel":
-            self.picker.cancel_owner(owner, task)
-            with self.lock:
-                # 已提交的结果不得伪称撤回。
-                if job["state"] not in ("await_native","cancelled"):
-                    raise PermissionError()
-                job["state"] = "cancelled"
-            return dict(id=task, state="cancelled", writes=0)
         try:
-            if not job["current"](owner, task):
+            if data["action"]=="cancel" or not job["current"](owner, task):
                 self.picker.cancel_owner(owner, task)
                 with self.lock:
-                    job["state"] = "cancelled"
-                return dict(id=task, state="cancelled", writes=0)
+                    if job["state"] == "cancelled":
+                        return dict(id=task, state="cancelled", writes=0)
+                    return dict(id=task, state="unverified")
             return dict(self.picker.status_owner(owner, task), writes=0)
         except PermissionError:
+            if data["action"] == "cancel":
+                raise
             # 可能刚提交，不虚报撤销；先核独立保存的确认回执。
             with self.lock:
                 if job["state"]=="created":
                     return dict(id=task,state="created",writes=1)
-                if job["state"] == "copied":
-                    return dict(id=task, state="copied", sha256=job["sha256"], bytes=job["bytes"], writes=1)
+                if job["state"] in ("copied","renamed","rename_undone"):
+                    return dict(id=task, state=job["state"], sha256=job["sha256"], bytes=job["bytes"], writes=1)
             return dict(id=task, state="unverified")

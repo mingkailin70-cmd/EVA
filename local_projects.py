@@ -113,6 +113,17 @@ class LocalProjects:
       unsupported=json.loads(x["manifest"])["skipped"],kbIndexed=bool(kb),passages=kb[0] if kb else 0,
       unsupportedFiles=json.loads(kb[1]) if kb else []))
    return dict(selected=selected[0] if selected else None,projects=projects)
+ def source_catalog(self,owner):
+  # 只读当前登记清单，不打开源文件、不返回正文或路径。
+  with self.lock,closing(self.connect(True)) as db:
+   key=self.selected(owner)
+   if not key:raise Refused("project_not_current")
+   row=self._row(db,owner,key);gen=row["gen"]
+   if not db.execute("SELECT 1 FROM project_kb_meta WHERE project=? AND gen=?",(key,gen)).fetchone():
+    raise Refused("knowledge_reindex_required")
+   files=[dict(file=name,fileId=h(key+"\0"+name)[:24],sha256=sha)
+          for name,_,sha in json.loads(row["manifest"])["files"]]
+   return key,gen,dict(state="registered_sources",generation=gen,files=files)
  def selected_status(self,owner):
   owner_key(owner)
   with self.lock,closing(self.connect(True)) as db:
@@ -238,7 +249,23 @@ class RegisteredProject:
    self.guard(t)
    return {"summary":[e for e in self.rows if e["kind"]=="说明"],"timeline":self.rows,"conflicts":conflicts,
            "excluded_unconfirmed_rows":self.excluded}
- def knowledge(self,t,query):
+ def bind_source_selection(self,t,selection):
+  with self.lock,self.store.lock:
+   self.guard(t)
+   key,gen,catalog=self.store.source_catalog(self.owner)
+   if (type(selection) is not dict or set(selection)!={"generation","files"}
+       or (key,gen)!=(self.key,self.generation) or selection["generation"]!=gen
+       or type(selection["files"]) is not list or not 2<=len(selection["files"])<=3):
+    raise Refused("source_selection_changed")
+   by={x["fileId"]:x for x in catalog["files"]};chosen=[]
+   for x in selection["files"]:
+    if (type(x) is not dict or set(x)!={"fileId","sha256"} or type(x["fileId"]) is not str
+        or x["fileId"] not in by or x["sha256"]!=by[x["fileId"]]["sha256"]):
+     raise Refused("source_selection_changed")
+    f=by[x["fileId"]];chosen.append((f["fileId"],f["file"],f["sha256"]))
+   if len({x[0] for x in chosen})!=len(chosen):raise Refused("source_selection_changed")
+   return tuple(chosen)
+ def knowledge(self,t,query,source_scope=()):
   with self.lock:
    self.guard(t);self.ensure_source(t)
    if self.kb_rows is None:
@@ -253,12 +280,24 @@ class RegisteredProject:
      if indexed!=recreated or meta[0]!=len(indexed) or json.loads(meta[1])!=pin.unsupported:raise Refused("knowledge_index_changed")
      self.guard(t);self.kb_rows=indexed;self.omitted_formats=json.loads(meta[1])
    self.guard(t)
-   result=docs.search(self.kb_rows,query)
-   conflicts,truncated=docs.registered_conflicts(self.rows,query)
+   rows,records,omitted=self.kb_rows,self.rows,self.omitted_formats
+   xlsx=self.files.pin.xlsx_source
+   if source_scope:
+    # 原登记项目整体仍做字节版本校验；只有明确选中的资料参与匹配、冲突与漏项判断。
+    ids={(fid,name,sha) for fid,name,sha in source_scope}
+    names={name for _,name,_ in source_scope}
+    def selected(r):return (r["file_id"],r["file"],r["content_sha256"]) in ids
+    rows=[r for r in rows if selected(r)]
+    records=[r for r in records if selected(r["source"])]
+    omitted=[r for r in omitted if r["file"] in names]
+    if xlsx is not None and xlsx["file"] not in names:xlsx=None
+   result=docs.search(rows,query)
+   conflicts,truncated=docs.registered_conflicts(records,query)
    self.guard(t)
-   return {**result,"unsupported":self.omitted_formats,"indexedPassages":len(self.kb_rows),
+   return {**result,"unsupported":omitted,"indexedPassages":len(rows),
            "conflicts":conflicts,"conflictsTruncated":truncated,
-           **({"xlsxSources":[self.files.pin.xlsx_source]} if self.files.pin.xlsx_source is not None else {})}
+           **({"selectedSources":[dict(fileId=fid,file=name,sha256=sha) for fid,name,sha in source_scope]} if source_scope else {}),
+           **({"xlsxSources":[xlsx]} if xlsx is not None else {})}
  def resolve(self,t,ref):
   with self.lock:
    self.guard(t);self.ensure_source(t)

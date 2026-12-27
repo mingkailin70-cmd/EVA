@@ -44,7 +44,43 @@ def refuse_hidden_docx(root):
         raise ParseRefused("hidden_docx_text")
 
 
-def docx_segments(raw, *, literal_only=False):
+def plain_table_paragraphs(table):
+    # 仅允许普通等宽矩形表。坐标始终是XML位置，不推算合并或屏幕单元格。
+    def tags(node, names):return all(x.tag in {W+n for n in names} for x in node)
+    if not tags(table,("tblPr","tblGrid","tr")):return set()
+    unsupported={W+n for n in ("tbl","gridSpan","hMerge","vMerge","cellMerge","gridBefore","gridAfter",
+                               "tblPrChange","trPrChange","tcPrChange","pPrChange","rPrChange","drawing","pict","hyperlink")}
+    if any(x is not table and x.tag in unsupported for x in table.iter()):return set()
+    grids=table.findall(W+"tblGrid");rows=table.findall(W+"tr")
+    if len(grids)!=1 or not rows or not tags(grids[0],("gridCol",)):return set()
+    widths=[x.get(W+"w","") for x in grids[0]]
+    if not widths or not re.fullmatch(r"[1-9][0-9]{0,5}",widths[0]) or len(set(widths))!=1:return set()
+    items=set()
+    for row in rows:
+        if not tags(row,("trPr","tc")):return set()
+        for prop in row.findall(W+"trPr"):
+            if not tags(prop,("trHeight","cantSplit","tblHeader","jc")):return set()
+        cells=row.findall(W+"tc")
+        if len(cells)!=len(widths):return set()
+        for cell in cells:
+            if not tags(cell,("tcPr","p")):return set()
+            for prop in cell.findall(W+"tcPr"):
+                if not tags(prop,("tcW","tcBorders","shd","tcMar","vAlign","noWrap")):return set()
+                for width in prop.findall(W+"tcW"):
+                    if width.get(W+"type")!="dxa" or width.get(W+"w")!=widths[0]:return set()
+            paragraphs=cell.findall(W+"p")
+            if not paragraphs:return set()
+            for p in paragraphs:
+                if not tags(p,("pPr","r")):return set()
+                if any(not tags(run,("rPr","t","tab","br")) for run in p.findall(W+"r")):return set()
+                # 不把属性子树或未知包装的文字当作原始单元格正文。
+                props=p.findall(W+"pPr")+[x for run in p.findall(W+"r") for x in run.findall(W+"rPr")]
+                if any(x.tag in {W+n for n in ("p","r","t","tab","br")} for prop in props for x in prop.iter()):return set()
+                items.add(p)
+    return items
+
+
+def docx_segments(raw, *, literal_only=False, literal_tables=False):
     if not 0<len(raw)<=DOCX_LIMIT:raise ParseRefused("docx_size_bound")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -126,6 +162,8 @@ def docx_segments(raw, *, literal_only=False):
                 for n,p in enumerate(cell.findall(W+"p"),1):
                     table_locations[p]=f"docx_table_{t}_{r}_{c}_{n}"
     direct=set(body.findall(W+"p"))
+    if literal_only and literal_tables:
+        for table in body.findall(W+"tbl"):direct.update(plain_table_paragraphs(table))
     segments=[];count=0
     for number,p in enumerate(paragraphs,1):
         if literal_only and p not in direct:continue
@@ -186,6 +224,9 @@ def passages(project,generation,pin):
                 if kind.startswith("docx_table_") and kind!="docx_table_unmapped_paragraph":
                     t,r,c,n=map(int,kind.split("_")[2:])
                     location=dict(locator="docx_table_cell_paragraph",table=t,row=r,cell=c,cellParagraph=n)
+                if (match:=re.fullmatch(r"pptx_slide_([1-9][0-9]*)_table_([1-9][0-9]*)_([1-9][0-9]*)_([1-9][0-9]*)_paragraph",kind)):
+                    slide,t,r,c=map(int,match.groups())
+                    location=dict(locator="pptx_table_cell_paragraph",slide=slide,table=t,row=r,cell=c)
                 result.append(dict(ref=ref,file=name,file_id=fid,content_sha256=x["sha256"],
                      number=number,start=start+1,end=start+len(quote),quote=quote,**location))
                 if len(result)>MAX_PASSAGES:raise ParseRefused("project_passage_bound")
@@ -286,7 +327,8 @@ def budget_reviews(shown):
     for row in shown:
         if row.get("locator") == "xlsx_cell" and row.get("valueType") == "text":
             kind = "excel"
-        elif row.get("locator") == "paragraph" and row.get("start") == 1:
+        elif (row.get("locator") in {"paragraph", "docx_table_cell_paragraph"}
+              and row.get("start") == 1 and len(row["quote"]) < CHUNK):
             kind = "word"
         else:
             continue

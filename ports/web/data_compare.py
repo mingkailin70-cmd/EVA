@@ -1,0 +1,141 @@
+"""同一次明确授权任务的两条原始数据观察；不推断单位、独立性或事实真假。"""
+import csv,os,re
+from urllib.parse import urlsplit
+from source_receipt import digest,valid
+
+
+# 仅明确的元数据列名，不能根据值形状、近义标题或网址猜测口径。
+CONTEXT={
+    "unit":"unit","units":"unit","单位":"unit",
+    "quantity":"quantity","metric":"metric","观测量":"quantity",
+    "period":"period","时期":"period","date":"date","日期":"date",
+    "year":"year","年份":"year","month":"month","月份":"month",
+    "site":"site","站点":"site","station":"station",
+    "site name":"site_name","site_name":"site_name","站点名称":"site_name",
+    "station name":"station_name","station_name":"station_name",
+    "site id":"site_id","site_id":"site_id","站点编号":"site_id",
+    "station id":"station_id","station_id":"station_id",
+    "site code":"site_code","site_code":"site_code",
+    "station code":"station_code","station_code":"station_code",
+    "upstream":"upstream","republished from":"upstream","转载来源":"upstream","上游来源":"upstream",
+}
+
+
+def table_context(p):
+    return [dict(kind=CONTEXT[label.casefold()],header=label,column=i,value=raw)
+            for i,(label,raw) in enumerate(zip(p["headers"],p["values"]),1)
+            if label.casefold() in CONTEXT and raw.strip()]
+
+
+def context_state(left,right,conditions):
+    def fields(v):
+        out={}
+        for item in (v or {}).get("context",[]):
+            out.setdefault(item["kind"],set()).add(item["value"])
+        return out
+    a,b=fields(left),fields(right)
+    shared=a.get("upstream",set()) & b.get("upstream",set())
+    a.pop("upstream",None);b.pop("upstream",None)
+    differences=[]
+    for kind in sorted(a.keys()|b.keys()):
+        av,bv=a.get(kind,set()),b.get(kind,set())
+        if len(av)>1 or len(bv)>1 or av and bv and av!=bv:
+            differences.append(kind)
+    # 用户声明不能把原文明确的不同单位强行归为同一单位。
+    if conditions["unit"].strip() and any(
+        value!=conditions["unit"].strip() for value in a.get("unit",set())|b.get("unit",set())
+    ) and "unit" not in differences:
+        differences.append("unit")
+    if conditions["quantity"].strip() and any(
+        value!=conditions["quantity"].strip() for value in a.get("quantity",set())|b.get("quantity",set())
+    ) and "quantity" not in differences:
+        differences.append("quantity")
+    # 只核对明确的 ISO 标签或分列年月，无法对齐的精度及自由文本保留待核。
+    declared=conditions["period"].strip()
+    iso=r"[0-9]{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01]))?)?"
+    same_period=False
+    if re.fullmatch(iso,declared):
+        expected={"period":declared,"date":declared,"year":declared[:4],"month":declared[5:7]}
+        same_period=bool({"period","date"} & a.keys() or len(declared)==7 and {"year","month"}<=a.keys())
+        for kind,label in expected.items():
+            for value in a.get(kind,set())|b.get(kind,set()):
+                if value==label:
+                    continue
+                same_period=False
+                pattern=r"0[1-9]|1[0-2]" if kind=="month" else iso
+                if len(value)==len(label) and re.fullmatch(pattern,value) and kind not in differences:
+                    differences.append(kind)
+    if differences:return "explicit_metadata_difference",differences,bool(shared)
+    # 只有两侧原文都明确提供量、单位和时期，才能说这些标签字面一致。
+    # 其他未证口径、采集方法及独立性仍待核。
+    required={"quantity","unit"}
+    enough=(a==b and required<=a.keys() and same_period
+            and a["quantity"]=={conditions["quantity"].strip()} and a["unit"]=={conditions["unit"].strip()}
+            and all(v.strip() for v in conditions.values()))
+    return ("metadata_labels_agree" if enough else "metadata_pending"),[],bool(shared)
+
+
+def enabled():
+    return os.environ.get("EVA_PUBLIC_DATA_COMPARE")=="1"
+
+
+def is_data(result):
+    return result.get("data_observation") in ("literal_physical_lines","json_scalar_fields","html_table_rows")
+
+
+def value(result,selection):
+    # 只能选择宿主已有的完整观察，禁止客户端传入正文、回执或自造值。
+    if type(selection) is not dict or set(selection)!={"index","column"}:
+        raise ValueError()
+    index,column=selection["index"],selection["column"]
+    r=result["receipt"]
+    if (not is_data(result) or result.get("sources")!=[] or r.get("trust")!="origin_tls"
+            or r.get("redirects")!=0 or not valid(dict(r,trust="unverified_proxy"),result["url"],"article")
+            or type(index) is not int or not 0<=index<len(result["passages"])):
+        return None
+    p=result["passages"][index]
+    if any(k in p for k in ("start","end","value_sha256","line_sha256")) or digest(p["text"].encode())!=p["sha256"]:
+        return None
+    if result["data_observation"]=="json_scalar_fields":
+        if column is not None or type(p.get("json_pointer")) is not str:return None
+        raw=p["text"];where={"json_pointer":p["json_pointer"],"json_type":p["json_type"]}
+    elif result["data_observation"]=="html_table_rows":
+        from ports.web.table_records import serial,enabled
+        if (not enabled() or type(column) is not int or type(p.get("table")) is not int or type(p.get("row")) is not int
+                or not 1<=column<=len(p["values"])==len(p["headers"]) or serial(p["values"])!=p["text"]
+                or digest(serial(p["headers"]).encode())!=p["header_sha256"]):return None
+        raw=p["values"][column-1]
+        if not raw:return None
+        where=dict(table=p["table"],row=p["row"],column=column,header=p["headers"][column-1],header_sha256=p["header_sha256"],context=table_context(p))
+    else:
+        if type(column) is not int or not 1<=column<=256 or type(p.get("line")) is not int:return None
+        try:
+            fields=next(csv.reader([p["text"]],strict=True)) if urlsplit(result["url"]).path.lower().endswith(".csv") else p["text"].split()
+        except (csv.Error,StopIteration):
+            return None
+        # 只解释所选物理行，不宣称它是一个跨行CSV记录。
+        if column>len(fields) or not fields[column-1]:return None
+        raw=fields[column-1];where={"line":p["line"],"column":column}
+    return dict(url=result["url"],observed_at=r["observed_at"],body_sha256=r["digest"],
+                passage_sha256=p["sha256"],original=p["text"],value=raw,**where)
+
+
+def compare(first,second,selection,conditions):
+    if type(conditions) is not dict or set(conditions)!={"quantity","period","unit"} or any(
+        type(v) is not str or len(v)>80 or any(ord(c)<32 for c in v) for v in conditions.values()):
+        raise ValueError()
+    if type(selection) is not list or len(selection)!=2:raise ValueError()
+    left,right=(value(result,pick) for result,pick in zip((first,second),selection))
+    metadata,differences,shared=context_state(left,right,conditions)
+    literal=("literal_equal" if left["value"]==right["value"] else "literal_different") if left is not None and right is not None else "insufficient"
+    complete=left is not None and right is not None and all(v.strip() for v in conditions.values()) and not differences
+    # 共同条件来自用户声明，不从数据格式/相似字段推断。
+    status="insufficient"
+    if complete:
+        status=literal
+    same=(shared or urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname or
+          first["receipt"]["digest"]==second["receipt"]["digest"])
+    return dict(state="compared",comparison=status,literal_relation=literal,context_status=metadata,
+                context_differences=differences,shared_upstream_observed=shared,observations=[left,right],conditions=conditions,
+                relation="possible_shared_source" if same else "unknown",
+                sources=[],publisher_independence_verified=False,claim_proven=False)

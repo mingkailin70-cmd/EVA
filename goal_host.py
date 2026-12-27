@@ -109,11 +109,12 @@ class GoalHost:
             raise Denied()
         return r,rev
 
-    def prepare(self,owner,*,goal=pp.GOAL,question=pp.QUESTION,scope=pp.SCOPE,use_experience=False):
+    def prepare(self,owner,*,goal=pp.GOAL,question=pp.QUESTION,scope=pp.SCOPE,use_experience=False,source_selection=None):
         personal=goal==pp.PERSONAL_REVIEW_GOAL
         kb=goal==pp.KB_GOAL
         review=goal in pp.REVIEW_GOALS
         report=goal==pp.REPORT_GOAL
+        if source_selection is not None and not kb:raise Denied()
         if report and (question!=pp.REPORT_QUESTION or scope!="未来7天" or use_experience):raise Denied()
         if type(use_experience) is not bool or (use_experience and not review):raise Denied()
         if review:
@@ -134,8 +135,12 @@ class GoalHost:
             with b.project.lock:
                 try:b.check()
                 except PermissionError:raise Denied() from None
+            selected=()
+            if source_selection is not None:
+                if not getattr(b.project,"managed",False):raise Denied()
+                selected=b.project.bind_source_selection(b.ticket,source_selection)
             rid=secrets.token_urlsafe(24)
-            bound=replace(b,goal=goal,question=question,scope=scope,use_experience=use_experience)
+            bound=replace(b,goal=goal,question=question,scope=scope,use_experience=use_experience,source_scope=selected)
             version=self.version(owner,review,personal,use_experience)
             if version is None:raise Denied()
             scope_version=version[-1] if use_experience else None
@@ -148,6 +153,8 @@ class GoalHost:
                   else pp.QUESTION+" 仅本次，范围："+pp.SCOPE+" "+b.project.name)
             if kb:note=("关键词「"+question+"」；仅本次只读检索已登记项目 "+b.project.name+
                 " 的有界本地文档段落。非联网、非语义/向量检索、不修改文件。")
+            if selected:
+                note+=" 本次结果仅限所选登记文件（不包含其他文件的匹配、冲突或补充证据）："+"；".join(name+" SHA-256 "+sha for _,name,sha in selected)+"。仍会读取整个原已批准登记项目进行版本一致性校验；这不是物理上只读取所选文件。"
             if report:
                 note+=" · 预览实际资料及未决分歧，确认读取不会写文件。"
                 note+=(" 未配置获准保存目录，仅可预览，不能保存。" if self.report_output is None else " 可另行确认后保存至获准的临时专用目录。")

@@ -15,6 +15,7 @@ def main():
  p.add_argument('--csv-sha256',help='原始 CSV 文件 SHA-256')
  p.add_argument('--xlsx-file',help='明确批准一个静态 XLSX 文件名，不自动扫描表格')
  p.add_argument('--pptx-file',help='仅批准一个 PPTX 文件名')
+ p.add_argument('--pptx-table',action='store_true',help='另行批准指定可见页的普通矩形静态表格文字，默认关闭')
  p.add_argument('--pptx-slide',type=int,help='原始页序号（从 1 开始，隐藏页计入序号但不可选）')
  p.add_argument('--pptx-sha256',help='原文件 SHA-256，64 位小写十六进制')
  p.add_argument('--xlsx-sheet',help='明确批准该 XLSX 中一个可见工作表名')
@@ -31,9 +32,11 @@ def main():
   if not grant_ok(csv_grant):p.error("CSV 需同时提供文件名和原始 SHA-256")
  pptx_grant=None
  provided=[args.pptx_file is not None,args.pptx_slide is not None,args.pptx_sha256 is not None]
+ if args.pptx_table and (os.environ.get("EVA_PPTX_TABLE_KB")!="1" or not all(provided)):p.error("PPTX表格模式默认关闭，且需完整文件、页和SHA")
  if any(provided):
   from project_pptx import grant_ok
   pptx_grant={"name":args.pptx_file,"slide":args.pptx_slide,"sha256":args.pptx_sha256}
+  if args.pptx_table:pptx_grant["tables"]=True
   if not all(provided) or not grant_ok(pptx_grant):p.error("PPTX 须同时提供文件名、页码和完整 SHA-256")
  xlsx_grant=None
  if bool(args.xlsx_file)!=bool(args.xlsx_sheet):p.error('XLSX 文件名和工作表名须同时明确提供')
@@ -82,9 +85,12 @@ def main():
    print("未批准 CSV 范围，未登记。");return
  if pptx_grant:
   confirm=f"{args.pptx_file}:{args.pptx_slide}:{args.pptx_sha256}"
-  print("只索引这页普通文本框的静态文字，不解析备注、图片或表格，不判断实际渲染可见性。文件变化须重新批准。")
+  if args.pptx_table:
+   confirm+=":tables"
+   print("另行批准同一指定页的简单矩形非隐藏图形框表格静态文字/XML位置；不读取备注、图片、复杂表格，不判断渲染可见性。文件变化需重新批准。")
+  else:print("只索引这页普通文本框的静态文字，不解析备注、图片或表格，不判断实际渲染可见性。文件变化须重新批准。")
   print(confirm)
-  if input("再次输入 文件名:页码:SHA-256 确认：").strip()!=confirm:
+  if input("再次输入 文件名:页码:SHA-256:tables 确认：" if args.pptx_table else "再次输入 文件名:页码:SHA-256 确认：").strip()!=confirm:
    print("未批准幻灯片范围，不登记。");return
  try:
   options=dict(ocr_names=(args.ocr_image,) if args.ocr_image else (),pdf_grant=pdf_grant,xlsx_grant=xlsx_grant,pptx_grant=pptx_grant)

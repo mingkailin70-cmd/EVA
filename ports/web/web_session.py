@@ -62,19 +62,24 @@ class NavigationLinks(HTMLParser):
             return
 
 
-def navigation_candidates(url, html, receipt, *, explicit_host=None):
+def navigation_source_valid(url, html, receipt):
     if (receipt.get("trust") != "origin_tls" or receipt.get("url") != url
             or receipt.get("redirects") != 0
             or not provenance.valid(dict(receipt, trust="unverified_proxy"),url,"article")
             or provenance.digest(html.encode()) != receipt.get("digest")):
-        return []
+        return False
     # 拒绝挑战页、错误页和未校验的正文，避免把异常页面当作导航依据。
     from .unknown_reader import ChallengeArticle
     article = ChallengeArticle()
     article.feed(html); article.close()
     title = next((value for tag,value in article.blocks if tag=="title"),"")
     if (article.challenge or not title or re.search(r"404|403|500|not found|error|unavailable|captcha|access denied|just a moment|sign[ -]?in|log[ -]?in|登录|验证|错误",title,re.I)):
-        return []
+        return False
+    return True
+
+
+def navigation_candidates(url, html, receipt, *, explicit_host=None):
+    if not navigation_source_valid(url,html,receipt):return []
     parser = NavigationLinks(url,explicit_host)
     parser.feed(html); parser.close()
     return [] if parser.base else parser.links

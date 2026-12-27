@@ -77,11 +77,11 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
             offer={}
             eligible = (not review.get("conflicts") and not review.get("conflictsTruncated")
                         and any(row["file"].lower().endswith((".txt",".md")) or
-                                (row["file"].lower().endswith(".docx") and row["locator"]=="paragraph") or
+                                (row["file"].lower().endswith(".docx") and row["locator"] in ("paragraph","docx_table_cell_paragraph")) or
                                 (row["file"].lower().endswith(".xlsx") and row["locator"]=="xlsx_cell") or
                                 (row["file"].lower().endswith(".pdf") and row["locator"]=="pdf_ocr_line") or
-                                (row["file"].lower().endswith(".pptx") and row["locator"].startswith("pptx_slide_")
-                                 and row["locator"].endswith("_paragraph"))
+                                (row["file"].lower().endswith(".pptx") and (row["locator"]=="pptx_table_cell_paragraph" or
+                                 (row["locator"].startswith("pptx_slide_") and row["locator"].endswith("_paragraph"))))
                                 for row in review["items"]))
             if export is not None and eligible:
                 export.bind(host, owner, stage._binding, review)

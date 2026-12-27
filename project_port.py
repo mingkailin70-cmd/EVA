@@ -23,6 +23,7 @@ class Binding:
     question: str=QUESTION
     scope: str=SCOPE
     use_experience: bool=False
+    source_scope: tuple=()
     def check(self):
         p=self.project
         if (p.closed or p.files is None or p.generation!=self.generation or p.ticket is not self.ticket
@@ -47,7 +48,7 @@ class ProjectPort:
         p=self.b.project
         if self.b.goal==KB_GOAL:
             if name!=KB_SEARCH or not getattr(p,"managed",False):raise ValueError("knowledge_contract")
-            result=p.knowledge(self.b.ticket,self.b.question)
+            result=p.knowledge(self.b.ticket,self.b.question,self.b.source_scope) if self.b.source_scope else p.knowledge(self.b.ticket,self.b.question)
             return {k:result[k] for k in ("matchedPassages","matchedFiles","truncated","method")},result
         if name==SUMMARY and self.view is None:
             view=p.view(self.b.ticket)

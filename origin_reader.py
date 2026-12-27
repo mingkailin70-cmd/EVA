@@ -2,6 +2,7 @@
 import http.client
 import ipaddress
 import json
+import os
 import re
 import socket
 import ssl
@@ -48,6 +49,35 @@ def explicit_data_url(url):
                         for x in fields+names))
 
 
+def explicit_json_enabled():
+    return os.environ.get("EVA_EXPLICIT_PUBLIC_JSON") == "1"
+
+
+def explicit_json_url(url):
+    # Only exact, public document/API data URLs, with narrow literal filters.
+    if type(url) is not str or not url.isascii() or web.normalized(url)!=url or web.truncated_url(url):
+        return False
+    u=urlsplit(url)
+    if not explicit_public_host(u.hostname) or not re.fullmatch(r"/[A-Za-z0-9_./-]{1,220}",u.path):
+        return False
+    parts=u.path.strip("/").split("/")
+    if "//" in u.path or any(part in ("", ".", "..") for part in parts):return False
+    if any(re.search(r"(?:^|[._-])(?:users?|accounts?|auth|oauth|tokens?|credentials?|password|private|personal|sessions?|profiles?|login|logout|signin|signout|admin|billing|payments?|checkout)(?:$|[._-])",part,re.I) for part in parts):return False
+    if not (u.path.lower().endswith(".json") or u.path.startswith("/api/") and not u.path.lower().endswith((".csv",".txt"))):return False
+    if not u.query:return True
+    if len(u.query)>512:return False
+    seen=set()
+    for item in u.query.split("&"):
+        name,eq,value=item.partition("=")
+        key=name.lower()
+        if not eq or key not in {"locale","type","uid","product","role","level","subject","limit","offset","page","pagesize","format"} or key in seen:
+            return False
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}(?:,[A-Za-z0-9][A-Za-z0-9._-]{0,79}){0,9}",value):return False
+        if key in {"limit","pagesize","page","offset"} and (not re.fullmatch(r"[0-9]{1,5}",value) or int(value)>(100 if key in {"limit","pagesize"} else 10000)):return False
+        seen.add(key)
+    return True
+
+
 def _allowed(host, explicit_host):
     return host in web.READERS or (host==explicit_host and explicit_public_host(host))
 
@@ -91,10 +121,12 @@ def read(url, route, guard):
     return _read(url,route,guard)
 
 
-def _read(url, route, guard, *, explicit_host=None):
+def _read(url, route, guard, *, explicit_host=None, json_records=False):
     u = urlsplit(url)
-    data=explicit_host is not None and explicit_data_url(url)
-    if (url != web.normalized(url) or web.truncated_url(url) or not _allowed(u.hostname,explicit_host) or (u.query and not data)
+    if type(json_records) is not bool or (json_records and (not explicit_json_enabled() or explicit_host!=u.hostname or not explicit_json_url(url))):
+        raise PermissionError("json_scope")
+    data=explicit_host is not None and explicit_data_url(url) and not json_records
+    if (url != web.normalized(url) or web.truncated_url(url) or not _allowed(u.hostname,explicit_host) or (u.query and not (data or json_records))
             or not url.isascii() or not url.isprintable()):
         raise PermissionError()
     start = time.monotonic()
@@ -120,21 +152,21 @@ def _read(url, route, guard, *, explicit_host=None):
             conn.sock = tls
             conn.auto_open = False
             try:
-                target=(u.path or "/")+("?" + u.query if data and u.query else "")
+                target=(u.path or "/")+("?" + u.query if (data or json_records) and u.query else "")
                 conn.request("GET", target, headers={"Host":u.hostname, "Accept-Encoding":"identity",
                              "User-Agent":"EVA-local/1.16", "Connection":"close"})
                 with conn.getresponse() as response:
                     mime=response.headers.get_content_type()
-                    allowed_mime=("text/csv","text/plain") if data else ("text/html",)
+                    allowed_mime=("application/json",) if json_records else ("text/csv","text/plain") if data else ("text/html",)
                     if (response.status != 200 or mime not in allowed_mime
                             or response.getheader("Content-Encoding","identity") != "identity"
                             or "attachment" in (response.getheader("Content-Disposition","") or "").casefold()):
                         raise OSError("no_redirects_or_non_html")
                     charset = (response.headers.get_content_charset() or "utf-8").lower()
-                    if charset not in (("utf-8",) if data else ("utf-8","gbk","gb2312","gb18030")):
+                    if charset not in (("utf-8",) if data or json_records else ("utf-8","gbk","gb2312","gb18030")):
                         raise OSError("unsupported_charset")
                     chunks = bytearray()
-                    limit=1000000 if data else 3500000
+                    limit=262144 if json_records else 1000000 if data else 3500000
                     while len(chunks) <= limit:
                         guard()
                         if time.monotonic()-start > 22:
@@ -149,6 +181,6 @@ def _read(url, route, guard, *, explicit_host=None):
                     receipt = event(url,chunks,tls_version,cert,round((time.monotonic()-start)*1000),"article")
             finally:
                 conn.close()
-    if data: receipt["content_type"]=mime
+    if data or json_records: receipt["content_type"]=mime
     receipt.update(trust="origin_tls",peer=ips[0],addresses=ips,resolver="dns.google",redirects=0)
     return chunks.decode(charset), receipt

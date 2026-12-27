@@ -311,6 +311,7 @@ window.addEventListener('storage',e=>{
       el('goal-bind').checked=false
       clearGoalDraft('项目或会话授权已变化，请重新预览。')
     }
+    document.querySelectorAll('.goal-attention').forEach(p=>p.remove())
     clearTodayProject('登记或授权状态有变化，请重新刷新核对。')
     if(e.key==='eva.projectRegistryChanged')el('today-project-check').disabled=!el('access').checked||el('access').indeterminate
   }
@@ -863,6 +864,34 @@ el('goal-confirm').onclick=()=>{
   }
   changeGoal(goalDraft.url,{action:'confirm',session:goalDraft.owner,token:goalDraft.token},'已添加到待办，可在下方跟踪进度。')
 }
+async function previewGoalAttention(g,box){
+  if(goalBusy||switching)return
+  document.querySelectorAll('.goal-attention').forEach(p=>p.remove())
+  const owner=session,revision=weekRevision
+  lockGoals(true)
+  const panel=lifeNode(box,'div','正在核对本目标登记记录…')
+  panel.className='move-preview goal-attention';panel.setAttribute('role','status')
+  try{
+    const data=await req('/api/plan-tools',{action:'goal_attention',session:owner,id:g.id})
+    if(owner!==session||revision!==weekRevision||!panel.isConnected)return
+    const a=data.goal_attention,p=a.progress,e=a.evidence
+    panel.textContent='目标 #'+a.id+' '+a.title+' · '+p.done+'/'+p.total+' 已完成，逾期 '+p.overdue+' 项，未定时 '+p.undated+' 项。'
+    const note={registered_unchanged:'最近两次后台回顾的登记状态无变化，且与当前记录一致；不等于实际未开展工作。',not_established:'没有足够的可比登记回顾，不能判断长期停滞。',completed:'登记任务已全部标记完成。'}
+    lifeNode(panel,'p',note[e.status])
+    if(e.checked)lifeNode(panel,'p','最近一次登记回顾 '+beijing(e.checked).slice(0,16)+' · '+e.checks+' 次检查。')
+    lifeNode(panel,'p','依据登记时间与当前完成状态排序；不推断实际完成时间或外部日历。'+(data.quiet?'当前免打扰，只有您主动打开的只读预览；':'')+'不会创建提醒或改变计划。')
+    for(const item of a.priorities){
+      const reason={overdue:'先核对逾期未完成',undated:'确定时间',upcoming:'后续到期待办'}
+      lifeNode(panel,'p',reason[item.reason]+' · 任务 #'+item.id+' '+item.title+' · '+(item.due?beijing(item.due).slice(0,16):'未安排'))
+    }
+  }catch(e){if(panel.isConnected)panel.textContent=e.message}
+  finally{
+    if(panel.isConnected){
+      const close=lifeNode(panel,'button','关闭关注预览，返回原计划');close.type='button';close.onclick=()=>panel.remove()
+    }
+    lockGoals(false)
+  }
+}
 async function previewMove(g,box){
   if(goalBusy||switching)return
   clearWeek()
@@ -1002,6 +1031,8 @@ async function refreshGoals(){
         card.type='button'
         card.className='quiet'
         card.onclick=()=>planTool('open',g.id)
+        const attention=lifeNode(box,'button','关注与下一步（只读）')
+        attention.type='button';attention.className='quiet';attention.onclick=()=>previewGoalAttention(g,box)
         const move=lifeNode(box,'button','预览重排')
         move.type='button';move.className='quiet';move.disabled=goalBusy
         move.onclick=()=>previewMove(g,box)

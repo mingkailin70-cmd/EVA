@@ -7,6 +7,7 @@ import time
 
 import day_plan
 import goal_progress
+import goal_watch
 import life
 import proactive
 import reschedule
@@ -40,8 +41,9 @@ def host_note(snapshot):
 class PlanReviewPort:
     """The host supplies a fresh explicit grant; the model sees only NAME."""
     def __init__(self, connect, owner, session, task, current, *, goal_id=None,
-                 now=None, clock=time.monotonic, evening=False):
-        if type(evening) is not bool:raise ValueError('review_mode_required')
+                 now=None, clock=time.monotonic, evening=False, attention=False):
+        if type(evening) is not bool or type(attention) is not bool or (attention and (goal_id is None or evening)):raise ValueError('review_mode_required')
+        self.attention=attention
         self.evening=evening
         if not all(type(x) is str and 0 < len(x) <= 96 for x in (owner, session, task)):
             raise ValueError('scope_required')
@@ -91,25 +93,35 @@ class PlanReviewPort:
             db.execute('BEGIN')
             if self._version(db) != self.rev:
                 raise PermissionError('plan_changed')
-            day = day_plan.plan(db, self.scope[1], self.now)
-            progress = goal_progress.progress(db, self.now)
-            cards = proactive.view(db, self.now)
-            draft = None if self.goal_id is None else reschedule.preview(
-                db, self.scope[1], self.goal_id, self.now)
-            if draft and len(draft['items']) > 12:
-                raise ValueError('draft_limit')
-            value = dict(state='preview_only', captured=self.now.isoformat(),
-                         scope='registered_personal_schedule', revision=self.rev,
-                         daily=day, progress=progress, proactive=cards,
-                         goal_draft=draft, writes=0,
-                         apply='requires_existing_user_confirmed_preview')
-            # 仅用户单独选择复盘时，将现有简报的完成记录纳入宿主快照。
-            if self.evening:value["evening"]=life.summary(life.briefing(db,self.now),True)
+            if self.attention:
+                value=dict(state='preview_only',captured=self.now.isoformat(),writes=0,
+                           goal_attention=goal_watch.attention(db,self.scope[1],self.goal_id,self.now),
+                           quiet=proactive.quiet(self.now))
+                # Reuse the same host receipt/guard as global plan.review.
+            else:
+                value=self._personal_snapshot(db)
         self.guard()
         raw = json.dumps(value, ensure_ascii=False, sort_keys=True).encode()
         if len(raw) > 32768:
             raise ValueError('preview_limit')
         return {**value, 'sha256': sha256(raw).hexdigest()}
+
+    def _personal_snapshot(self,db):
+        day = day_plan.plan(db, self.scope[1], self.now)
+        progress = goal_progress.progress(db, self.now)
+        cards = proactive.view(db, self.now)
+        draft = None if self.goal_id is None else reschedule.preview(
+            db, self.scope[1], self.goal_id, self.now)
+        if draft and len(draft['items']) > 12:
+            raise ValueError('draft_limit')
+        value = dict(state='preview_only', captured=self.now.isoformat(),
+                     scope='registered_personal_schedule', revision=self.rev,
+                     daily=day, progress=progress, proactive=cards,
+                     goal_draft=draft, writes=0,
+                     apply='requires_existing_user_confirmed_preview')
+        # 仅用户单独选择复盘时，将现有简报的完成记录纳入宿主快照。
+        if self.evening:value["evening"]=life.summary(life.briefing(db,self.now),True)
+        return value
 
     def steps(self):
         return {NAME: ((), self._snapshot)}

@@ -54,6 +54,40 @@ def view(db,gid):
             "nextDue":r['next_due'],"checked":r['checked'],"checks":r['checks'],
             "summary":json.loads(r['summary']) if r['summary'] else None}
 
+def attention(db,owner,gid,now):
+    # 个人日程的明确只读目标；已绑定项目须走另一套项目权限，不从此处扩大范围。
+    import life
+    if not life.allowed(db,owner) or type(gid) is not int or not 0<gid<2**63:
+        raise PermissionError()
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_projects'").fetchone():
+        if db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?",(gid,)).fetchone():
+            raise PermissionError()
+    state,source=snapshot(db,gid,now)
+    if source is None:raise ValueError("goal_attention_source_unavailable")
+    title=db.execute("SELECT title FROM goals WHERE id=?",(gid,)).fetchone()[0]
+    watch=view(db,gid)
+    previous=watch["summary"] if watch else None
+    unchanged=bool(previous and watch["checks"]>=2 and previous.get("recordsChanged") is False
+                   and previous.get("sincePreviousDone")==0 and previous.get("sourceDigest")==source["sourceDigest"])
+    # 只描述最近两次登记快照，不把完成数量当作真实活动历史或持续停滞天数。
+    evidence=dict(status="registered_unchanged" if unchanged else "not_established",
+                  checked=watch["checked"] if watch else None,
+                  checks=watch["checks"] if watch else 0,
+                  watchState=watch["state"] if watch else None)
+    if state=="completed":evidence["status"]="completed"
+    priorities=[]
+    for eid,content,due,done in db.execute("""SELECT e.id,e.content,e.due,e.done FROM goal_steps s
+        JOIN entries e ON e.id=s.entry_id AND e.kind='task' WHERE s.goal_id=? ORDER BY e.id""",(gid,)):
+        if done:continue
+        at=utc(datetime.fromisoformat(due)) if due else None
+        reason="undated" if at is None else "overdue" if at<now else "upcoming"
+        rank=("overdue","undated","upcoming").index(reason)
+        priorities.append((rank,at or now,eid,dict(id=eid,title=str(content)[:160],due=due,reason=reason)))
+    priorities.sort(key=lambda row:row[:3])
+    return dict(id=gid,title=title,state=state,progress=source,evidence=evidence,
+                priorities=[row[3] for row in priorities])
+
+
 def change(db,p,now):
     now=utc(now);gid=p.get('id');rev=p.get('revision')
     if set(p)!={'action','id','revision'} or type(gid) is not int or gid<=0 or (rev is not None and (type(rev) is not str or len(rev)!=32)):

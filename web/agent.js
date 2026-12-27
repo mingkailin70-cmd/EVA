@@ -815,7 +815,13 @@ for(const app of ['Word','Excel']){
         }else if(kb){
           if(r.completion!=='registered_project_kb_search')return next(['not_delivered','unavailable'].includes(r.state)&&typeof r.note==='string'?r.note:'未获本次检索结果。');
           const data=r.observations.find(o=>o.tool===key).data;
-          if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api);
+          if(data.selectedSources){
+            put(row,'p','结果仅限所选登记文件；原已批准项目整体仍参与版本校验，不是物理仅读取所选文件。');
+            for(const source of data.selectedSources)put(row,'p',source.file+' · SHA-256 '+source.sha256);
+            if(data.coverage?.missingTerms?.length)put(row,'p','所选文件未匹配词项：'+data.coverage.missingTerms.join('、'));
+            showPartialEvidence(row,data.coverage,'outline-kb-partial-');
+          }
+          if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
           for(const review of data.comparison?.amountReviews||[]){
             const amounts=review.entries.map(e=>data.items.find(item=>item.ref===e.ref).file+' '+e.amount+review.unit);
@@ -825,6 +831,7 @@ for(const app of ['Word','Excel']){
             const where=item.locator==='csv_cell'?'CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell:
               item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 '+item.number:
               item.locator==='ocr_line'?'OCR 行 '+item.number:
+              item.locator==='pptx_table_cell_paragraph'?'幻灯片 '+item.slide+' 页 XML表格 '+item.table+' 行 '+item.row+' 单元格 '+item.cell+' · 静态段 '+item.number:
               /^pptx_slide_[0-9]+_paragraph$/.test(item.locator)?'幻灯片第 '+item.locator.split('_')[2]+' 页 · 静态文本段 '+item.number:
               item.locator==='docx_table_cell_paragraph'?'正文直系表格 '+item.table+' · XML行 '+item.row+' · XML单元格 '+item.cell+' · 格内段落 '+item.cellParagraph+' · 正文全局段落 '+item.number:
               item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 '+item.number:
@@ -861,9 +868,35 @@ for(const app of ['Word','Excel']){
     else if(web||kb){
       const q=field(web?'仅向 Bing 发送以下公开词':'本地项目关键词',web?100:80);
       const d=web&&field('限定原页域名',100,'docs.python.org'), k=web&&field('原页关键词',60);
+      let limiting=false,catalog=null,choices=[],scopeBox=null;
+      if(kb)button('限定结果文件（仍核验整个登记项目）',async()=>{
+        if(limiting)return;
+        limiting=true;scopeBox=put(panel,'fieldset','');
+        put(scopeBox,'legend','限定本次结果：请选择2–3份已登记文件');
+        put(scopeBox,'p','仍会读取原已批准项目整体进行版本一致性校验；若只允许物理读取所选文件，请取消本次操作。');
+        const resetScope=put(scopeBox,'button','恢复全项目结果');
+        resetScope.onclick=()=>{limiting=false;catalog=null;choices=[];scopeBox.remove();};
+        const box=scopeBox;
+        try{
+          const r=await post('/api/projects',{action:'kb_sources',session:job.owner});
+          if(!current()||!box.isConnected)return;
+          if(r.state!=='registered_sources'||!Array.isArray(r.files))throw Error();
+          catalog=r;
+          for(const file of r.files){
+            const label=put(box,'label','');const check=put(label,'input','');check.type='checkbox';
+            put(label,'span',file.file+' · SHA-256 '+file.sha256);
+            choices.push({check,file});
+          }
+        }catch{if(box.isConnected)put(box,'p','登记文件清单无法确认，请取消或明确恢复全项目结果。')}
+      });
       button('核对本步范围',async()=>{
+        const chosen=choices.filter(x=>x.check.checked).map(x=>({fileId:x.file.fileId,sha256:x.file.sha256}));
+        if(limiting&&(!catalog||chosen.length<2||chosen.length>3)){
+          status.textContent='请先确认登记清单，并选择2–3份文件；不会自动改为全项目结果。';return;
+        }
+        const selection=limiting?{sourceSelection:{generation:catalog.generation,files:chosen}}:{};
         const body=web?{action:'prepare',query:q.value.trim(),domain:d.value.trim(),keyword:k.value.trim(),desktop:false}:
-          {session:job.owner,action:'prepare_kb',question:q.value.trim()};
+          {session:job.owner,action:'prepare_kb',question:q.value.trim(),...selection};
         panel.replaceChildren();
         try{
           const r=await post(api,body);
@@ -1126,7 +1159,8 @@ function offerVerification(box,link,word){
 // 仅传当前会话和短时 ID，不携带路径、文件名或本机确认令牌。
 {
   const start=$('file-copy-start'), directory=$('directory-create-start'), cancel=$('file-copy-cancel'), status=$('file-copy-state');
-  let task=null, busy=false;
+  let task=null, busy=false, scopeVersion=0;
+  const scopeMessage='项目或授权范围已变更，旧回执已清除；若已提交，请在本机核对，不自动重试。';
   const finish=msg=>{task=null;busy=false;start.disabled=false;directory.disabled=false;cancel.disabled=true;status.textContent=msg;};
   async function poll(job){
     if(task!==job)return;
@@ -1134,6 +1168,7 @@ function offerVerification(box,link,word){
     try{
       const r=await post('/api/agent/file-copy',{session:job.owner,action:'status',id:job.id});
       if(task!==job)return;
+      if(r.state==='renamed'||r.state==='rename_undone'){finish('\u540c\u76ee\u5f55\u6539\u540d\u5df2\u8bfb\u56de\u6821\u9a8c\uff0cSHA-256\uff1a'+r.sha256);return;}
       if(r.state==='copied'){finish('已创建新副本，SHA-256：'+r.sha256);return;}
       if(r.state==='created'){finish('新空目录已创建并核对。');return;}
       if(r.state==='cancelled'){finish('已取消申请，未创建文件或目录。');return;}
@@ -1142,28 +1177,43 @@ function offerVerification(box,link,word){
     }catch{if(task===job)finish('状态未核实，不自动重试。');}
   }
   async function stop(){
-    const job=task;
+    const job=task, version=scopeVersion;
     if(!job)return;
     task=null;
     try{
       const r=await post('/api/agent/file-copy',{session:job.owner,action:'cancel',id:job.id});
-      finish(r.state==='cancelled'?'已取消申请。':'状态未核实；已提交操作不能撤回。');
-    }catch{finish('状态未核实；已提交操作不能撤回。');}
+      finish(version!==scopeVersion?scopeMessage:(r.state==='cancelled'?'已取消申请。':'状态未核实；已提交操作不能撤回。'));
+    }catch{finish(version!==scopeVersion?scopeMessage:'状态未核实；已提交操作不能撤回。');}
   }
   const offer=async(action)=>{
     if(busy||task)return;
     const owner=localStorage.getItem('eva.activeSession');
     if(!owner){finish('请先选择已授权会话及登记目录。');return;}
+    const version=scopeVersion;
     busy=true;start.disabled=true;directory.disabled=true;
     try{
       const r=await post('/api/agent/file-copy',{session:owner,action});
+      if(version!==scopeVersion){
+        if(r.state==='await_native'&&r.id)await post('/api/agent/file-copy',{session:owner,action:'cancel',id:r.id});
+        finish(scopeMessage);return;
+      }
       if(r.state!=='await_native'||!r.id){finish('本机选择器或登记目录未授权。');return;}
       task={owner,id:r.id};
       cancel.disabled=false;
       status.textContent='请手动打开本机选择器并核对此次操作：'+r.id;
       poll(task);
-    }catch{finish('申请未核实，不自动重试。');}
+    }catch{finish(version!==scopeVersion?scopeMessage:'申请未核实，不自动重试。');}
   };
+  function scopeChanged(){
+    scopeVersion++;
+    // 旧成功回执是历史，不留在当前项目/权限的工作台。若未提交则取消；不撤销已提交效果。
+    const job=task;task=null;cancel.disabled=true;status.textContent=scopeMessage;
+    if(job){
+      post('/api/agent/file-copy',{session:job.owner,action:'cancel',id:job.id}).catch(()=>{}).finally(()=>finish(scopeMessage));
+    }else if(!busy)finish(scopeMessage);
+  }
+  addEventListener('eva.projectRegistryChanged',scopeChanged);
+  addEventListener('storage',e=>{if(e.key===null||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))scopeChanged();});
   start.onclick=()=>offer('offer');
   directory.onclick=()=>offer('offer_directory');
   cancel.onclick=stop;
@@ -1184,6 +1234,77 @@ function offerVerification(box,link,word){
     start.disabled=false;cancel.hidden=true;out.replaceChildren();state.textContent=message;
     if(old)revoke(old.id);
   }
+  function comparisonForm(job,first,second){
+    put(out,'h3','两份公开数据原值对照（不证明独立或真实）');
+    const controls=[];
+    const picks=[first,second].map((result,i)=>{
+      const group=put(out,'fieldset','');
+      put(group,'legend','来源 '+(i+1)+'：'+result.url);
+      put(group,'small','正文 SHA-256 '+result.receipt.digest+' / '+result.receipt.observed_at);
+      const select=put(group,'select','');
+      select.setAttribute('aria-label','来源 '+(i+1)+' 观察位置');controls.push(select);
+      const choose=put(select,'option','请选择已观察的原位置');choose.value='';
+      result.passages.forEach((part,index)=>{
+        const position=Number.isInteger(part.table)?'表 '+part.table+' 行 '+part.row:Number.isInteger(part.line)?'物理行 '+part.line:part.json_pointer;
+        const opt=put(select,'option',position+': '+(part.headers?part.headers.join(' | ')+' → ':'')+part.text);
+        opt.value=String(index);
+      });
+      let column=null;
+      if(['literal_physical_lines','html_table_rows'].includes(result.data_observation)){
+        put(group,'p',result.data_observation==='html_table_rows'?'请按上述完整列头明确选择从1开始的列号。':'请指定此物理行内从1开始的列号：CSV分隔列或TXT空白分隔字段，不识别跨行记录。');
+        column=put(group,'input','');column.type='number';column.min='1';column.max='256';column.setAttribute('aria-label','来源 '+(i+1)+' 列号');controls.push(column);
+      }
+      return ()=>({index:select.value===''?-1:Number(select.value),column:column?Number(column.value):null});
+    });
+    put(out,'p','你确认两个选定值表示相同观测量、时期和单位时，填写共同条件。系统不验证这些声明，不自动换算；不确定可留空。');
+    const inputs={};
+    for(const [key,label] of Object.entries({quantity:'观测量',period:'时期/地点/条件',unit:'单位（无单位请明确填写）'})){
+      const element=put(out,'label',label+' '),input=put(element,'input','');
+      input.maxLength=80;inputs[key]=input;controls.push(input);
+    }
+    const compare=put(out,'button','对照选定原值'),answer=put(out,'div','');
+    compare.type='button';let revision=0;
+    for(const control of controls)control.addEventListener('input',()=>{revision++;answer.replaceChildren();});
+    compare.onclick=async()=>{
+      if(task!==job||document.hidden)return;
+      const stamp=++revision;compare.disabled=true;answer.replaceChildren();
+      try{
+        const r=await post(endpoint,{action:'compare_data',id:job.id,selection:picks.map(fn=>fn()),
+          conditions:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value]))});
+        if(task!==job||document.hidden||stamp!==revision)return;
+        if(r.state!=='compared'){stop('观察已经失效或范围不符；不自动重读。');return;}
+        const label={literal_equal:'所选原值字面相同，不代表口径相同。',literal_different:'所选原值字面不同，不能据此判定真实数据冲突。',insufficient:'位置或完整证据不足，不作字面对照。'};
+        const contextLabels={explicit_metadata_difference:'原文明确口径的文字不同，不能作为同口径数据；待核。',metadata_labels_agree:'已定位的明确口径标签字面一致；实际时期、地点、方法仍需核实。',metadata_pending:'缺少足够原文口径证据；即使用户声明相同，仍待核。'};
+        put(answer,'p',contextLabels[r.context_status]||contextLabels.metadata_pending);
+        put(answer,'p',label[r.literal_relation||r.comparison]);
+        put(answer,'p','用户声明：'+r.conditions.quantity+' / '+r.conditions.period+' / '+r.conditions.unit);
+        put(answer,'p',(r.shared_upstream_observed?'明确转载/上游列字面相同，可能同源。':r.relation==='possible_shared_source'?'域名或正文相同，可能同源。':'来源关系未知。')+' 不作为独立可信引用。');
+        for(const value of r.observations){
+          if(!value)continue;
+          const location=Number.isInteger(value.table)?'表 '+value.table+' 行 '+value.row+' 列 '+value.column+'（'+value.header+'）':value.json_pointer??('物理行 '+value.line+' 列 '+value.column);
+          put(answer,'p',value.url+' / '+value.observed_at+' / '+location);
+          if(value.header_sha256)put(answer,'small','列头 SHA-256 '+value.header_sha256);
+          for(const item of value.context||[])put(answer,'p','同一表 '+value.table+' 行 '+value.row+' 列 '+item.column+' '+item.header+'：'+item.value);
+          put(answer,'blockquote',value.value);
+          put(answer,'small','正文 SHA-256 '+value.body_sha256+' / 观察 SHA-256 '+value.passage_sha256);
+        }
+      }catch{if(task===job)stop('对照状态未核实，不自动重试。');}
+      finally{compare.disabled=false;}
+    };
+  }
+  async function offerSecond(job){
+    if(task!==job||document.hidden)return;
+    const stamp=++gen;
+    task={id:job.id};
+    out.replaceChildren();state.textContent='准备第二份数据的独立本机确认；原任务期限不延长。';
+    try{
+      const r=await post(endpoint,{action:'offer_data_second',id:job.id});
+      if(stamp!==gen||document.hidden){if(r.id)revoke(r.id);return;}
+      if(r.state!=='await_native'||r.id!==job.id){stop('原观察已失效；不自动重读。');return;}
+      state.textContent='请手动打开已有本机选择器，选择 '+r.id+'，明确输入并确认第二个数据地址。';
+      poll(task);
+    }catch{if(stamp===gen)stop('第二份申请未核实，不自动重发。');}
+  }
   async function poll(job){
     if(task!==job)return;
     if(document.hidden){stop('页面已切换，授权已撤回；已发送请求无法收回。');return;}
@@ -1203,21 +1324,71 @@ function offerVerification(box,link,word){
           put(out,'p','本次为单页观察。同一平台的不同报告、共同通知或互相引用，不自动证明资料独立采集；未知发布方不计入可信双源判断。');
           if(result.data_selector==='first_two_fields_year_month')put(out,'p','按指定首两字段的年、月整数匹配，不判断字段真实含义。');
           if(result.data_observation==='literal_physical_lines')put(out,'p','仅展示数据文件的原始物理行，不解析表头、公式或跨行记录，也不认定来源可信。');
-          for(const part of result.passages){
+          if(result.data_observation==='json_scalar_fields')put(out,'p','JSON: \u53ea\u663e\u793a\u5339\u914d\u5b57\u6bb5\uff0c\u4f4d\u7f6e\u4e3aJSON Pointer\uff0c\u4e0d\u4ee3\u8868\u539f\u59cb\u5b57\u8282\u533a\u95f4\u6216\u72ec\u7acb\u4e8b\u5b9e\u3002');
+          if(result.data_observation==='html_table_rows')put(out,'p','仅显示静态单层明确列头且行列完整的矩形表格；隐藏结构、合并或缺表头均不推断。没有匹配时不能据此认定原页无数据。');
+          if(result.data_observation==='embedded_json_scalar'){
+            put(out,'p','公开静态嵌入JSON：明确ID '+result.embedded_id+'；仅指定标量，不执行脚本、不枚举其他数据。');
+            put(out,'small','嵌入数据 SHA-256 '+result.embedded_sha256+' / '+result.embedded_bytes+' B');
+          }
+          if(result.data_observation==='html_section_paragraphs'){
+            const heading=result.section_heading;
+            put(out,'p','\u539fHTML\u9759\u6001\u7ae0\u8282\uff1a'+result.section_selector+' / '+result.section_state+'\uff1b\u975e\u771f\u5b9e\u6d4f\u89c8\u5668\u53ef\u89c1\u6027\u3002');
+            if(heading){
+              put(out,'p',heading.tag+' '+heading.text+' / \u8d77\u59cb\u6807\u7b7e '+heading.line+':'+heading.column+' / SHA-256 '+heading.sha256);
+              put(out,'p','\u663e\u793a '+result.passages.length+' / '+result.section_total+' \u4e2a\u9759\u6001\u6bb5\u843d\uff0c\u7565\u8fc7 '+result.section_omitted+' \u4e2a\u9690\u85cf\u6216\u4e0d\u660e\u6bb5\u843d\u3002\u884c\u5217\u662f\u539fHTML\u8d77\u59cb\u6807\u7b7e\u4f4d\u7f6e\uff0c\u6587\u5b57\u4e3a\u7a7a\u767d\u89c4\u8303\u5316\u6458\u5f55\u3002');
+              const filter=put(out,'input','');filter.type='search';filter.maxLength=60;filter.placeholder='\u672c\u5730\u8fc7\u6ee4\u5df2\u663e\u793a\u6bb5\u843d';
+              const rows=result.passages.map(part=>{
+                const row=put(out,'blockquote',part.section_paragraph+' / '+part.source_line+':'+part.source_column+' / '+part.text+' / SHA-256 '+part.sha256+(part.paragraph_sha256?' / \u6574\u6bb5 SHA-256 '+part.paragraph_sha256+' / '+part.start+'-'+part.end:''));
+                return {row,text:part.text};
+              });
+              const count=put(out,'small',rows.length+' / '+rows.length);
+              filter.oninput=()=>{
+                if(task!==job||!out.contains(filter))return;
+                const term=filter.value.trim().toLocaleLowerCase();let shown=0;
+                for(const item of rows){item.row.hidden=!!term&&!item.text.toLocaleLowerCase().includes(term);if(!item.row.hidden)shown++;}
+                count.textContent=shown+' / '+rows.length+' / \u4ec5\u672c\u5730\u8fc7\u6ee4\uff0c\u672a\u65b0\u8bfb\u7f51\u9875';
+              };
+            }else put(out,'p','\u672a\u6838\u5b9e\u552f\u4e00\u9759\u6001\u6807\u9898\uff0c\u4e0d\u663e\u793a\u5176\u4ed6\u7ae0\u8282\u3002');
+          }else for(const part of result.passages){
+            if(Number.isInteger(part.table)){
+              put(out,'p','原页表 '+part.table+' 行 '+part.row+'（从1开始，含头行）');
+              part.headers.forEach((header,i)=>put(out,'blockquote','列 '+(i+1)+' '+header+'：'+part.values[i]));
+              put(out,'small','列头 SHA-256 '+part.header_sha256+' / 行 SHA-256 '+part.sha256);
+              continue;
+            }
+            if(typeof part.json_pointer==='string'){
+              put(out,'blockquote',part.json_pointer+' ['+part.json_type+'] '+part.text+' / SHA-256 '+part.sha256);
+              if(part.value_sha256)put(out,'small','\u6574\u4e2a\u5b57\u6bb5 SHA-256 '+part.value_sha256+' / '+part.start+'-'+part.end);
+              continue;
+            }
             const where=Number.isInteger(part.line)?'原文第 '+part.line+' 行':'';
             const span=part.line_sha256?'（节选，第 '+part.start+'–'+part.end+' 个字符）':'';
             put(out,'blockquote',(where?where+span+'：':'')+part.text+' / SHA-256 '+part.sha256);
             if(part.line_sha256)put(out,'small','完整行 SHA-256 '+part.line_sha256);
           }
           put(out,'small','原页 SHA-256 '+result.receipt.digest+' / '+result.receipt.tls);
+          if(result.navigation_parent){
+            const parent=result.navigation_parent;
+            put(out,'p','\u94fe\u63a5\u6765\u81ea '+parent.parent_url+' / SHA-256 '+parent.parent_body_sha256);
+            put(out,'p',parent.title+' / SHA-256 '+parent.title_sha256+' / '+parent.url);
+          }
           if(result.navigation?.length){
             put(out,'p','同源候选地址（未访问）：选择后必须在新的本机窗口内重新输入关键词并确认。');
+            if(result.navigation_scope==='static_anchor_text')put(out,'p','\u539fHTML\u4e2d\u672a\u663e\u5f0f\u9690\u85cf\u7684\u9759\u6001\u951a\u6587\u5b57\uff0c\u4e0d\u4fdd\u8bc1\u771f\u5b9e\u89c6\u56fe\u53ef\u89c1\u6027\u3002\u76ee\u6807\u4ecd\u9700\u672c\u673a\u72ec\u7acb\u786e\u8ba4\u3002');
             result.navigation.forEach((link,index)=>{
-              const button=put(out,'button',link);
+              const detail=result.navigation_details?.[index];
+              const title=detail?.url===link?detail.title+' / '+link:link;
+              const button=put(out,'button',title);
               button.onclick=()=>offerNavigation(job,index);
             });
           }
-          if(!result.passages.length)put(out,'p','没有匹配段落。');
+          if(result.data_selector==='exact_json_pointer')put(out,'p','按用户明确输入的单一JSON Pointer定位；不通配、不追踪字段链接、不选择容器。');
+          if(!result.passages.length&&result.data_observation!=='html_section_paragraphs')put(out,'p',(result.data_selector==='exact_json_pointer'||result.data_observation==='embedded_json_scalar')?'指定路径没有定位到标量；可能不存在或是对象/数组。':'没有匹配段落。');
+          if(r.first_result)comparisonForm(job,r.first_result,result);
+          else if(r.comparison_available){
+            const button=put(out,'button','明确读取第二份公开数据用于对照');
+            button.type='button';button.onclick=()=>offerSecond(job);
+          }
           if(result.visual){
             const v=result.visual;
             const labels={visual_unavailable:'离线视觉读取未完成，不自动重试。',visual_no_match:'同页离线OCR没有匹配行。',visual_observed:'同页离线OCR视觉辅助，机器识别未复核，不作为原文或可信引用。'};
@@ -1291,14 +1462,16 @@ function offerVerification(box,link,word){
 }
 
 // 只提交本次已展示的引用编号。原文与本机输出目录均由宿主核对。
-function offerExcerpt(row,job,offer,items,current,api){
+function offerExcerpt(row,job,offer,items,current,api,method){
   function position(item){
     const ext=item.file.split('.').pop().toLowerCase();
     if(ext==='txt'||ext==='md')return '行 '+item.number;
     if(ext==='docx'&&item.locator==='paragraph')return '段落 '+item.number;
+    if(ext==='docx'&&item.locator==='docx_table_cell_paragraph')return '表格 '+item.table+' XML行 '+item.row+' XML单元格 '+item.cell+' 格内段落 '+item.cellParagraph+'（仅普通矩形表可摘录，预览核对）';
     if(ext==='xlsx'&&item.locator==='xlsx_cell')return [item.sheet,item.cell,item.valueType].join(' · ');
     if(ext==='pdf'&&item.locator==='pdf_ocr_line')
       return 'PDF 第 '+item.page+' 页 OCR (机器转录未核对,无置信度) 行 '+item.number;
+    if(ext==='pptx'&&item.locator==='pptx_table_cell_paragraph')return '幻灯片 '+item.slide+' 页 XML表格 '+item.table+' 行 '+item.row+' 单元格 '+item.cell+'（静态，非渲染）';
     const slide=/^pptx_slide_([1-9][0-9]*)_paragraph$/.exec(item.locator);
     if(ext==='pptx'&&slide)
       return '幻灯片 '+slide[1]+' 页 静态段落 '+item.number+' 字符 '+item.start+'-'+item.end;
@@ -1313,12 +1486,27 @@ function offerExcerpt(row,job,offer,items,current,api){
     const check=put(label,'input','');
     check.type='checkbox';
     put(label,'span',[item.file,location,item.quote].join(' · '));
-    return {check,ref:item.ref};
+    return {check,ref:item.ref,item,location};
   });
   const status=put(box,'p','仅限本次资料，60 秒内有效。');
   const preview=put(box,'button','预览 DOCX 保存范围');
   const cancel=put(box,'button','放弃摘录');
   const send=(action,extra)=>post(api,{session:job.owner,offer,action,...extra});
+  // 用户主动关联本次完整命中，不将待核项当作检索结论。
+  let mode,topic,pending;
+  if(method==='lexical_and'&&new Set(allowed.map(x=>x.item.file)).size>=2){
+    const modeLabel=put(box,'label','副本类型 ');
+    mode=put(modeLabel,'select','');
+    put(mode,'option','普通摘录').value='excerpt';
+    put(mode,'option','资料核查清单').value='checklist';
+    const fields=put(box,'div','');fields.hidden=true;
+    const topicLabel=put(fields,'label','核查主题（用户录入）');
+    topic=put(topicLabel,'textarea','');topic.rows=1;topic.maxLength=80;
+    const pendingLabel=put(fields,'label','待补/待核项（用户录入，未核实）');
+    pending=put(pendingLabel,'textarea','');pending.rows=1;pending.maxLength=160;
+    put(fields,'p','待核项不是检索结论，不证明资料不存在或来源独立。');
+    mode.onchange=()=>{fields.hidden=mode.value!=='checklist'};
+  }
   let dropped=false;
   cancel.onclick=()=>{
     dropped=true;
@@ -1326,15 +1514,34 @@ function offerExcerpt(row,job,offer,items,current,api){
     box.remove();
   };
   preview.onclick=async()=>{
-    const refs=choices.filter(x=>x.check.checked).map(x=>x.ref);
+    const selected=choices.filter(x=>x.check.checked);
+    const refs=selected.map(x=>x.ref);
+    const checklist=mode?.value==='checklist'?{topic:topic.value.trim(),pending:pending.value.trim()}:null;
+    if(checklist&&(!checklist.topic||!checklist.pending||new Set(selected.map(x=>x.item.file)).size<2)){
+      status.textContent='请输入核查主题和待核项，并从至少两份文件选择原文。';return;
+    }
     if(!refs.length||refs.length>3){status.textContent='请选择 1–3 条摘录。';return;}
     choices.forEach(x=>x.check.disabled=true);
+    if(mode)mode.disabled=topic.disabled=pending.disabled=true;
     preview.disabled=true;
     try{
-      const result=await send('excerpt_preview',{refs});
+      const result=await send('excerpt_preview',checklist?{refs,checklist}:{refs});
       if(!current()||dropped)return;
       if(result.state!=='await_save')throw Error();
       status.textContent='将所选 '+refs.length+' 条摘录及来源保存到 '+result.directory+' / '+result.filename+'。不会覆盖已有文件。';
+      if(checklist){
+        if(result.checklist?.topic!==checklist.topic||result.checklist?.pending!==checklist.pending)throw Error();
+        const summary=put(box,'section','');
+        put(summary,'h4','资料核查清单预览（待人工核对）');
+        put(summary,'p','核查主题（用户录入）：'+result.checklist.topic);
+        put(summary,'p','待补/待核项（用户录入，未核实）：'+result.checklist.pending);
+        put(summary,'p','下列原文为用户选择的并列资料，不证明该待核项不存在或来源独立。');
+        const list=put(summary,'ol','');
+        for(const choice of selected){
+          const item=choice.item,li=put(list,'li',[item.file,choice.location,item.quote].join(' · '));
+          put(li,'small','引用 '+item.ref+' · SHA-256 '+item.content_sha256);
+        }
+      }
       preview.hidden=true;
       const save=put(box,'button','确认保存一次 DOCX 副本');
       save.onclick=async()=>{

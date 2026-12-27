@@ -6,6 +6,9 @@ import sqlite3
 import time
 
 import goals_local
+import reschedule
+import goal_watch
+from datetime import datetime, timedelta, timezone
 
 
 def initialize(db):
@@ -152,11 +155,13 @@ class ProjectGoals:
             version=observer.execute("PRAGMA data_version").fetchone()[0]
             yield db,(epoch,version,rows)
 
-    def pair_preview(self,owner,ids,details=False):
+    def pair_preview(self,owner,ids,details=False,compare=False,weekly=False,today=False):
         with self.lock:
             self._drop_pair(owner)
             if self.closed or len(self.pairs)>=128:raise PermissionError()
-            if (type(details) is not bool or type(ids) is not list or len(ids)!=2 or ids[0]==ids[1]
+            if (type(details) is not bool or type(compare) is not bool or type(weekly) is not bool or type(today) is not bool
+                    or ((compare or weekly or today) and not details)
+                    or type(ids) is not list or len(ids)!=2 or ids[0]==ids[1]
                     or any(type(k) is not str or not 1<=len(k)<=128 for k in ids)):
                 raise ValueError()
             observer=sqlite3.connect(self.projects.path.resolve().as_uri()+"?mode=ro",
@@ -172,8 +177,8 @@ class ProjectGoals:
                 timer.daemon=True
                 timer.start()
                 self.pairs[owner]=dict(ids=tuple(ids),stamp=stamp,observer=observer,token=token,
-                                       timer=timer,end=time.monotonic()+60,details=details)
-                return dict(projects=ids,names=names,token=token,seconds=60,details=details)
+                                       timer=timer,end=time.monotonic()+60,details=details,compare=compare,weekly=weekly,today=today)
+                return dict(projects=ids,names=names,token=token,seconds=60,details=details,compare=compare,weekly=weekly,today=today)
             except Exception:
                 observer.close()
                 raise
@@ -203,6 +208,142 @@ class ProjectGoals:
                                 for e in side[:10]] for side in row["entries"]]
         return dict(writes=0,conflicts=conflicts)
 
+    @staticmethod
+    def _alternatives(db, ticket, result, now):
+        # 只比较首个已展示的一对一未来冲突；复用原目标改期算法，不生成写入票据。
+        for row in result["conflicts"][:20]:
+            if all(len(side)==1 for side in row["entries"]):
+                entries=[side[0] for side in row["entries"]]
+                if all(datetime.fromisoformat(e[1])>now for e in entries):
+                    break
+        else:
+            return dict(status="no_simple_future_conflict", options=[])
+        options=[]
+        for side,(eid,due,gid) in enumerate(entries):
+            other=datetime.fromisoformat(entries[1-side][1])
+            try:
+                draft=reschedule.preview(db,ticket["owner"],gid,now)
+            except ValueError:
+                options.append(dict(side=side,id=eid,status="unavailable"))
+                continue
+            changes=draft["items"]
+            moved=next((i for i in changes if i["id"]==eid),None)
+            # 不能把尚未移开或截断影响范围的候选称为可行方案。
+            if not moved or len(changes)>20:
+                options.append(dict(side=side,id=eid,status="unavailable"))
+                continue
+            after=datetime.fromisoformat(moved["due"])
+            duration=reschedule.SESSION_LENGTH
+            if after<other+duration and other<after+duration:
+                options.append(dict(side=side,id=eid,status="unavailable"))
+                continue
+            visible=[dict(i,title=str(i["title"])[:160],titleTruncated=len(str(i["title"]))>160) for i in changes]
+            options.append(dict(side=side,id=eid,goalId=gid,status="proposal_only",items=visible,
+                                unresolved=len(draft["advisories"]),
+                                completedPreserved=len(draft["completed_preserved"])))
+        return dict(status="proposal_only",minute=row["minute"],options=options)
+
+    @staticmethod
+    def _registered_goals(db,ticket,key,gen):
+        rows=db.execute("""SELECT g.id,g.title,g.total FROM goal_projects b
+            JOIN goals g ON g.id=b.goal_id AND g.stopped=0
+            WHERE b.owner=? AND b.project=? AND b.generation=? ORDER BY g.id LIMIT 21""",
+            (ticket["owner"],key,gen)).fetchall()
+        if len(rows)>20:raise ValueError("project_goal_limit")
+        return rows
+
+    @staticmethod
+    def _weekly(db,ticket,now):
+        # 只统计明确登记的目标；日历周按计划日期分组，无完成时间证据不推断实际完成日期。
+        local=now.astimezone(goal_watch.BJ)
+        start=local.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=local.weekday())
+        next_week=start+timedelta(days=7)
+        end=next_week+timedelta(days=7)
+        projects=[]
+        for key,(_,gen) in zip(ticket["ids"],ticket["stamp"][2]):
+            rows=ProjectGoals._registered_goals(db,ticket,key,gen)
+            counts=dict(done=0,total=0,thisWeekDue=0,thisWeekDone=0,overdue=0,thisWeekPending=0,
+                        nextWeekPending=0,undated=0)
+            goals=[];priorities=[];unresolved=[]
+            for gid,title,total in rows:
+                state,source=goal_watch.snapshot(db,gid,now) if type(total) is int else ("source_changed",None)
+                if source is None or state not in ("active","completed"):
+                    unresolved.append(gid);continue
+                goals.append(dict(id=gid,title=str(title)[:160],done=source["done"],total=source["total"],
+                                  sourceIds=source["sourceIds"],sourceDigest=source["sourceDigest"]))
+                for k in ("done","total","overdue","undated"):counts[k]+=source[k]
+                for eid,content,done,due in db.execute("""SELECT e.id,e.content,e.done,e.due FROM goal_steps s
+                    JOIN entries e ON e.id=s.entry_id AND e.kind='task'
+                    WHERE s.goal_id=? ORDER BY e.id""",(gid,)):
+                    at=datetime.fromisoformat(due).astimezone(goal_watch.BJ) if due else None
+                    if at and start<=at<next_week:
+                        counts["thisWeekDue"]+=1;counts["thisWeekDone"]+=done
+                    if done:continue
+                    if at is None:reason="undated"
+                    elif at<local:reason="overdue"
+                    elif at<next_week:
+                        reason="this_week";counts["thisWeekPending"]+=1
+                    elif at<end:
+                        reason="next_week";counts["nextWeekPending"]+=1
+                    else:continue
+                    rank=("overdue","this_week","undated","next_week").index(reason)
+                    item=dict(goalId=gid,id=eid,title=str(content)[:160],due=due,reason=reason)
+                    priorities.append((rank,at or local,eid,item))
+            priorities.sort(key=lambda x:x[:3])
+            projects.append(dict(counts=counts,goals=goals,unresolved=unresolved,
+                                 priorities=[x[3] for x in priorities[:20]],omitted=max(0,len(priorities)-20)))
+        return dict(thisWeek=start.date().isoformat(),nextWeek=next_week.date().isoformat(),
+                    endExclusive=end.date().isoformat(),projects=projects,
+                    basis="scheduled_dates_current_status_only",writes=0)
+
+    @staticmethod
+    def _today(db,ticket,result,now):
+        # 北京当日计划日期及登记完成状态；不推断实际执行时刻或外部日历。
+        local=now.astimezone(goal_watch.BJ)
+        start=local.replace(hour=0,minute=0,second=0,microsecond=0)
+        end=start+timedelta(days=1)
+        projects=[];pending=[]
+        for key,(_,gen) in zip(ticket["ids"],ticket["stamp"][2]):
+            counts=dict(today=0,done=0,pending=0,overdueToday=0,carryOver=0,undated=0)
+            items=[];unresolved=[];today_pending={}
+            for gid,title,total in ProjectGoals._registered_goals(db,ticket,key,gen):
+                state,source=goal_watch.snapshot(db,gid,now) if type(total) is int else ("source_changed",None)
+                if source is None or state not in ("active","completed"):
+                    unresolved.append(gid);continue
+                for eid,content,done,due in db.execute("""SELECT e.id,e.content,e.done,e.due FROM goal_steps s
+                    JOIN entries e ON e.id=s.entry_id AND e.kind='task' WHERE s.goal_id=? ORDER BY e.id""",(gid,)):
+                    at=datetime.fromisoformat(due).astimezone(goal_watch.BJ) if due else None
+                    item=dict(id=eid,goalId=gid,title=str(content)[:160],titleTruncated=len(str(content))>160,
+                              due=due,done=bool(done))
+                    if at and start<=at<end:
+                        counts["today"]+=1
+                        counts["done" if done else "pending"]+=1
+                        if not done:
+                            counts["overdueToday"]+=int(at<local);today_pending[eid]=item
+                        item["category"]="today"
+                    elif not done and at and at<start:
+                        counts["carryOver"]+=1;item["category"]="carry_over"
+                    elif not done and at is None:
+                        counts["undated"]+=1;item["category"]="undated"
+                    else:continue
+                    rank=("today","carry_over","undated").index(item["category"])
+                    items.append((rank,at or local,eid,item))
+            items.sort(key=lambda x:x[:3])
+            projects.append(dict(counts=counts,items=[x[3] for x in items[:20]],
+                                 unresolved=unresolved,omitted=max(0,len(items)-20)))
+            pending.append(today_pending)
+        conflicts=[]
+        for row in result["conflicts"]:
+            sides=[[pending[i][e[0]] for e in entries if e[0] in pending[i]]
+                   for i,entries in enumerate(row["entries"])]
+            if all(sides):
+                conflicts.append(dict(minute=row["minute"],counts=list(map(len,sides)),
+                                      tasks=[side[:10] for side in sides]))
+        return dict(date=start.date().isoformat(),timezone="Asia/Shanghai",captured=now.isoformat(),
+                    basis="scheduled_dates_current_status_only",projects=projects,
+                    conflicts=conflicts[:20],conflictTimesOmitted=max(0,len(conflicts)-20),
+                    conflictTimeCount=len(conflicts),writes=0)
+
     @contextmanager
     def pair_result(self,owner,token,host):
         with self.lock:
@@ -211,12 +352,17 @@ class ProjectGoals:
             self.pairs.pop(owner)
             t["timer"].cancel()
         t["owner"]=owner
+        now=datetime.now(timezone.utc)
         @contextmanager
         def checked():
             with host.lock,self.lock,self._pair_scope(owner,t["ids"],t["observer"]) as (db,stamp):
                 if (self.closed or owner in host.access_pending or stamp!=t["stamp"]
                         or time.monotonic()>=t["end"]):raise PermissionError()
-                yield self._conflicts(db,t)
+                result=self._conflicts(db,t)
+                if t["compare"]:result["alternatives"]=self._alternatives(db,t,result,now)
+                if t["weekly"]:result["weekly"]=self._weekly(db,t,now)
+                if t["today"]:result["today"]=self._today(db,t,result,now)
+                yield result
         with closing(t["observer"]):
             with checked() as result:
                 public=dict(writes=0,conflicts=[dict(minute=r['minute'],counts=list(map(len,r['entries'])))
@@ -228,8 +374,27 @@ class ProjectGoals:
                         output["tasks"]=[[dict(id=e[0],title=str(title)[:160],titleTruncated=len(str(title))>160)
                                           for e,title in zip(side[:10],titles)]
                                          for side,titles in zip(row["entries"],row["titles"])]
+            if t["compare"]:public["alternatives"]=result["alternatives"]
+            if t["weekly"]:public["weekly"]=result["weekly"]
+            if t["today"]:
+                public["today"]=result["today"]
+                if not (t["weekly"] or t["compare"]):
+                    # 仅授权今日简报时，其他日期的冲突明细不随结果返回。
+                    public["conflicts"]=result["today"]["conflicts"]
+                    public["detailTimesOmitted"]=result["today"]["conflictTimesOmitted"]
             def commit(send_one):
                 with checked() as latest:
                     if latest!=result or time.monotonic()>=t["end"]:raise PermissionError()
+                    # 复核首字节交付时的本地日期，跨周不能继续展示旧的“本周”。
+                    current_day=datetime.now(goal_watch.BJ).date()
+                    if t["weekly"] and (current_day-timedelta(days=current_day.weekday())).isoformat()!=result["weekly"]["thisWeek"]:
+                        raise PermissionError()
+                    if t["today"] and current_day.isoformat()!=result["today"]["date"]:
+                        raise PermissionError()
+                    if t["compare"]:
+                        actual=datetime.now(timezone.utc)
+                        for option in result["alternatives"]["options"]:
+                            for item in option.get("items",[]):
+                                if datetime.fromisoformat(item["due"])<=actual:raise PermissionError()
                     if send_one()!=1:raise OSError("project comparison not delivered")
             yield public,commit

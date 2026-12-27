@@ -1,0 +1,69 @@
+from unittest import TestCase
+from unittest.mock import patch
+import os
+import origin_reader,public_web as web
+from ports.web.unknown_native import NativeUnknownPicker
+from source_receipt import event,digest
+from ports.web.data_compare import context_state
+
+URL1="https://www.example.org/measurements"
+URL2="https://www.iana.org/measurements"
+HEAD=["Quantity","Period","Station Name","Station ID","Unit","Republished from","Value"]
+L=["CO2","2024-05","Station A","STA01","ppm","Original publisher","426.70"]
+R=["CO2","2024-06","Station A","STA02","ppb","Original publisher","426.70"]
+COND={"quantity":"CO2","period":"2024-05","unit":"ppm"}
+
+def table(row,headers=HEAD):
+    return "<title>Official style fixture</title><table><tr>"+"".join("<th>"+x+"</th>" for x in headers)+"</tr><tr>"+"".join("<td>"+x+"</td>" for x in row)+"</tr></table>"
+DATA={URL1:table(L),URL2:table(R)}
+def read(url,route,guard,**kw):
+    guard();body=DATA[url];r=event(url,body.encode(),"TLSv1.3",b"fixture",1,"article")
+    r.update(trust="origin_tls",redirects=0)
+    return body,r
+
+class ContextData(TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ,{"EVA_PUBLIC_DATA_COMPARE":"1","EVA_EXPLICIT_PUBLIC_TABLE":"1"}))
+        self.enterContext(patch.object(web,"network",return_value=1))
+    def pair(self,first,second,column=7,conditions=COND,term="CO2"):
+        p=NativeUnknownPicker();key=p.request("owner",{"action":"offer"})["id"]
+        with patch.dict(DATA,{URL1:first,URL2:second}),patch.object(origin_reader,"_read",side_effect=read) as transport:
+            a=p.choose_local(key,URL1,"table:"+term);p.confirm_local(key,a)
+            p.request("owner",dict(action="offer_data_second",id=key))
+            b=p.choose_local(key,URL2,"table:"+term);p.confirm_local(key,b)
+            r=p.request("owner",dict(action="compare_data",id=key,selection=[dict(index=0,column=column)]*2,conditions=conditions))
+            self.assertEqual(transport.call_count,2)
+        self.assertEqual(r["sources"],[]);self.assertFalse(r["claim_proven"])
+        return r
+    def test_conflicting_unit_period_same_name_distinct_id_shared_upstream(self):
+        r=self.pair(table(L),table(R))
+        self.assertEqual(r["comparison"],"insufficient")
+        self.assertEqual(r["literal_relation"],"literal_equal")
+        self.assertEqual(r["context_status"],"explicit_metadata_difference")
+        self.assertEqual(set(r["context_differences"]),{"unit","period","station_id"})
+        self.assertEqual(r["relation"],"possible_shared_source")
+        self.assertTrue(r["shared_upstream_observed"])
+        self.assertEqual(r["observations"][1]["body_sha256"],digest(table(R).encode()))
+        self.assertEqual(r["observations"][1]["context"][3],dict(kind="station_id",header="Station ID",column=4,value="STA02"))
+        self.assertEqual(r["observations"][1]["value"],"426.70")
+    def test_missing_metadata_or_header_and_user_claim_conflict(self):
+        r=self.pair(table(["CO2","426.70"],["Species","Value"]),table(["CO2","426.71"],["Species","Value"]),column=2)
+        self.assertEqual(r["context_status"],"metadata_pending")
+        self.assertEqual(r["relation"],"unknown")
+        r=self.pair(table(L),table(R).replace("<th>Quantity</th>","<td>Quantity</td>"))
+        self.assertIsNone(r["observations"][1])
+        self.assertEqual(r["literal_relation"],"insufficient")
+        self.assertEqual(r["context_status"],"metadata_pending")
+        r=self.pair(table(L),table(L),conditions=dict(COND,unit="ppb",period="2024-06"))
+        self.assertEqual(set(r["context_differences"]),{"unit","period"})
+        self.assertEqual(r["comparison"],"insufficient")
+
+    def test_explicit_labels_agree_without_independence(self):
+        right=L.copy();right[-2]="Another explicit upstream";right[-1]="426.71"
+        r=self.pair(table(L),table(right))
+        self.assertEqual(r["context_status"],"metadata_labels_agree")
+        self.assertEqual(r["literal_relation"],"literal_different")
+        self.assertEqual(r["relation"],"unknown")
+        self.assertFalse(r["publisher_independence_verified"])
+        self.assertEqual(context_state({"value":"426.70","line":1},{"value":"426.70","json_pointer":"/value"},COND),
+                         ("metadata_pending",[],False))
