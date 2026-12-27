@@ -7,6 +7,31 @@ from . import desktop_port as native
 from .native_handoff import LocalWriteConsent
 
 
+def installed_notepad():
+    """只核实记事本安装包，不打开窗口、不读取内容。"""
+    import os, subprocess
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = """
+    $ErrorActionPreference='Stop'
+    $apps=@(Get-AppxPackage -Name Microsoft.WindowsNotepad | Where-Object {
+        $_.PackageFamilyName -eq 'Microsoft.WindowsNotepad_8wekyb3d8bbwe' -and $_.Status -eq 'Ok'
+    })
+    if ($apps.Count -ne 1) {exit 2}
+    $exe=Join-Path $apps[0].InstallLocation 'Notepad/Notepad.exe'
+    if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'Valid') {exit 3}
+    [Console]::OutputEncoding=[Text.Encoding]::UTF8
+    [Console]::WriteLine($exe)
+    """
+    result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", command],
+                            env=dict(os.environ, PSModulePath=str(shell.parent / "Modules")),
+                            capture_output=True, timeout=10, check=True,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    path = Path(result.stdout.decode("utf-8-sig").strip())
+    if not path.is_absolute() or not native.writable_local_app(str(path)) or path.name.lower() != "notepad.exe":
+        raise PermissionError("notepad_unavailable")
+    return path
+
+
 class NativePicker:
     def __init__(self):
         self.lock = RLock()
@@ -235,36 +260,50 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
             reset()
             message.set("未完成：已失焦、权限失效或窗口不可用；请重新明确选择。")
 
-        def capture():
-            nonlocal pending
-            if operation is not None:
+        def capture(notepad=False):
+            if operation is not None or pending is not None:
                 return
             reset()
-            if task.get() not in picker.pending():
+            chosen = task.get()
+            if chosen not in picker.pending():
                 return fail()
-            path = filedialog.askopenfilename(title="选择已安装的记事本或本机测试程序", filetypes=[("程序","*.exe")])
-            if not path:
+            path = None if notepad else filedialog.askopenfilename(
+                title="选择已安装的记事本或本机测试程序", filetypes=[("程序","*.exe")])
+            if not notepad and not path:
                 return
-            try:
-                pin = picker.pin(path)
-            except Exception:
-                return fail()
-            selected_task = task.get()
-            state.clear()
-            controls.delete(0, "end")
-            message.set("请在 5 秒内自行切到刚选的程序，只登记可写控件。")
-            def done():
+            message.set("正在核对程序身份，核对完成后再切窗。")
+            def resolved(future):
                 nonlocal pending
-                pending = None
                 try:
-                    identity, items = picker.capture(selected_task, pin)
-                    state.update(task=selected_task, pin=pin, identity=identity, items=items)
-                    for i, x in enumerate(items):
-                        controls.insert("end", f"{i+1}: {x.get('name','')} / {x.get('id','')}")
-                    message.set("自行回到这里，选择控件并输入自有草稿。")
+                    pin = future.result()
                 except Exception:
-                    fail()
-            pending = root.after(5000, done)
+                    message.set("无法核实程序，请检查安装或手动选择。")
+                    return
+                if chosen != task.get() or chosen not in picker.pending():
+                    return fail()
+                message.set("请在 5 秒内自行切到所选程序的自有草稿，只登记可写控件。")
+                pending = root.after(5000, register_controls, chosen, pin)
+            run_operation(chosen, lambda:picker.pin(installed_notepad() if notepad else path), resolved)
+
+        def register_controls(chosen, pin):
+            nonlocal pending
+            pending = None
+            if chosen != task.get() or chosen not in picker.pending():
+                return fail()
+
+            def finish(result):
+                try:
+                    identity, items = result.result()
+                except Exception:
+                    return fail()
+                if chosen != task.get() or chosen not in picker.pending():
+                    return fail()
+                state.update(task=chosen, pin=pin, identity=identity, items=items)
+                for i, x in enumerate(items):
+                    controls.insert("end", f"{i+1}: {x.get('name','')} / {x.get('id','')}")
+                message.set("选择控件并输入自有草稿。" if items else "没有受支持的可写文本框，未写入。")
+
+            run_operation(chosen, lambda:picker.capture(chosen, pin), finish)
 
         def preview():
             nonlocal pending
@@ -314,7 +353,10 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
             url_tasks=ttk.Combobox(root,textvariable=url_task,state="readonly",width=55)
             url_tasks.pack()
             ttk.Button(root,text="输入网址并核对访问路径",command=lambda:choose_unknown_dialog(url_picker,url_task.get(),root)).pack(pady=3)
-        ttk.Button(root, text="选择程序并登记控件", command=capture).pack(pady=3)
+        app_row = ttk.Frame(root)
+        app_row.pack(pady=3)
+        ttk.Button(app_row, text="指定已安装的记事本", command=lambda:capture(True)).pack(side="left")
+        ttk.Button(app_row, text="选择程序并登记控件", command=capture).pack(side="left", padx=5)
         ttk.Button(root, text="明确确认并切回目标", command=preview).pack(pady=3)
         def reject():
             chosen = task.get()

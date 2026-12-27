@@ -187,3 +187,23 @@ with patch.object(tk.Tk,'iconify',hide):
         result=subprocess.run([sys.executable,"-B","-c",probe],cwd=Path(__file__).resolve().parents[1],capture_output=True,timeout=12)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertNotIn(b"Tcl_AsyncDelete",result.stderr)
+
+class InstalledNotepadTests(unittest.TestCase):
+    def test_lookup_refuses_unrelated_executable(self):
+        with patch("subprocess.run", return_value=Mock(stdout=b"C:/Temp/Notepad.exe")):
+            with self.assertRaises(PermissionError):
+                p.installed_notepad()
+
+    def test_failed_signature_does_not_fall_back(self):
+        import subprocess
+        with patch("subprocess.run",side_effect=subprocess.CalledProcessError(3,"signature")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                p.installed_notepad()
+
+    def test_lookup_does_not_start_or_select_a_window(self):
+        path=Path(os.environ["ProgramFiles"])/"WindowsApps"/"Microsoft.WindowsNotepad_test"/"Notepad"/"Notepad.exe"
+        with patch("subprocess.run", return_value=Mock(stdout=str(path).encode())) as cmd:
+            self.assertEqual(p.installed_notepad(),path)
+            self.assertTrue(cmd.call_args.kwargs["check"])
+            self.assertIn("Get-AuthenticodeSignature",cmd.call_args.args[0][-1])
+            self.assertNotIn("Start-Process",cmd.call_args.args[0][-1])

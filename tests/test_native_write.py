@@ -125,9 +125,9 @@ def hidden(root):
  def step1():
   try:
    fields=list(root.children.values());fields[1].set('x')
-   buttons={w.cget('text'):w for w in fields if w.winfo_class()=='TButton'}
+   buttons={w.cget('text'):w for w in fields[5].winfo_children() if w.winfo_class()=='TButton'}
    buttons['选择程序并登记控件'].invoke()
-   root.after(100,step2)
+   root.after(200,step2)
   except BaseException as e:errors.append(str(e));done.set()
  def step2():
   try:
@@ -138,7 +138,7 @@ def hidden(root):
   except BaseException as e:errors.append(str(e));done.set()
  def step3():
   try:
-   frames=[w for w in root.children.values() if w.winfo_class()=='TFrame'];assert len(frames)==1
+   frames=[w for w in root.children.values() if w.winfo_class()=='TFrame' and any(c.winfo_class()=='Text' for c in w.winfo_children())];assert len(frames)==1
    children=list(frames[0].children.values());texts=[w for w in children if w.winfo_class()=='Text']
    assert [w.get('1.0','end-1c') for w in texts]==[old,new]
    assert all(w.cget('state')=='disabled' for w in texts) and not commit_calls
