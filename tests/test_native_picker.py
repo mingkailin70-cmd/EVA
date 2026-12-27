@@ -115,16 +115,14 @@ class LocalRevokeTests(unittest.TestCase):
         stale_callback=picker.jobs[first][0]
         self.assertTrue(picker.cancel_pending(first))
         self.assertFalse(picker.cancel_pending(first))
-        with self.assertRaises(PermissionError):
-            registry.request("alice", {"action":"status", "id":first})
+        self.assertEqual(registry.request("alice", {"action":"status", "id":first}), {"state":"cancelled","writes":0})
         with self.assertRaises(PermissionError):
             stale_callback(0, None, "id", "draft")
         self.assertEqual(registry.request("bob", {"action":"status", "id":other})["state"], "await_native")
         replacement=registry.request("alice", {"action":"confirm"})["id"]
         picker.shutdown()
         for owner, ticket in (("alice", replacement), ("bob", other)):
-            with self.assertRaises(PermissionError):
-                registry.request(owner, {"action":"status", "id":ticket})
+            self.assertEqual(registry.request(owner, {"action":"status", "id":ticket}), {"state":"cancelled","writes":0})
         self.assertEqual(registry.jobs, {})
 
     def test_racing_browser_cancel_is_idempotent(self):

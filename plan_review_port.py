@@ -25,6 +25,14 @@ def host_note(snapshot):
         lines.append(card["title"]+"："+card["reason"])
         if refs:lines.append("已展示来源："+"、".join(refs))
         if goals:lines.append("已登记目标归属："+"、".join(goals))
+    # 补充不在优先关注卡中的行动建议，保留原有来源标记。
+    def actions(cards):
+        return dict.fromkeys((item["title"],item["reason"]) for item in cards)
+    shown=actions(card for card in snapshot["daily"]["focus"] if card["kind"]!="none")
+    extra=[pair for pair in actions(snapshot["daily"]["steps"]) if pair not in shown]
+    if extra:
+        lines.append("补充行动建议（仅供参考）：")
+        lines.extend(title+"："+reason for title,reason in extra)
     if "evening" in snapshot:lines.append(snapshot["evening"])
     return "\n".join(lines)
 

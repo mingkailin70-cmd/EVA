@@ -11,6 +11,7 @@ class PreviewRegistry:
         self.picker = picker
         self.allow_write = allow_write is True
         self.jobs = {}
+        self.receipts = {}
         self.lock = threading.Lock()
 
     def _current(self, owner, session, task):
@@ -31,7 +32,7 @@ class PreviewRegistry:
                 result = job.browser_confirm(binding)
                 # 仅登记回调。不能由网页选择前台应用或读取控件。
                 self.picker.offer(task, lambda *args: self._selected(job, *args),
-                                  cancel=lambda: self._remove(job))
+                                  cancel=lambda: self._remove(job, local=True))
                 timer = threading.Timer(60, self._remove, args=(job,))
                 timer.daemon = True
                 job.timer = timer
@@ -46,21 +47,58 @@ class PreviewRegistry:
         task=data["id"]
         with self.lock:
             job=self.jobs.get(task)
+            receipt=self._receipt(session,task,data["action"])
+        if receipt is not None:
+            return receipt
         if not job or job.binding != (session,session,task):
             raise PermissionError()
         if data["action"]=="cancel":
             return self._remove(job) or dict(state="cancelled",writes=None)
-        return job.status(job.binding)
+        try:
+            return job.status(job.binding)
+        except PermissionError:
+            with self.lock:
+                receipt=self._receipt(session,task,data["action"])
+            if receipt is not None:
+                return receipt
+            raise
 
-    def _remove(self, job):
+    def _receipt(self, session, task, action):
+        entry=self.receipts.get(task)
+        if not entry:
+            return None
+        owner, deadline, result = entry
+        if time.monotonic() >= deadline:
+            self.receipts.pop(task,None)
+            return None
+        if owner != session:
+            raise PermissionError()
+        if action == "cancel":
+            self.receipts.pop(task,None)
+            return dict(state="cancelled",writes=result["writes"])
+        return dict(result)
+
+    def _remove(self, job, *, local=False):
         task = job.binding[2]
         with self.lock:
             if self.jobs.pop(task,None) is not job:
                 return
+            if local:
+                # Only a bounded receipt; the native grant was already removed.
+                now=time.monotonic()
+                self.receipts={k:v for k,v in self.receipts.items() if v[1]>now}
+                if len(self.receipts)>=8:
+                    self.receipts.pop(next(iter(self.receipts)))
+                self.receipts[task]=(job.binding[1],now+30,dict(state="revoking",writes=None))
         if hasattr(job, "timer"):
             job.timer.cancel()
         result = job.cancel(job.binding)
         self.picker.discard(task)
+        if local:
+            with self.lock:
+                entry=self.receipts.get(task)
+                if entry and entry[1]>time.monotonic():
+                    self.receipts[task]=(entry[0],entry[1],result)
         return result
 
     def _selected(self, job, hwnd, pin, control, proposal, expected_identity=None):

@@ -626,10 +626,12 @@ for(const app of ['Word','Excel']){
         if(result.state==='complete' && result.review?.writes===0)
           return finish(result.review.changed?'已预览差异，未写入。':'内容一致，未写入。');
         if(result.state==='read_back'&&result.writes===1)return finish('本机明确确认后已写入一次并读回核对。');
+        if(result.state==='cancelled')return finish(result.writes===0?'本机已撤回，未写入。':'本机已撤回；若已提交写入，请核对目标。');
+        if(result.state==='revoking')status.textContent='本机正在撤回，请等待结果。';
         if(result.state==='write_uncertain')return finish('写入结果未知，请核对目标；不会自动重试。');
         if(result.state==='await_local_write')status.textContent='已预览，等待本机明确确认；网页不能写入。';
         if(['checking_write','writing'].includes(result.state))status.textContent='本机已确认，正在核对并写回；请勿切换目标。';
-        if(!['await_native','running','await_local_write','checking_write','writing'].includes(result.state))
+        if(!['await_native','running','await_local_write','checking_write','writing','revoking'].includes(result.state))
           return finish(result.writes===0?'窗口授权失败或已失效，未写入。':'结果未知，请核对目标；不会自动重试。');
       }
     }catch{if((!id&&!task)||task===id)finish('状态不可用，请自行核对目标，不会自动重试。');}
