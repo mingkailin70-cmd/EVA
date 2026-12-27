@@ -34,6 +34,14 @@ def xml(data):
     except ET.ParseError:raise ParseRefused("invalid_xml") from None
 
 
+def refuse_hidden_docx(root):
+    # 静态提取无法可靠求解隐藏属性的样式继承；存在有效隐藏声明就拒绝本文件。
+    tags={W+name for name in ("vanish","webHidden","specVanish")}
+    if any(node.tag in tags and node.get(W+"val","true") not in ("0","false","off")
+           for node in root.iter()):
+        raise ParseRefused("hidden_docx_text")
+
+
 def docx_segments(raw):
     if not 0<len(raw)<=DOCX_LIMIT:raise ParseRefused("docx_size_bound")
     try:
@@ -70,6 +78,20 @@ def docx_segments(raw):
                    "vba" in (e.get("ContentType") or "").casefold() for e in types):
                 raise ParseRefused("macro_refused")
             document=read_xml("word/document.xml")
+            # 仅检查标准本地样式部件，不跟随任意关系目标或读取其他文档。
+            styles=("word/styles.xml","word/stylesWithEffects.xml")
+            if "word/_rels/document.xml.rels" in seen:
+                relationships=read_xml("word/_rels/document.xml.rels")
+                for rel in relationships:
+                    kind=(rel.get("Type") or "").rsplit("/",1)[-1]
+                    if kind not in ("styles","stylesWithEffects"):continue
+                    target="word/"+kind+".xml"
+                    if (rel.get("Target") not in (kind+".xml","/"+target)
+                            or rel.get("TargetMode","Internal")!="Internal" or target not in seen):
+                        raise ParseRefused("hidden_docx_style_scope")
+            for name in styles:
+                if name in seen:refuse_hidden_docx(read_xml(name))
+            refuse_hidden_docx(document)
     except (zipfile.BadZipFile,KeyError,RuntimeError,NotImplementedError,ValueError,OSError) as exc:
         if isinstance(exc,ParseRefused):raise
         raise ParseRefused("invalid_docx") from None

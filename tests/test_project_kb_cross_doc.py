@@ -136,6 +136,54 @@ class CrossDocumentKB(unittest.TestCase):
         self.assertNotIn("900",json.dumps(self.frames,ensure_ascii=False))
         self.assertNotIn("low.txt",json.dumps(self.frames,ensure_ascii=False))
 
+    def test_hidden_docx_not_indexed(self):
+        from project_files import Refused
+        w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        rootrel="http://schemas.openxmlformats.org/package/2006/relationships"
+        relbase="http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+        types='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>'
+        rootrels=f'<Relationships xmlns="{rootrel}"><Relationship Id="rId1" Type="{relbase}officeDocument" Target="word/document.xml"/></Relationships>'
+        stylerels=f'<Relationships xmlns="{rootrel}"><Relationship Id="rId1" Type="{relbase}styles" Target="styles.xml"/></Relationships>'
+        def write_doc(runprops,styles="",relationship=stylerels):
+            body=f'<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>visible memo</w:t></w:r><w:r><w:rPr>{runprops}</w:rPr><w:t>hiddensecret123</w:t></w:r></w:p></w:body></w:document>'
+            with zipfile.ZipFile(self.b,"w",compression=zipfile.ZIP_STORED) as z:
+                z.writestr("[Content_Types].xml",types)
+                z.writestr("_rels/.rels",rootrels)
+                z.writestr("word/document.xml",body)
+                z.writestr("word/_rels/document.xml.rels",relationship)
+                z.writestr("word/styles.xml",f'<w:styles xmlns:w="{w}">{styles}</w:styles>')
+        for props,styles in (('<w:vanish/>',''),('<w:webHidden w:val="true"/>',''),
+          ('<w:rStyle w:val="Hidden"/>','<w:style w:type="character" w:styleId="Hidden"><w:rPr><w:vanish/></w:rPr></w:style>'),
+          ('<w:rStyle w:val="Child"/>','<w:style w:type="character" w:styleId="Parent"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:type="character" w:styleId="Child"><w:basedOn w:val="Parent"/></w:style>'),
+          ('','<w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>')):
+            with self.subTest(props=props):
+                write_doc(props,styles)
+                # Real registration refresh must fail closed before hidden content can be indexed.
+                try:self.store.refresh("alice",self.project)
+                except Refused as exc:self.assertIn("hidden_docx",str(exc))
+                else:
+                    observed=self.search("hiddensecret123")
+                    self.fail("hidden DOCX indexed: "+str([x["quote"] for x in observed["items"]]))
+        for target in ("other.xml","https://example.invalid/style.xml"):
+            with self.subTest(target=target):
+                write_doc("",relationship=stylerels.replace('Target="styles.xml"',f'Target="{target}"'))
+                with self.assertRaisesRegex(Refused,"hidden_docx_style_scope"):
+                    self.store.refresh("alice",self.project)
+        # Simulate a legacy registration made before the guard, then use real new read path.
+        from unittest.mock import patch
+        write_doc('<w:vanish/>')
+        with patch.object(docs,"refuse_hidden_docx",lambda *_:None):
+            self.store.refresh("alice",self.project)
+        try:
+            result,code=self.confirm(self.prepare("hiddensecret123"))
+        except (Denied,Refused):pass
+        else:
+            self.assertNotEqual(code,200)
+            self.assertNotIn("hiddensecret123",str(result))
+        write_doc('<w:vanish w:val="0"/>')
+        self.store.refresh("alice",self.project)
+        self.assertEqual(self.search("hiddensecret123")["items"][0]["quote"],"visible memohiddensecret123")
+
     def test_exact_and_precedes_cross_file(self):
         result=self.search("包装纸张 哑光纸")
         self.assertEqual(result["method"],"lexical_and")
