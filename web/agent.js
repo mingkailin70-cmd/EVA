@@ -1276,6 +1276,13 @@ function offerVerification(box,link,word){
         const label={literal_equal:'所选原值字面相同，不代表口径相同。',literal_different:'所选原值字面不同，不能据此判定真实数据冲突。',insufficient:'位置或完整证据不足，不作字面对照。'};
         const contextLabels={explicit_metadata_difference:'原文明确口径的文字不同，不能作为同口径数据；待核。',metadata_labels_agree:'已定位的明确口径标签字面一致；实际时期、地点、方法仍需核实。',metadata_pending:'缺少足够原文口径证据；即使用户声明相同，仍待核。'};
         put(answer,'p',contextLabels[r.context_status]||contextLabels.metadata_pending);
+        // 先列出不一致的字段，避免把相同数值误读为同口径。
+        if(r.context_differences?.length){
+          const fields={unit:'单位',quantity:'观测量',metric:'指标',period:'时期',year:'年份',month:'月份',date:'日期',
+            station:'站点',site:'站点',station_id:'站点编号',site_id:'站点编号',station_name:'站点名称',site_name:'站点名称',station_code:'站点代码',site_code:'站点代码'};
+          const labels=new Set(r.context_differences.map(k=>fields[k]||k));
+          put(answer,'p','须核对字段：'+[...labels].join('、')+'。请对照下方原表及声明。');
+        }
         put(answer,'p',label[r.literal_relation||r.comparison]);
         put(answer,'p','用户声明：'+r.conditions.quantity+' / '+r.conditions.period+' / '+r.conditions.unit);
         put(answer,'p',(new Set(r.direct_upstream_observed?.map(x=>x.direction)).size===2?'两份表格的上游列相互指向，不能视为独立证据。':r.direct_upstream_observed?.length?'一份表格的上游列指向另一份的原网址，可能存在转引。':r.shared_upstream_observed?'明确转载/上游列字面相同，可能同源。':r.relation==='possible_shared_source'?'域名或正文相同，可能同源。':'来源关系未知。')+' 不作为独立可信引用。');

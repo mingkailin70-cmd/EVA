@@ -67,6 +67,8 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
             assert rr['observations'][0]['body_sha256']==digest(DATA[URL1].encode())
             assert rr['observations'][1]['body_sha256']==digest(DATA[URL2].encode())
             expect(out).to_contain_text('原文明确口径的文字不同')
+            expect(out).to_contain_text('须核对字段：')
+            expect(out).to_contain_text('站点编号')
             expect(out).to_contain_text('表 1 行 2 列 7（Value）')
             expect(out).to_contain_text('同一表 1 行 2 列 4 Station ID：STA02')
             expect(out).to_contain_text('同一表 1 行 2 列 5 Unit：ppb')
