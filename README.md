@@ -1,6 +1,6 @@
 # EVA
 
-当前发布 **V1.16.11**，健康接口沿用 `1.16-local`。见[最近五版与验收范围](V116-PLAN.md)。
+当前发布 **V1.16.12**，健康接口沿用 `1.16-local`。见[最近五版与验收范围](V116-PLAN.md)。
 
 用 python -B verify_baseline.py 目录路径 按最新发布清单核对产品文件。运行测试用 python -B -m unittest discover -s tests。
 
