@@ -2,6 +2,8 @@
 import io, zipfile, xml.etree.ElementTree as ET
 from pathlib import PurePosixPath
 import hashlib,unicodedata,json
+import re
+from decimal import Decimal
 import image_ocr as ocr
 
 TXT_LIMIT=16384
@@ -271,6 +273,38 @@ def partial_term_evidence(words, partial):
     return {"partialEvidence":{"items":list(items.values()),"termEvidence":terms_found}}
 
 
+_BUDGET_LINE = re.compile(
+    r"(?P<metric>[\u4e00-\u9fffA-Za-z0-9_-]{0,36}预算)[ ：:\t]*"
+    r"(?P<amount>[0-9]{1,16}(?:\.[0-9]{1,2})?)[ \t]*元"
+    r"(?:（(?:合同草案|预算表)）)?[。]?"
+)
+
+
+def budget_reviews(shown):
+    # 只比较已展示原文中的完整预算行，保留期间等前缀，不根据文件名推断归属。
+    groups = {}
+    for row in shown:
+        if row.get("locator") == "xlsx_cell" and row.get("valueType") == "text":
+            kind = "excel"
+        elif row.get("locator") == "paragraph" and row.get("start") == 1:
+            kind = "word"
+        else:
+            continue
+        match = _BUDGET_LINE.fullmatch(row["quote"].strip())
+        if match:
+            groups.setdefault(match["metric"], []).append((kind, row, match["amount"]))
+    reviews = []
+    for metric, entries in groups.items():
+        if len({kind for kind, _, _ in entries}) < 2:
+            continue
+        if len({Decimal(value) for _, _, value in entries}) < 2:
+            continue
+        # 仅提示字面金额不同，原引用留在 items，不新增决策冲突或选定正确值。
+        reviews.append({"metric": metric, "unit": "元", "status": "needs_review",
+                        "entries": [{"ref": row["ref"], "amount": value} for _, row, value in entries]})
+    return reviews
+
+
 def search(rows,query):
     words=terms(query)
     matches=[];partial=[]
@@ -310,6 +344,8 @@ def search(rows,query):
         result["comparison"]={"state":"parallel_evidence_only","shownFiles":len(groups),
             "files":[{"file":name,"matchedPassages":len(by_file[name]),"refs":refs}
                      for name,refs in groups.items()]}
+        if reviews := budget_reviews(found):
+            result["comparison"]["amountReviews"] = reviews
     if matches or len(words)<2:return result
 
     # No passage contains all terms. Show separately sourced term evidence only

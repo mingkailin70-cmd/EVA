@@ -341,6 +341,13 @@ $('project-confirm').onclick=async()=>{
     const groups=put(box,'ul','');
     for(const file of d.comparison.files){const row=put(groups,'li',file.file+' · 匹配 '+file.matchedPassages+' 段 ');for(const ref of file.refs)kbSourceLink(row,by,ref)}
    }
+   for(const review of d.comparison?.amountReviews||[]){
+    const line=put(box,'p',review.metric+'金额不同，请核对期间和口径。');
+    for(const entry of review.entries){
+     put(line,'span',' '+entry.amount+review.unit+' ');
+     kbSourceLink(line,by,entry.ref);
+    }
+   }
    const hits=put(box,'ol',''),detail=put(box,'ol','');
    for(const item of d.items){
     const where=kbLocation(item);

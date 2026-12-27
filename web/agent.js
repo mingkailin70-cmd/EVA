@@ -817,6 +817,10 @@ for(const app of ['Word','Excel']){
           const data=r.observations.find(o=>o.tool===key).data;
           if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
+          for(const review of data.comparison?.amountReviews||[]){
+            const amounts=review.entries.map(e=>data.items.find(item=>item.ref===e.ref).file+' '+e.amount+review.unit);
+            put(row,'p',review.metric+'金额不同，请核对期间和口径。'+amounts.join('、'));
+          }
           for(const item of data.items){
             const where=item.locator==='csv_cell'?'CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell:
               item.locator==='pdf_ocr_line'?'PDF 第 '+item.page+' 页 OCR 行 '+item.number:
