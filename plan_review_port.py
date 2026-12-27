@@ -14,6 +14,20 @@ import reschedule
 NAME = 'plan.review'
 
 
+def host_note(snapshot):
+    # 宿主展示已授权的快照；模型仍只选择工具名和数量。
+    lines=[snapshot["daily"]["summary"],snapshot["progress"]]
+    for card in snapshot["daily"]["focus"]:
+        if card["kind"]=="none":continue
+        labels={"task":"代办","rule":"周期","goal":"目标"}
+        refs=[labels[r["kind"]]+"#"+str(r["id"]) for r in card["refs"]]
+        goals=[f"{g['title']} (目标#{g['goal_id']}, 代办#{g['task_id']})" for g in card.get("goalRefs",[])]
+        lines.append(card["title"]+"："+card["reason"])
+        if refs:lines.append("已展示来源："+"、".join(refs))
+        if goals:lines.append("已登记目标归属："+"、".join(goals))
+    return "\n".join(lines)
+
+
 class PlanReviewPort:
     """The host supplies a fresh explicit grant; the model sees only NAME."""
     def __init__(self, connect, owner, session, task, current, *, goal_id=None,

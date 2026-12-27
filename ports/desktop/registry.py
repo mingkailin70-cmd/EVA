@@ -29,7 +29,8 @@ class PreviewRegistry:
             try:
                 result = job.browser_confirm(binding)
                 # 仅登记回调。不能由网页选择前台应用或读取控件。
-                self.picker.offer(task, lambda *args: self._selected(job, *args))
+                self.picker.offer(task, lambda *args: self._selected(job, *args),
+                                  cancel=lambda: self._remove(job))
                 timer = threading.Timer(60, self._remove, args=(job,))
                 timer.daemon = True
                 job.timer = timer

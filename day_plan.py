@@ -48,7 +48,7 @@ def _build(db, session, now):
     slots = defaultdict(list)
     refs = defaultdict(list)
     rows = db.execute("""SELECT id,due, content FROM entries WHERE kind='task' AND done=0
-                         AND due>=? AND due<? ORDER BY due,id""",
+                         AND julianday(due)>=julianday(?) AND julianday(due)<julianday(?) ORDER BY julianday(due),id""",
                       (now.astimezone(life.UTC).isoformat(), end.astimezone(life.UTC).isoformat()))
     for row in rows:
         due = datetime.fromisoformat(row["due"]).astimezone(life.BJ)
@@ -86,7 +86,7 @@ def _build(db, session, now):
         describe(first)
     if brief["late"]:
         add("核对最早逾期的待办", _short(brief["late"][0]) + "。已做完可标记完成，否则考虑重新安排。")
-        late=db.execute("SELECT id,due FROM entries WHERE kind='task' AND done=0 AND due IS NOT NULL AND due<? ORDER BY due,id LIMIT 1",(now.astimezone(life.UTC).isoformat(),)).fetchone()
+        late=db.execute("SELECT id,due FROM entries WHERE kind='task' AND done=0 AND due IS NOT NULL AND julianday(due)<julianday(?) ORDER BY julianday(due),id LIMIT 1",(now.astimezone(life.UTC).isoformat(),)).fetchone()
         if late:ranked.append((2,late["due"],{**steps[-1],"kind":"overdue","refs":[{"kind":"task","id":late["id"]}],"sourceCount":1}))
     if first and not urgent:
         describe(first)
@@ -129,6 +129,15 @@ def _build(db, session, now):
     if watch:
         ranked.append(watch)
     focus=[x[2] for x in sorted(ranked,key=lambda x:(x[0],x[1]))[:3]]
+    # 仅为已展示的冲突来源附上实际目标归属，不推测项目关系。
+    for card in focus:
+        if card["kind"]!="conflict":continue
+        card["goalRefs"]=[]
+        for ref in card["refs"]:
+            if ref["kind"]!="task":continue
+            row=db.execute("""SELECT g.id,g.title FROM goal_steps s JOIN goals g ON g.id=s.goal_id
+                              WHERE s.entry_id=? AND g.stopped=0""",(ref["id"],)).fetchone()
+            if row:card["goalRefs"].append(dict(task_id=ref["id"],goal_id=row[0],title=_short(row[1],32)))
     if not focus:
         focus=[{"kind":"none","title":"暂无需要立即关注的登记提醒或目标复查","reason":"可以继续查看下方日常建议；未核对外部日历。","refs":[],"sourceCount":0}]
     return {"summary": summary, "steps": steps, "tools": tools,"focus":focus}

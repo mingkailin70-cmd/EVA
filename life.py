@@ -166,7 +166,7 @@ def briefing(db, now):
     def utc(t):
         return t.astimezone(UTC).isoformat()
     due=list(db.execute("""SELECT due,content FROM entries WHERE kind='task' AND done=0
-        AND due IS NOT NULL AND due<? ORDER BY due,id""",(utc(end+timedelta(days=1)),)))
+        AND due IS NOT NULL AND julianday(due)<julianday(?) ORDER BY julianday(due),id""",(utc(end+timedelta(days=1)),)))
     result={'day':start.date().isoformat(),'late':[], 'today':[], 'tomorrow':[], 'completed':[], 'conflicts':[]}
     slots={}
     for row in due:

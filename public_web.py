@@ -5,6 +5,7 @@ import re
 import ssl
 import time
 from html.parser import HTMLParser
+from ports.web.static_blocks import StaticBlocks
 from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
 from research import network
@@ -150,33 +151,14 @@ class SearchPage(HTMLParser):
                 self.hits[url]=title[:160]
 
 
-class Article(HTMLParser):
+class Article(StaticBlocks):
+    tags={"p","h1","title"}
     def __init__(self):
         super().__init__()
-        self.skip=0
-        self.parts=[]
         self.blocks=[]
-        self.tag=None
 
-    def handle_starttag(self,tag,attrs):
-        if tag in ("script","style","nav","footer","form","aside","noscript","template"):
-            self.skip+=1
-        elif not self.skip and tag in ("p","h1","title"):
-            self.tag=tag
-            self.parts=[]
-
-    def handle_data(self,data):
-        if self.tag and not self.skip:
-            self.parts.append(data)
-
-    def handle_endtag(self,tag):
-        if tag in ("script","style","nav","footer","form","aside","noscript","template"):
-            self.skip=max(0,self.skip-1)
-        if self.tag==tag:
-            line=" ".join("".join(self.parts).split())
-            if line:
-                self.blocks.append((tag,line))
-            self.tag=None
+    def emit(self,tag,line):
+        self.blocks.append((tag,line))
 
 
 def find(query, engine, route, guard, events):

@@ -12,19 +12,29 @@ class NativePicker:
         self.jobs = {}
         self.closed = False
 
-    def offer(self, task, callback):
+    def offer(self, task, callback, cancel=None):
         with self.lock:
-            if self.closed or task in self.jobs or not callable(callback):
+            if self.closed or task in self.jobs or not callable(callback) or (cancel is not None and not callable(cancel)):
                 raise PermissionError("picker_unavailable")
-            self.jobs[task] = (callback, time.monotonic() + 60)
+            self.jobs[task] = (callback, time.monotonic() + 60, cancel)
 
     def discard(self, task):
         with self.lock:
             self.jobs.pop(task, None)
 
+    def cancel_pending(self, task):
+        # Local rejection removes the offer first; host callback revokes the same ticket.
+        with self.lock:
+            entry = self.jobs.pop(task, None)
+        if entry is None:
+            return False
+        if entry[2] is not None:
+            entry[2]()
+        return True
+
     def pending(self):
         with self.lock:
-            return tuple(t for t, (_, end) in self.jobs.items() if time.monotonic() < end)
+            return tuple(t for t, (_, end, _) in self.jobs.items() if time.monotonic() < end)
 
     def _active(self, task):
         if task not in self.pending():
@@ -67,13 +77,17 @@ class NativePicker:
             raise ValueError("invalid_owned_draft")
         with self.lock:
             self._active(task)
-            callback, _ = self.jobs.pop(task)
+            callback, _, _ = self.jobs.pop(task)
         callback(identity["hwnd"], pin, control, proposal, identity)
 
     def shutdown(self):
         with self.lock:
             self.closed = True
+            jobs = tuple(self.jobs.values())
             self.jobs.clear()
+        for _, _, cancel in jobs:
+            if cancel is not None:
+                cancel()
         from threading import current_thread
         thread = getattr(self, "thread", None)
         if thread and thread is not current_thread():
@@ -181,6 +195,15 @@ def start_picker(*,file_picker=None):
             ttk.Button(root,text="选择文件并核对副本",command=lambda:choose_file_dialog(file_picker,file_task.get(),root)).pack(pady=3)
         ttk.Button(root, text="选择程序并登记控件", command=capture).pack(pady=3)
         ttk.Button(root, text="明确确认并切回目标", command=preview).pack(pady=3)
+        def reject():
+            chosen = task.get()
+            reset()
+            if picker.cancel_pending(chosen):
+                message.set("本次待选择授权已撤回。")
+            else:
+                message.set("当前没有待选择授权；已开始请求请在工作台取消。")
+
+        ttk.Button(root, text="撤回本次待选择授权", command=reject).pack(pady=3)
         def refresh():
             if picker.closed:
                 close()

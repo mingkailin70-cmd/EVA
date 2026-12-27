@@ -1,49 +1,22 @@
 """Host-owned, read-only web session over EVA V1.13.1 public_web.
 Do not expose prepare/confirm directly to an untrusted planner."""
 import threading,time,secrets,re
-from html.parser import HTMLParser
+from .static_blocks import StaticBlocks
 from urllib.parse import urlsplit,quote
 import public_web as web
 import source_receipt as provenance
 
-class TextBlocks(HTMLParser):
-    """Read-only textual extraction of paragraphs and definition/list entries."""
-    ignored={"head","header","script","style","nav","footer","form","aside","noscript","template"}
-    blocks={"p","dd","li"}
+class TextBlocks(StaticBlocks):
+    """只读静态段落；不把明确隐藏的节点作为正文证据。"""
+    ignored=StaticBlocks.ignored|{"head"}
+    tags={"p","dd","li"}
     def __init__(self):
         super().__init__()
-        self.skip=[]
-        self.parts=[]
         self.lines=[]
-        self.active=None
 
-    def flush(self):
-        line=" ".join("".join(self.parts).split())
-        if line:
-            self.lines.append(line)
-        self.parts=[]
-        self.active=None
+    def emit(self,tag,line):
+        self.lines.append(line)
 
-    def handle_starttag(self,tag,attrs):
-        attrs=dict(attrs)
-        if tag in self.ignored or (tag=="div" and attrs.get("role")=="navigation"):
-            if not self.skip:self.flush()
-            self.skip.append(tag)
-        elif self.skip:
-            if tag==self.skip[-1]:self.skip.append(tag)
-        elif tag in self.blocks:
-            self.flush()
-            self.active=tag
-        elif self.active and tag=="br":
-            self.parts.append(" ")
-
-    def handle_endtag(self,tag):
-        if self.skip:
-            if self.skip[-1]==tag:self.skip.pop()
-        elif tag==self.active:self.flush()
-
-    def handle_data(self,data):
-        if self.active and not self.skip:self.parts.append(data)
 
 def checked(url):
     u=web.normalized(url)

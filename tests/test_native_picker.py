@@ -103,3 +103,89 @@ with patch.object(tk.Tk,'iconify',hide):
                                 capture_output=True, timeout=12)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"Tcl_AsyncDelete", result.stderr)
+
+
+class LocalRevokeTests(unittest.TestCase):
+    def test_real_registry_native_rejection_and_close(self):
+        from ports.desktop.registry import PreviewRegistry
+        picker=p.NativePicker()
+        registry=PreviewRegistry(picker)
+        first=registry.request("alice", {"action":"confirm"})["id"]
+        other=registry.request("bob", {"action":"confirm"})["id"]
+        stale_callback=picker.jobs[first][0]
+        self.assertTrue(picker.cancel_pending(first))
+        self.assertFalse(picker.cancel_pending(first))
+        with self.assertRaises(PermissionError):
+            registry.request("alice", {"action":"status", "id":first})
+        with self.assertRaises(PermissionError):
+            stale_callback(0, None, "id", "draft")
+        self.assertEqual(registry.request("bob", {"action":"status", "id":other})["state"], "await_native")
+        replacement=registry.request("alice", {"action":"confirm"})["id"]
+        picker.shutdown()
+        for owner, ticket in (("alice", replacement), ("bob", other)):
+            with self.assertRaises(PermissionError):
+                registry.request(owner, {"action":"status", "id":ticket})
+        self.assertEqual(registry.jobs, {})
+
+    def test_racing_browser_cancel_is_idempotent(self):
+        from ports.desktop.registry import PreviewRegistry
+        from threading import Barrier, Thread
+        picker=p.NativePicker();registry=PreviewRegistry(picker)
+        task=registry.request("alice", {"action":"confirm"})["id"]
+        callback=picker.jobs[task][0]
+        barrier=Barrier(2);errors=[]
+        def browser():
+            try:
+                barrier.wait(2)
+                registry.request("alice", {"action":"cancel", "id":task})
+            except PermissionError:
+                pass  # Already revoked by native cancellation.
+            except Exception as e:errors.append(e)
+        thread=Thread(target=browser);thread.start();barrier.wait(2)
+        picker.cancel_pending(task);thread.join(3)
+        self.assertFalse(thread.is_alive());self.assertFalse(errors)
+        self.assertNotIn(task, registry.jobs);self.assertNotIn(task,picker.pending())
+        with self.assertRaises(PermissionError):callback(0,None,"id","draft")
+
+    def test_close_does_not_revoke_consumed_offer(self):
+        picker=p.NativePicker();selected=Mock();cancel=Mock()
+        identity={"hwnd":42,"pid":1,"started":20,"image":"fixture"}
+        picker.offer("claimed",selected,cancel=cancel)
+        with patch.object(p.native,"window_identity",return_value=identity):
+            picker.confirm("claimed",Mock(),identity,"id","draft")
+        selected.assert_called_once()
+        self.assertFalse(picker.cancel_pending("claimed"))
+        picker.shutdown()
+        cancel.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows Tk")
+    def test_hidden_native_button_revokes_only_selected_request(self):
+        import subprocess,sys
+        probe = r'''import tkinter as tk, threading
+from unittest.mock import patch
+from ports.desktop.native_picker import start_picker
+from ports.desktop.registry import PreviewRegistry
+done=threading.Event();shared={}
+def hide(root):
+ root.withdraw()
+ def check():
+  if not shared:
+   root.after(100,check);return
+  p,r,a,b=shared['values'];fields=list(root.children.values());fields[1].set(a)
+  fields[-1].invoke()
+  assert a not in p.pending() and a not in r.jobs and b in r.jobs
+  assert not root.winfo_ismapped()
+  done.set()
+ root.after(400,check)
+with patch.object(tk.Tk,'iconify',hide):
+ p=start_picker();r=PreviewRegistry(p)
+ a=r.request('alice',{'action':'confirm'})['id'];b=r.request('bob',{'action':'confirm'})['id']
+ shared['values']=(p,r,a,b)
+ try: assert done.wait(4)
+ finally:p.shutdown()
+ assert not r.jobs
+ print('hidden Tk reject clears exact pending host grant; close revokes remaining grant')
+'''
+        result=subprocess.run([sys.executable,"-B","-c",probe],cwd=Path(__file__).resolve().parents[1],capture_output=True,timeout=12)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn(b"Tcl_AsyncDelete",result.stderr)

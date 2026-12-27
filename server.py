@@ -1,7 +1,7 @@
 import dynamic_plan, plan_card
 from host_run import run_readonly
 from project_agent_stage import confirm_knowledge
-from plan_review_port import PlanReviewPort
+from plan_review_port import PlanReviewPort, host_note
 import json
 import logging
 import session_memory
@@ -401,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
         results=run_readonly(port)
         snapshot=port.host_review(results)
         body=dict(state="preview_only",writes=0,tool="plan.review",
-                  note=snapshot["daily"]["summary"]+"\n"+snapshot["progress"],
+                  note=host_note(snapshot), focus=snapshot["daily"]["focus"],
                   cards=len(snapshot["proactive"]["cards"]))
 
         def commit(send_one):
