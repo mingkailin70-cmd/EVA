@@ -210,12 +210,21 @@ def compare(first,second,selection,conditions):
     if complete and not metadata_columns:
         status=literal
     direct=direct_upstream(left,right)
-    same=(shared or bool(direct) or urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname or
-          first["receipt"]["digest"]==second["receipt"]["digest"])
+    # 整页不同也可能复用一行数据。仅标明重合，不据此认定转载方向。
+    overlap=[]
+    if urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname:
+        overlap.append("same_host")
+    if first["receipt"]["digest"]==second["receipt"]["digest"]:
+        overlap.append("same_body")
+    if (left and right and "table" in left and "table" in right
+            and left["header_sha256"]==right["header_sha256"]
+            and left["passage_sha256"]==right["passage_sha256"]):
+        overlap.append("same_table_row")
+    same=bool(shared or direct or overlap)
     return dict(state="compared",comparison=status,literal_relation=literal,context_status=metadata,
                 metadata_columns=metadata_columns,context_differences=differences,context_missing=one_sided_context_missing(left,right),
                 shared_upstream_observed=shared,direct_upstream_observed=direct,
                 upstream_warnings=upstream_warnings(left,right),
-                observations=[left,right],conditions=conditions,
+                observations=[left,right],overlap=overlap,conditions=conditions,
                 relation="possible_shared_source" if same else "unknown",
                 sources=[],publisher_independence_verified=False,claim_proven=False)

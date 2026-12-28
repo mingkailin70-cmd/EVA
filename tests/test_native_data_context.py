@@ -77,3 +77,19 @@ class ContextData(TestCase):
         self.assertFalse(r["publisher_independence_verified"])
         self.assertEqual(context_state({"value":"426.70","line":1},{"value":"426.70","json_pointer":"/value"},COND),
                          ("metadata_pending",[],False))
+
+    def test_same_row_under_different_pages_is_not_independent(self):
+        row = ["CO2","MLO","426.70"]
+        headers = ["Quantity","Station ID","Value"]
+        page = table(row,headers)
+        other = page.replace("Official style fixture","Another publisher")
+        result = self.pair(page,other,column=3)
+        self.assertEqual(result["overlap"],["same_table_row"])
+        self.assertEqual(result["relation"],"possible_shared_source")
+        self.assertFalse(result["publisher_independence_verified"])
+        self.assertEqual(self.pair(page,page,column=3)["overlap"],["same_body","same_table_row"])
+        for changed in (other.replace("Station ID","Series"),other.replace("MLO","Other")):
+            result = self.pair(page,changed,column=3)
+            self.assertEqual(result["literal_relation"],"literal_equal")
+            self.assertEqual(result["overlap"],[])
+            self.assertEqual(result["relation"],"unknown")

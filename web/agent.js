@@ -1303,8 +1303,14 @@ function offerVerification(box,link,word){
         else if(directions.size===2) relation='两份表格的上游列相互指向，不能视为独立证据。';
         else if(directions.size) relation='一份表格的上游列指向另一份的原网址，可能存在转引。';
         else if(r.shared_upstream_observed) relation='明确转载/上游列字面相同，可能同源。';
-        else if(r.relation==='possible_shared_source') relation='域名或正文相同，可能同源。';
+        else if(r.overlap?.length) relation='两份材料有重合，可能同源。';
         put(answer,'p',relation+' 不作为独立可信引用。');
+        const overlapLabels={
+          same_host:'两份材料来自同一主机。',
+          same_body:'两次读取的正文摘要完全相同。',
+          same_table_row:'两份表的列头和整行文字都相同，不能仅凭网址不同算作两次独立观测。'
+        };
+        for(const reason of r.overlap||[]) put(answer,'p',overlapLabels[reason]);
         put(answer,'p','原站读取回执只说明此次读取，不能证明原始数据独立采集。');
         const upstreamLabels={conflicting:'同一观察的明确上游列文字互相矛盾，来源待核，不能确定转引链。',partial:'明确上游列有空值及非空值，来源声明不完整，待核。',empty:'上游列为空，来源待核。',repeated:'重复上游文字只算同一可能关系，不是多份独立来源。'};
         for(const warning of r.upstream_warnings||[]){
