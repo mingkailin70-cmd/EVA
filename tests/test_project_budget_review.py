@@ -32,6 +32,23 @@ class BudgetReview(unittest.TestCase):
         self.assertEqual((rows["120"]["sheet"], rows["120"]["cell"]), ("预算", "A1"))
         self.assertNotIn("conflicts", result)
 
+    def test_mixed_sources_keep_ambiguous_rows_without_choosing_winner(self):
+        separator = "</w:t></w:r></w:p><w:p><w:r><w:t>"
+        rows = documents("采购预算 100元" + separator + "采购预算 120元")
+        result = docs.search(rows, "采购预算")
+        self.assertEqual(len(result["items"]), 3)
+        self.assertNotIn("amountReviews", result["comparison"])
+        chosen = [r for r in result["items"] if r["file"].endswith(".xlsx") or r["number"] == 1]
+        review, = docs.budget_reviews(chosen)
+        self.assertEqual({e["ref"] for e in review["entries"]}, {r["ref"] for r in chosen})
+
+    def test_mixed_sources_duplicate_amount_is_one_observation(self):
+        rows = documents("采购预算 100元</w:t></w:r></w:p><w:p><w:r><w:t>采购预算 100.00元")
+        result = docs.search(rows, "采购预算")
+        self.assertEqual(len(result["items"]), 3)
+        review, = result["comparison"]["amountReviews"]
+        self.assertEqual(len(review["entries"]), 2)
+
     def test_different_scope_currency_or_equal_amount(self):
         for other in ("采购预算100.00元", "2025年采购预算120元", "甲项目采购预算120元",
                       "采购预算120美元", "采购预算120万元", "采购预算120元（含税）",

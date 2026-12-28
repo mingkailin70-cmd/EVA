@@ -350,26 +350,20 @@ def budget_reviews(shown):
                 cross_unit.setdefault(metric, []).append((kind, row, value, unit))
     reviews = []
     for (metric, unit), entries in groups.items():
-        kinds={kind for kind, _, _ in entries}
-        if len(kinds)<2:
-            # 两版 Word 必须来自不同登记文件及不同原字节，仍仅提示金额待核。
-            if (kinds!={"word"} or len({row["file_id"] for _,row,_ in entries})<2
-                    or len({row["content_sha256"] for _,row,_ in entries})<2):
-                continue
-            # 每个Word来源只允许一个不同的明确金额；重复同值保留首条待核引用，原文列表不删。
-            by_file={}
+        if not any(kind == "word" for kind, _, _ in entries):
+            continue
+        # 同一来源给出多个金额时只展示原文，不挑一条与另一文件比较。
+        # 同字节副本和同值重复行不增加出处，原文列表保持完整。
+        for field in ("file_id", "content_sha256"):
+            grouped = {}
             for item in entries:
-                _,row,value=item
-                by_file.setdefault(row["file_id"],{}).setdefault(Decimal(value.replace(",","")),item)
-            if any(len(values)!=1 for values in by_file.values()):continue
-            entries=[next(iter(values.values())) for values in by_file.values()]
-            # 同一原字节的副本不增加金额待核来源；若选到不同值，则该字节版本仍有歧义。
-            by_digest={}
-            for item in entries:
-                _,row,value=item
-                by_digest.setdefault(row["content_sha256"],{}).setdefault(Decimal(value.replace(",","")),item)
-            if any(len(values)!=1 for values in by_digest.values()):continue
-            entries=[next(iter(values.values())) for values in by_digest.values()]
+                _, row, value = item
+                amount = Decimal(value.replace(",", ""))
+                grouped.setdefault(row[field], {}).setdefault(amount, item)
+            if len(grouped) < 2 or any(len(values) != 1 for values in grouped.values()):
+                entries = []
+                break
+            entries = [next(iter(values.values())) for values in grouped.values()]
         if len({Decimal(value.replace(",", "")) for _, _, value in entries}) < 2:
             continue
         # 仅提示字面金额不同，原引用留在 items，不新增决策冲突或选定正确值。
