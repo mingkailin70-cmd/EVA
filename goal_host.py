@@ -122,7 +122,10 @@ class GoalHost:
             question=question.strip()
         elif kb:
             if scope!=pp.SCOPE:raise Denied()
-            try:documents.terms(question)
+            if type(question) is not str or len(question)>80:raise Denied()
+            try:
+                coords=documents.word_coordinates(question)
+                if not coords:documents.terms(question)
             except documents.ParseRefused:raise Denied() from None
             question=question.strip()
         elif (goal,question,scope)!=(pp.GOAL,pp.QUESTION,pp.SCOPE):raise Denied()
@@ -139,6 +142,8 @@ class GoalHost:
             if source_selection is not None:
                 if not getattr(b.project,"managed",False):raise Denied()
                 selected=b.project.bind_source_selection(b.ticket,source_selection)
+            if kb and coords and (len(selected)!=2 or any(not name.lower().endswith(".docx") for _,name,_ in selected)):
+                raise Denied()
             rid=secrets.token_urlsafe(24)
             bound=replace(b,goal=goal,question=question,scope=scope,use_experience=use_experience,source_scope=selected)
             version=self.version(owner,review,personal,use_experience)
@@ -153,6 +158,9 @@ class GoalHost:
                   else pp.QUESTION+" 仅本次，范围："+pp.SCOPE+" "+b.project.name)
             if kb:note=("关键词「"+question+"」；仅本次只读检索已登记项目 "+b.project.name+
                 " 的有界本地索引原文（含明确获准工作表的字面单元格）。非联网、非语义/向量检索、不修改文件。")
+            if kb and coords:
+                table,row,label,value=coords
+                note=f"只读对照两份 Word 的 XML 表 {table} 行 {row}，科目格 {label} 和金额格 {value}。仅展示这四格，不生成副本。"
             if selected:
                 note+=" 本次结果仅限所选登记文件（不包含其他文件的匹配、冲突或补充证据）："+"；".join(name+" SHA-256 "+sha for _,name,sha in selected)+"。仍会读取整个原已批准登记项目进行版本一致性校验；这不是物理上只读取所选文件。"
             if report:

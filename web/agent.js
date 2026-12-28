@@ -822,6 +822,8 @@ for(const app of ['Word','Excel']){
             showPartialEvidence(row,data.coverage,'outline-kb-partial-');
           }
           for(const p of data.pdfNoTextPages||[])put(row,'p',p.file+' PDF 第 '+p.page+' 页 OCR 未识别文本，不代表该页无内容；原文件 SHA-256 '+p.content_sha256+' · 渲染 SHA-256 '+p.render_sha256);
+          if(data.method==='word_pair')put(row,'p',data.budgetDifference?
+            '同名预算、同单位的两笔金额不同，请核对期间和口径。':'仅列出四格原文，未检出可直接比较的同名同单位预算差异，不代表金额一致。');
           if(data.cellAddress)put(row,'p','单元格 '+data.cellAddress+'：仅匹配本次结果范围内获准工作表的字面索引，不匹配正文或公式缓存。');
           if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method,!data.selectedSources);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
@@ -881,6 +883,7 @@ for(const app of ['Word','Excel']){
         if(limiting)return;
         limiting=true;scopeBox=put(panel,'fieldset','');
         put(scopeBox,'legend','限定本次结果：请选择2–3份已登记文件');
+        put(scopeBox,'p','只读对照两份 Word：勾选两个 DOCX，检索词填 Word对照:1/3/1/2，依次指定两份文件相同的 XML 表号、行号、科目格和金额格。仅支持普通单段表格，不导出。');
         put(scopeBox,'p','仍会读取原已批准项目整体进行版本一致性校验；若只允许物理读取所选文件，请取消本次操作。');
         const resetScope=put(scopeBox,'button','恢复全项目结果');
         resetScope.onclick=()=>{limiting=false;catalog=null;choices=[];scopeBox.remove();};

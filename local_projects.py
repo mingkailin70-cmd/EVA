@@ -265,6 +265,32 @@ class RegisteredProject:
     f=by[x["fileId"]];chosen.append((f["fileId"],f["file"],f["sha256"]))
    if len({x[0] for x in chosen})!=len(chosen):raise Refused("source_selection_changed")
    return tuple(chosen)
+ def word_pair(self,rows,scope,coords):
+  from file_copy_port import read_pinned
+  if len(scope)!=2:raise Refused("word_scope")
+  table,line,label,value=coords
+  pairs=[]
+  for fid,name,sha in scope:
+   if not name.lower().endswith(".docx") or fid!=digest((self.key+"\0"+name).encode())[:24]:raise Refused("word_scope")
+   pin=self.files.pin
+   identity,raw=read_pinned(pin.root,name)
+   if identity!=pin.sources[name]["instance"] or digest(raw)!=sha:raise Refused("source_changed")
+   # 索引摘要已整体重建核验。再比对每格的完整原段，拒绝截断和多段。
+   segments=docs.docx_segments(raw,literal_only=True,literal_tables=True,single=True)
+   pair=[]
+   for cell in (label,value):
+    hits=[x for x in rows if x["file_id"]==fid and x["locator"]=="docx_table_cell_paragraph"
+          and (x["table"],x["row"],x["cell"])==(table,line,cell)]
+    if len(hits)!=1:raise Refused("word_cell_unavailable")
+    item=hits[0]
+    if (item["start"]!=1 or item["end"]!=len(item["quote"]) or
+        (f"docx_table_{table}_{line}_{cell}_1",item["number"],item["quote"]) not in segments):
+     raise Refused("word_cell_incomplete")
+    pair.append(item)
+   pairs.append(pair)
+  return dict(items=pairs[0]+pairs[1],matchedPassages=4,matchedFiles=2,truncated=False,
+              method="word_pair",budgetDifference=docs.split_word_budget_difference(pairs))
+
  def knowledge(self,t,query,source_scope=()):
   with self.lock:
    self.guard(t);self.ensure_source(t)
@@ -296,8 +322,9 @@ class RegisteredProject:
    pdf_no_text=[dict(file=name,page=page["page"],content_sha256=source["sha256"],render_sha256=page["render_sha256"])
        for name,source in self.files.pin.sources.items() if names is None or name in names
        for page in source.get("pdf_ocr",{}).get("pages",[]) if not page["lines"]]
-   result=docs.search(rows,query)
-   conflicts,truncated=([],False) if "cellAddress" in result else docs.registered_conflicts(records,query)
+   coords=docs.word_coordinates(query)
+   result=self.word_pair(rows,source_scope,coords) if coords else docs.search(rows,query)
+   conflicts,truncated=([],False) if coords or "cellAddress" in result else docs.registered_conflicts(records,query)
    self.guard(t)
    return {**result,"unsupported":omitted,"indexedPassages":len(rows),
            "conflicts":conflicts,"conflictsTruncated":truncated,

@@ -75,7 +75,7 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
             review = stage.host_review()
             nonlocal attached
             offer={}
-            eligible = (not review.get("conflicts") and not review.get("conflictsTruncated")
+            eligible = (review["method"] != "word_pair" and not review.get("conflicts") and not review.get("conflictsTruncated")
                         and any(row["file"].lower().endswith((".txt",".md")) or
                                 (row["file"].lower().endswith(".docx") and row["locator"] in ("paragraph","docx_table_cell_paragraph")) or
                                 (row["file"].lower().endswith(".xlsx") and row["locator"]=="xlsx_cell") or

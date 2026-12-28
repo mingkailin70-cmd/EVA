@@ -44,7 +44,7 @@ def refuse_hidden_docx(root):
         raise ParseRefused("hidden_docx_text")
 
 
-def plain_table_paragraphs(table):
+def plain_table_paragraphs(table, *, single=False):
     # 仅允许普通矩形表，等宽或逐列宽度明示且匹配。坐标始终是XML位置，不推算合并或屏幕单元格。
     def tags(node, names):return all(x.tag in {W+n for n in names} for x in node)
     if not tags(table,("tblPr","tblGrid","tr")):return set()
@@ -75,7 +75,7 @@ def plain_table_paragraphs(table):
                     if width.get(W+"type")!="dxa" or width.get(W+"w")!=widths[column]:return set()
                     if nonuniform and (len(width) or set(width.attrib)!={W+"type",W+"w"}):return set()
             paragraphs=cell.findall(W+"p")
-            if not paragraphs:return set()
+            if not paragraphs or (single and len(paragraphs)!=1):return set()
             for p in paragraphs:
                 if not tags(p,("pPr","r")):return set()
                 if any(not tags(run,("rPr","t","tab","br")) for run in p.findall(W+"r")):return set()
@@ -86,7 +86,7 @@ def plain_table_paragraphs(table):
     return items
 
 
-def docx_segments(raw, *, literal_only=False, literal_tables=False):
+def docx_segments(raw, *, literal_only=False, literal_tables=False, single=False):
     if not 0<len(raw)<=DOCX_LIMIT:raise ParseRefused("docx_size_bound")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -169,7 +169,7 @@ def docx_segments(raw, *, literal_only=False, literal_tables=False):
                     table_locations[p]=f"docx_table_{t}_{r}_{c}_{n}"
     direct=set(body.findall(W+"p"))
     if literal_only and literal_tables:
-        for table in body.findall(W+"tbl"):direct.update(plain_table_paragraphs(table))
+        for table in body.findall(W+"tbl"):direct.update(plain_table_paragraphs(table, single=single))
     segments=[];count=0
     for number,p in enumerate(paragraphs,1):
         if literal_only and p not in direct:continue
@@ -400,6 +400,34 @@ def budget_reviews(shown):
                                      "normalizedYuan": format(yuan, "f")}
                                     for (row, value, unit), yuan in zip(chosen, normalized)]})
     return reviews
+
+
+def word_coordinates(query):
+    text=key(query.strip())
+    if not text.startswith("word对照"):
+        return None
+    match=re.fullmatch(r"word对照\s*:\s*([1-9][0-9]{0,2})/([1-9][0-9]{0,2})/([1-9][0-9]{0,2})/([1-9][0-9]{0,2})",text)
+    if not match or match[3]==match[4]:
+        raise ParseRefused("invalid_word_coordinates")
+    return tuple(map(int,match.groups()))
+
+
+def split_word_budget_difference(pairs):
+    """只比较宿主已逐格核准的两组原文，不生成新引用，不跨单位换算。"""
+    if len(pairs)!=2 or len({label["content_sha256"] for label,_ in pairs})!=2:
+        return False
+    concepts, amounts = set(), set()
+    for label, amount in pairs:
+        metric = label["quote"].strip(" \t")
+        literal = amount["quote"].strip(" \t")
+        match = _BUDGET_LINE.fullmatch(metric+" "+literal)
+        if (not match or match["metric"]!=metric
+                or not re.fullmatch(re.escape(match["amount"])+r"[ \t]*"+match["unit"],literal)
+                or len(match["amount"].split(".")[0].replace(",",""))>16):
+            return False
+        concepts.add((metric,match["unit"]))
+        amounts.add(Decimal(match["amount"].replace(",","")))
+    return len(concepts)==1 and len(amounts)==2
 
 
 def search(rows,query):
