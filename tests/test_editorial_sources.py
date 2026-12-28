@@ -31,6 +31,17 @@ class EditorialTests(unittest.TestCase):
     def test_link_between_pages(self):
         self.assertEqual(self.compare(f'<a href="{self.urls[1]}">')["status"], "cross_reference")
 
+    def test_distinct_resources_are_not_cross_references(self):
+        url=self.urls[1]
+        for other in (url+"/",url.lower(),url+"?year=2024",url.replace("https:", "http:"),
+                      url.replace(".org/",".org:8443/")):
+            with self.subTest(url=other):
+                result=self.compare(f'<a href="{other}">')
+                self.assertEqual(result["status"],"distinct_editorial_sources")
+                self.assertFalse(result["factual_independence_verified"])
+        alias=url.replace(".org/",".org:443/")+"#section"
+        self.assertEqual(self.compare(f'<a href="{alias}">')["status"],"cross_reference")
+
     def test_mismatch(self):
         self.assertIsNone(self.record(0,path=self.paths[0]+"x")["source"])
         self.assertIsNone(self.record(1,'<link rel="canonical" href="https://example.org">')["repo"])
@@ -41,7 +52,7 @@ class EditorialTests(unittest.TestCase):
         check=self.compare('ECMA-404 <a href="https://example.org/doc?key=secret">',
                            'ecma 404 <a href="https://example.org/doc#chapter">')
         self.assertEqual(check["common_standards"],["ECMA 404"])
-        self.assertEqual(check["shared_link_count"],1)
+        self.assertEqual(check["shared_link_count"],0)
         self.assertNotIn("secret",str(check))
         self.assertNotIn("example.org",str(check))
 

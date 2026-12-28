@@ -28,6 +28,24 @@ def filename(value):
     return value
 
 
+class CopyNameConflict(FileExistsError):
+    """只返回本地已授权复制的名称，不创建任何文件。"""
+    def __init__(self, target, suggestion):
+        super().__init__("target_exists")
+        self.target, self.suggestion = target, suggestion
+
+
+def _copy_alternative(root, source, target):
+    # 仅探测有界的派生名称，不枚举其他文件；重新预览时仍要核验。
+    stem, suffix = Path(target).stem, Path(target).suffix
+    for i in range(2, 12):
+        tail = f" ({i}){suffix}"
+        alternative = filename(stem[:120-len(tail)].rstrip(" .") + tail)
+        if alternative.casefold() != source.casefold() and not os.path.lexists(root / alternative):
+            return alternative
+    return None
+
+
 @contextmanager
 def pinned_bytes(root, name):
     h = open_checked(root / name)
@@ -114,7 +132,9 @@ class FileCopy:
             self.sha = hashlib.sha256(raw).hexdigest()
             self.size = len(raw)
             if os.path.lexists(self.root / self.target):
-                raise FileExistsError("target_exists")
+                alternative = _copy_alternative(self.root, self.source, self.target)
+                self.guard()
+                raise CopyNameConflict(self.target, alternative)
         finally:
             Close(h)
 

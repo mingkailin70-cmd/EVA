@@ -1284,7 +1284,7 @@ function offerVerification(box,link,word){
         const contextLabels={explicit_metadata_difference:'原文明确口径的文字不同，不能作为同口径数据；待核。',metadata_labels_agree:'已定位的明确口径标签字面一致；实际时期、地点、方法仍需核实。',metadata_pending:'缺少足够原文口径证据；即使用户声明相同，仍待核。'};
         put(answer,'p',contextLabels[r.context_status]||contextLabels.metadata_pending);
         // 先列出不一致的字段，避免把相同数值误读为同口径。
-        const fields={unit:'单位',quantity:'观测量',metric:'指标',statistical_method:'统计方法',period:'时期',year:'年份',month:'月份',date:'日期',
+        const fields={unit:'单位',quantity:'观测量',metric:'指标',statistical_method:'统计方法',statistical_interval:'统计区间',period:'时期',year:'年份',month:'月份',date:'日期',
             station:'站点',site:'站点',station_id:'站点编号',site_id:'站点编号',station_name:'站点名称',site_name:'站点名称',station_code:'站点代码',site_code:'站点代码'};
         if(r.context_differences?.length){
           const labels=new Set(r.context_differences.map(k=>fields[k]||k));
@@ -1335,6 +1335,10 @@ function offerVerification(box,link,word){
           const location=Number.isInteger(value.table)?'表 '+value.table+' 行 '+value.row+' 列 '+value.column+'（'+value.header+'）':value.json_pointer??('物理行 '+value.line+' 列 '+value.column);
           put(answer,'p',value.url+' / '+value.observed_at+' / '+location);
           if(value.header_sha256)put(answer,'small','列头 SHA-256 '+value.header_sha256);
+          if(value.header_path){
+            put(answer,'p','所选列的表头位置：'+value.header_path.map(h=>'行 '+h.row+' 格 '+h.cell+' '+h.text).join(' / '));
+            put(answer,'small','双层表头结构 SHA-256 '+value.header_structure_sha256);
+          }
           for(const item of value.context||[])put(answer,'p','同一表 '+value.table+' 行 '+value.row+' 列 '+item.column+' '+item.header+(item.origin==='column_header'?'（观测值列标题，统计方法原文）':'：'+(item.value||'（空）')));
           put(answer,'blockquote',value.value);
           put(answer,'small','正文 SHA-256 '+value.body_sha256+' / 观察 SHA-256 '+value.passage_sha256);
@@ -1376,7 +1380,7 @@ function offerVerification(box,link,word){
           if(result.data_selector==='first_two_fields_year_month')put(out,'p','按指定首两字段的年、月整数匹配，不判断字段真实含义。');
           if(result.data_observation==='literal_physical_lines')put(out,'p','仅展示数据文件的原始物理行，不解析表头、公式或跨行记录，也不认定来源可信。');
           if(result.data_observation==='json_scalar_fields')put(out,'p','JSON: \u53ea\u663e\u793a\u5339\u914d\u5b57\u6bb5\uff0c\u4f4d\u7f6e\u4e3aJSON Pointer\uff0c\u4e0d\u4ee3\u8868\u539f\u59cb\u5b57\u8282\u533a\u95f4\u6216\u72ec\u7acb\u4e8b\u5b9e\u3002');
-          if(result.data_observation==='html_table_rows')put(out,'p','仅显示静态单层明确列头且行列完整的矩形表格；隐藏结构、合并或缺表头均不推断。没有匹配时不能据此认定原页无数据。');
+          if(result.data_observation==='html_table_rows')put(out,'p','仅显示静态单层或明确两层表头且正文行列完整的矩形表格；隐藏结构、复杂合并或缺表头均不推断。没有匹配时不能据此认定原页无数据。');
           if(result.data_observation==='embedded_json_scalar'){
             put(out,'p','公开静态嵌入JSON：明确ID '+result.embedded_id+'；仅指定标量，不执行脚本、不枚举其他数据。');
             put(out,'small','嵌入数据 SHA-256 '+result.embedded_sha256+' / '+result.embedded_bytes+' B');
@@ -1403,8 +1407,12 @@ function offerVerification(box,link,word){
           }else for(const part of result.passages){
             if(Number.isInteger(part.table)){
               put(out,'p','原页表 '+part.table+' 行 '+part.row+'（从1开始，含头行）');
-              part.headers.forEach((header,i)=>put(out,'blockquote','列 '+(i+1)+' '+header+'：'+part.values[i]));
+              part.headers.forEach((header,i)=>{
+                put(out,'blockquote','列 '+(i+1)+' '+header+'：'+part.values[i]);
+                if(part.header_paths?.[i])put(out,'small','表头位置 '+part.header_paths[i].map(p=>'行 '+p.row+' 格 '+p.cell).join(' / '));
+              });
               put(out,'small','列头 SHA-256 '+part.header_sha256+' / 行 SHA-256 '+part.sha256);
+              if(part.header_structure_sha256)put(out,'small','双层表头结构 SHA-256 '+part.header_structure_sha256);
               continue;
             }
             if(typeof part.json_pointer==='string'){
@@ -1487,19 +1495,31 @@ function offerVerification(box,link,word){
 
 // 顶层文件信息只展示给用户，不接收任意路径，也不送入模型。
 {
-  const start=$('file-list-start'),status=$('file-list-state'),out=$('file-list-result');
+  const start=$('file-list-start'),versions=$('file-index-status'),status=$('file-list-state'),out=$('file-list-result');
   let generation=0;
-  const clear=()=>{generation++;out.replaceChildren();start.disabled=false;status.textContent='请重新明确读取当前登记目录。';};
+  const busy=value=>{start.disabled=versions.disabled=value;};
+  const clear=()=>{generation++;out.replaceChildren();busy(false);status.textContent='请重新明确读取当前登记目录。';};
   addEventListener('eva.projectRegistryChanged',clear);
   addEventListener('storage',e=>{if(e.key===null||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))clear();});
-  start.onclick=async()=>{
+  async function read(checkVersions){
     const owner=localStorage.getItem('eva.activeSession'),rev=++generation;
-    out.replaceChildren();start.disabled=true;
+    out.replaceChildren();busy(true);
     if(!owner){clear();return;}
-    status.textContent='正在读取已登记目录的顶层信息。';
+    status.textContent=checkVersions?'正在核对已登记原件的摘要。':'正在读取已登记目录的顶层信息。';
     try{
-      const r=await post('/api/projects',{session:owner,action:'file_list'});
+      const r=await post('/api/projects',{session:owner,action:checkVersions?'kb_source_status':'file_list'});
       if(rev!==generation||owner!==localStorage.getItem('eva.activeSession'))return;
+      if(checkVersions){
+        if(r.state!=='registered_source_status'){status.textContent=r.error||'登记版本未核实。';return;}
+        const states={unchanged:'原件与登记摘要一致',modified:'同一原件内容已变化',missing:'原路径缺失',replaced:'原路径身份已替换，未读新摘要',unavailable:'暂不可核对，未获新摘要'};
+        for(const item of r.files){
+          const li=document.createElement('li');
+          li.textContent=item.file+' ｜ '+(states[item.state]||'未核实')+' ｜ 登记 SHA-256 '+item.indexedSha256+(item.observedSha256?' ｜ 本次 SHA-256 '+item.observedSha256:'');
+          out.append(li);
+        }
+        status.textContent='只读核对，显示 '+r.files.length+' 个已登记文件，省略 '+r.omitted+' 项；未更新索引。若原件已变化，请核对登记授权后明确刷新索引。';
+        return;
+      }
       if(r.state!=='observed_directory'){status.textContent=r.error||'目录信息未核实。';return;}
       for(const item of r.files){
         const li=document.createElement('li');
@@ -1507,9 +1527,11 @@ function offerVerification(box,link,word){
         out.append(li);
       }
       status.textContent='读取时的顶层快照：'+r.files.length+' 项；省略 '+r.omitted+' 项。';
-    }catch{if(rev===generation)status.textContent='目录信息未核实，不自动重试。';}
-    finally{if(rev===generation)start.disabled=false;}
-  };
+    }catch{if(rev===generation)status.textContent='文件状态未核实，不自动重试。';}
+    finally{if(rev===generation)busy(false);}
+  }
+  start.onclick=()=>read(false);
+  versions.onclick=()=>{if(confirm('仅对当前已登记且仍为原身份的安全文件读取字节摘要。不会打开或解析新文件、不会写入或刷新索引。是否继续？'))read(true);};
 }
 
 // 只提交本次已展示的引用编号。原文与本机输出目录均由宿主核对。

@@ -10,6 +10,7 @@ CONTEXT={
     "unit":"unit","units":"unit","单位":"unit",
     "quantity":"quantity","metric":"metric","观测量":"quantity",
     "statistical method":"statistical_method","统计方法":"statistical_method",
+    "statistical interval":"statistical_interval","统计区间":"statistical_interval",
     "period":"period","时期":"period","date":"date","日期":"date",
     "year":"year","年份":"year","month":"month","月份":"month",
     "site":"site","站点":"site","station":"station",
@@ -116,7 +117,7 @@ def one_sided_context_missing(left,right):
     if not missing:
         for field in ("station_id","site_id","station_code","site_code"):
             check(field,{field})
-    for field in ("statistical_method","quantity","metric","unit","period","date","year","month"):
+    for field in ("statistical_method","statistical_interval","quantity","metric","unit","period","date","year","month"):
         check(field,{field})
     return missing
 
@@ -153,6 +154,13 @@ def value(result,selection):
         raw=p["values"][column-1]
         if not raw:return None
         where=dict(table=p["table"],row=p["row"],column=column,header=p["headers"][column-1],header_sha256=p["header_sha256"],context=table_context(p,column))
+        # 两层表头必须连同原始位置一起核验，不能只留下拼接后的列名。
+        if "header_paths" in p or "header_structure_sha256" in p:
+            paths=p.get("header_paths")
+            if (not isinstance(paths,list) or len(paths)!=len(p["headers"])
+                    or digest(serial(paths).encode())!=p.get("header_structure_sha256")):
+                return None
+            where.update(header_path=paths[column-1],header_structure_sha256=p["header_structure_sha256"])
     else:
         if type(column) is not int or not 1<=column<=256 or type(p.get("line")) is not int:return None
         try:

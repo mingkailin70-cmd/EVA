@@ -584,14 +584,16 @@ class Handler(BaseHTTPRequestHandler):
                 owner=session_key(payload["session"])
                 action=payload.get("action")
                 try:
-                    if action=="file_list" and set(payload)=={"session","action"}:
-                        from registered_file_list import snapshot,directory_stamp
+                    if action in ("file_list","kb_source_status") and set(payload)=={"session","action"}:
+                        from contextlib import nullcontext
+                        from registered_file_list import snapshot,directory_stamp,registered_status
                         def binding():
                             key=PROJECTS.selected(owner)
                             if key is None:raise Denied()
                             with closing(PROJECTS.connect(True)) as p_db:
                                 row=PROJECTS._row(p_db,owner,key)
-                                return key,row["gen"],Path(row["root"]),json.loads(row["manifest"])["root_instance"]
+                                manifest=json.loads(row["manifest"])
+                                return key,row["gen"],Path(row["root"]),manifest if action=="kb_source_status" else manifest["root_instance"]
                         # 读取前和下发首字节均核对会话许可、所选项目和登记根。
                         with GOAL_HOST.lock,PROJECTS.lock,closing(goal_fence()) as db:
                             db.row_factory=sqlite3.Row
@@ -600,20 +602,25 @@ class Handler(BaseHTTPRequestHandler):
                             version=INDEX_JOBS.epoch(db,owner)
                             if version is None:raise Denied()
                             selected=binding()
-                        result,stamp=snapshot(selected[2],selected[3])
-                        def commit(send_one):
-                            with GOAL_HOST.lock,PROJECTS.lock,closing(goal_fence()) as db:
-                                db.row_factory=sqlite3.Row
-                                db.execute("BEGIN IMMEDIATE")
-                                if owner in GOAL_HOST.access_pending or INDEX_JOBS.epoch(db,owner)!=version or binding()!=selected:
-                                    raise Denied()
-                                try:
-                                    if directory_stamp(selected[2],selected[3])!=stamp:raise Denied()
-                                except (OSError,ProjectRefused):
-                                    raise Denied()
-                                if send_one()!=1:raise OSError("file list first byte unavailable")
-                                db.rollback()
-                        return self.output_goal(result,200,commit)
+                        if action=="file_list":
+                            result,stamp=snapshot(selected[2],selected[3])
+                            view=nullcontext((result,lambda:directory_stamp(selected[2],selected[3])==stamp))
+                        else:
+                            view=registered_status(selected[2],selected[3])
+                        with view as (result,current):
+                            def commit(send_one):
+                                with GOAL_HOST.lock,PROJECTS.lock,closing(goal_fence()) as db:
+                                    db.row_factory=sqlite3.Row
+                                    db.execute("BEGIN IMMEDIATE")
+                                    if owner in GOAL_HOST.access_pending or INDEX_JOBS.epoch(db,owner)!=version or binding()!=selected:
+                                        raise Denied()
+                                    try:
+                                        if not current():raise Denied()
+                                    except (OSError,ProjectRefused):
+                                        raise Denied()
+                                    if send_one()!=1:raise OSError("file list first byte unavailable")
+                                    db.rollback()
+                            return self.output_goal(result,200,commit)
                     if action in ("today_status","kb_sources") and set(payload)=={"session","action"}:
                         def metadata(db):
                             if action=="kb_sources":

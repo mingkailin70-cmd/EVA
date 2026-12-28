@@ -1,7 +1,8 @@
 """Explicit, bounded local goal progress checks. No model, reminders, external I/O or task writes."""
 from contextlib import closing
 from datetime import datetime,timedelta,timezone
-import json,hashlib,secrets
+import json,hashlib,secrets,re
+from itertools import groupby
 from life import BJ
 UTC=timezone.utc
 MAX_CHECKS=7
@@ -46,6 +47,35 @@ def snapshot(db,gid,now):
     digest=hashlib.sha256(json.dumps(values,separators=(',',':')).encode()).hexdigest()
     return ('completed' if done==g['total'] else ACTIVE),dict(total=g['total'],done=done,overdue=late,undated=undated,
         sourceIds=[v[0] for v in values],sourceDigest=digest)
+
+def ordered_step_notes(db):
+    """只有显式完整的步序编号才提示协调，不把次数、ID 或时间推断为依赖。"""
+    if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('goals','goal_steps')").fetchone()[0]!=2:
+        return {}
+    rows=db.execute("""SELECT g.id,g.title,g.total,e.id,e.content,e.done
+        FROM goals g JOIN goal_steps s ON g.id=s.goal_id
+        JOIN entries e ON s.entry_id=e.id AND e.kind='task'
+        WHERE g.stopped=0 AND g.total BETWEEN 2 AND 12 ORDER BY g.id,e.id""")
+    notes={}
+    for _,group in groupby(rows,key=lambda row:row[0]):
+        linked=list(group)
+        title,total=linked[0][1:3]
+        if type(total) is not int or len(linked)!=total or type(title) is not str:continue
+        prefix=title+" · "
+        ordered={}
+        for _,_,_,eid,content,done in linked:
+            if type(content) is not str or not content.startswith(prefix) or done not in (0,1):break
+            match=re.fullmatch(r"第[ \t]*([1-9][0-9]?)[ \t]*/[ \t]*([1-9][0-9]?)[ \t]*步(?:[：:][ \t]*\S.*)?",content[len(prefix):])
+            if not match or int(match[2])!=total or not 1<=int(match[1])<=total or int(match[1]) in ordered:break
+            ordered[int(match[1])]=(eid,done)
+        if len(ordered)!=total:continue
+        first=None
+        for ordinal,(eid,done) in sorted(ordered.items()):
+            if done:continue
+            if first is None:first=ordinal
+            else:notes[eid]=f"前序第{first}步未完成，执行顺序待协调；不代表依赖"
+    return notes
+
 
 def view(db,gid):
     r=db.execute("SELECT * FROM goal_watches WHERE goal_id=?",(gid,)).fetchone()

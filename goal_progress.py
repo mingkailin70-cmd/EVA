@@ -24,6 +24,7 @@ def _progress(db, now):
     # 复用目标复查的完整性规则，避免关联缺失让分母变小并假报完成。
     import goal_watch
     valid=set(); unresolved=0
+    notes=goal_watch.ordered_step_notes(db)
     for gid,total in db.execute("SELECT id,total FROM goals WHERE stopped=0"):
         state,data=goal_watch.snapshot(db,gid,now) if type(total) is int else ("source_changed",None)
         if data is None or state not in ("active","completed"):unresolved+=1
@@ -42,7 +43,7 @@ def _progress(db, now):
     """)
     groups = {}
     total = completed = daily = daily_done = 0
-    late, upcoming, undated = [], [], []
+    late, upcoming, undated, order_today = [], [], [], []
     for gid, title, eid, content, done, stamp in rows:
         if gid not in valid:continue
         counts = groups.setdefault(gid, [_short(title), 0, 0])
@@ -57,6 +58,9 @@ def _progress(db, now):
         if done:
             continue
         name = _short(content) if content.startswith(title+" · ") else f"{counts[0]} · {_short(content)}"
+        if eid in notes:
+            name=f"【{notes[eid]}】{name}"
+            if due and due.date()==today:order_today.append((due,eid,name))
         if due is None:
             undated.append(name)
         else:
@@ -75,13 +79,20 @@ def _progress(db, now):
     if unresolved:lines.append(warning)
     if completed == total and not unresolved:
         lines.append("全部完成，暂无剩余步骤。")
+    shown=set()
     if late:
-        due, _, name = min(late)
+        due, eid, name = min(late)
+        shown.add(eid)
         lines.append(f"已逾期 {len(late)} 步，最早到期 {due:%m-%d %H:%M} · {name}")
     if upcoming:
-        due, _, name = min(upcoming)
+        due, eid, name = min(upcoming)
+        shown.add(eid)
         day = "今天" if due.date() == today else due.strftime("%Y-%m-%d")
         lines.append(f"接下来：{day} {due:%H:%M} · {name}")
     if undated:
         lines.append(f"未定时间 {len(undated)} 步，例如 {undated[0]}")
+    hidden=[row for row in order_today if row[1] not in shown]
+    if hidden:
+        due,_,name=min(hidden)
+        lines.append(f"今日另有 {len(hidden)} 步待协调，例如 {due:%H:%M} · {name}")
     return "\n".join(lines)

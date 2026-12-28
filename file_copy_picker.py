@@ -5,7 +5,7 @@ import sqlite3
 import os
 import time
 
-from file_copy_port import FileCopy
+from file_copy_port import FileCopy, CopyNameConflict
 from ports.desktop.native_picker import NativePicker
 from project_files import approved_root
 
@@ -306,7 +306,19 @@ def choose_file_dialog(picker, task, parent):
                 new=simpledialog.askstring("EVA PPTX OpenXML","新的单段文字",parent=parent)
                 if not new:return
                 pptx=(slide,shape,new,listed_sha)
-        preview = picker.choose_local(task, path, name, numeric=numeric, append=append, rename_mode=rename_mode,pptx=pptx,xlsx_text=xlsx_text)
+        options = dict(numeric=numeric, append=append, rename_mode=rename_mode, pptx=pptx, xlsx_text=xlsx_text)
+        try:
+            preview = picker.choose_local(task, path, name, **options)
+        except CopyNameConflict as conflict:
+            if any(value is not None for value in options.values()):
+                raise
+            if conflict.suggestion is None:
+                messagebox.showwarning("EVA 副本名称冲突", "目标已存在，未找到空闲的建议名称。未执行。", parent=parent)
+                return
+            if not messagebox.askyesno("EVA 副本名称冲突",
+                    f"目标已存在：{conflict.target}\n保留原有文件。\n建议新名：{conflict.suggestion}\n使用该名称重新预览？本步不写入。", parent=parent):
+                return
+            preview = picker.choose_local(task, path, conflict.suggestion, **options)
         text = (f"源文件：{path}\n新文件名：{preview['target']}\n大小：{preview['bytes']} 字节\n"
                 f"SHA-256：{preview['sha256']}\n不会覆盖原件或已有文件。确认创建？")
         if rename_mode is not None:

@@ -43,7 +43,8 @@ def plan(db, session, now):
 
 
 def _build(db, session, now):
-    brief = life.briefing(db, now)
+    notes=goal_watch.ordered_step_notes(db)
+    brief = life.briefing(db, now, step_notes=notes)
     tools = ["今日简报", "提醒时间核对"]
     end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     slots = defaultdict(list)
@@ -78,15 +79,22 @@ def _build(db, session, now):
     def add(title, reason):
         steps.append({"title": title, "reason": reason})
 
+    def order_note(t):
+        # 仅展示当前卡片引用的已登记步骤，不改变时间排序或可执行性。
+        affected=[f"代办 #{r['id']}：{notes[r['id']]}" for r in refs[t][:3] if r['kind']=='task' and r['id'] in notes]
+        return (' '+'；'.join(affected)+'。') if affected else ''
+
     def describe(t):
         labels = slots[t]
         near=t<=now+timedelta(hours=1)
         if len(labels) > 1:
             suffix = f" 等 {len(labels)} 项" if len(labels) > 2 else ""
-            add(f"核对 {t:%H:%M} 的提醒", "、".join(labels[:2]) + suffix + " 在同一分钟。请核实是否需要改期。")
+            add(f"核对 {t:%H:%M} 的提醒", "、".join(labels[:2]) + suffix + " 在同一分钟。请核实是否需要改期。"+order_note(t))
             ranked.append((0 if near else 3,t.isoformat(),{**steps[-1],"kind":"conflict","refs":refs[t][:3],"sourceCount":len(refs[t])}))
         else:
-            add(f"{t:%H:%M} · {labels[0]}", "这是今天接下来的首条提醒，可以先确认准备事项。")
+            notice=order_note(t)
+            reason="这是今天接下来的首条登记提醒，请先核对步骤顺序。" if notice else "这是今天接下来的首条提醒，可以先确认准备事项。"
+            add(f"{t:%H:%M} · {labels[0]}", reason+notice)
             ranked.append((1 if near else 4,t.isoformat(),{**steps[-1],"kind":"next","refs":refs[t][:1],"sourceCount":1}))
 
     first = points[0] if points else None
@@ -132,7 +140,7 @@ def _build(db, session, now):
         labels=slots[t];suffix=f" 等 {len(labels)} 项" if len(labels)>2 else ""
         ranked.append((0 if t<=now+timedelta(hours=1) else 3,t.isoformat(),{
             "kind":"conflict","title":f"核对 {t:%H:%M} 的提醒",
-            "reason":"、".join(labels[:2])+suffix+" 在同一分钟。请核实是否需要改期。",
+            "reason":"、".join(labels[:2])+suffix+" 在同一分钟。请核实是否需要改期。"+order_note(t),
             "refs":refs[t][:3],"sourceCount":len(refs[t])}))
     watch=_watch_focus(db,now)
     if watch:

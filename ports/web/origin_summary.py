@@ -172,6 +172,22 @@ class _Links(HTMLParser):
             self.links.add(url)
 
 
+def _document_key(parts):
+    # 只忽略页内锚点及默认端口。路径、参数或协议不同可能指向另一条记录。
+    if parts.scheme not in ("http","https") or not parts.hostname or parts.username is not None:
+        return None
+    try:
+        port=parts.port
+    except ValueError:
+        return None
+    if port is None:
+        port=443 if parts.scheme=="https" else 80
+    fields=(parts.scheme,parts.hostname,str(port),parts.path or "/",parts.query)
+    if any("\0" in field for field in fields):
+        return None
+    return provenance.digest("\0".join(fields).encode())
+
+
 def editorial_source(url, html, digest):
     """只认回执对应的原站 HTML 和逐页匹配的编辑仓库，不请求页面中的链接。"""
     if provenance.digest(html.encode()) != digest:
@@ -206,8 +222,9 @@ def editorial_source(url, html, digest):
             target = urlsplit(urljoin(url, link))
         except ValueError:
             return None
-        if target.scheme in ("http", "https") and target.hostname:
-            refs.add(provenance.digest((target.hostname + target.path.rstrip("/").lower()).encode()))
+        key = _document_key(target)
+        if key:
+            refs.add(key)
     # HTML 中的编号只表示页面提及，不证明该陈述由该标准直接支撑。
     standards = {f"{kind.upper()} {n}" for kind, n in
                  re.findall(r"\b(rfc|ecma)[\s-]*([0-9]{1,6})\b", html, re.I)}
@@ -230,7 +247,7 @@ def compare_origins(pair, records):
     directions = []
     for i, (url, other) in enumerate(zip(pair, (b, a))):
         u = urlsplit(url)
-        if provenance.digest((u.hostname + u.path.rstrip("/").lower()).encode()) in other["refs"]:
+        if _document_key(u) in other["refs"]:
             directions.append("B→A" if i == 0 else "A→B")
     if directions:
         return dict(result, status="cross_reference", directions=directions)

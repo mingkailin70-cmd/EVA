@@ -159,20 +159,26 @@ def goals(db,session):
     return profile_local.active_goals(db,session)
 
 
-def briefing(db, now):
+def briefing(db, now, *, step_notes=None):
+    if step_notes is None:
+        from goal_watch import ordered_step_notes
+        step_notes=ordered_step_notes(db)
     now=now.astimezone(BJ)
     start=now.replace(hour=0,minute=0,second=0,microsecond=0)
     end=start+timedelta(days=1)
     def utc(t):
         return t.astimezone(UTC).isoformat()
-    due=list(db.execute("""SELECT due,content FROM entries WHERE kind='task' AND done=0
+    due=list(db.execute("""SELECT id,due,content FROM entries WHERE kind='task' AND done=0
         AND due IS NOT NULL AND julianday(due)<julianday(?) ORDER BY julianday(due),id""",(utc(end+timedelta(days=1)),)))
     result={'day':start.date().isoformat(),'late':[], 'today':[], 'tomorrow':[], 'completed':[], 'conflicts':[]}
     slots={}
     for row in due:
         date=datetime.fromisoformat(row['due']).astimezone(BJ)
         bucket='late' if date<now else 'today' if date<end else 'tomorrow'
-        result[bucket].append(f"{date:%m-%d %H:%M}  {row['content']}")
+        note=step_notes.get(row['id'])
+        label=f"【{note}】{row['content']}" if note else row['content']
+        result[bucket].append(f"{date:%m-%d %H:%M}  {label}")
+        if note:result.setdefault('orderPending',[]).append(result[bucket][-1])
         if date>=now:
             slots.setdefault(date.strftime('%m-%d %H:%M'),[]).append(row['content'])
     result['conflicts']=[k+'  '+' / '.join(v) for k,v in slots.items() if len(v)>1]
@@ -190,10 +196,16 @@ def summary(data, evening=False):
     for key,label in [('conflicts','时间冲突'),('late','逾期'),('today','接下来'),('tomorrow','明日'),('completed','今日完成')]:
         if data[key] and (evening or key!='completed'):
             parts.append(label+'：'+'；'.join(x[:90] for x in data[key][:3]))
+    visible={row for key in ('late','today','tomorrow') for row in data[key][:3]}
+    hidden=[row for row in data.get('orderPending',()) if row not in visible]
+    if hidden:
+        parts.append(f'另有 {len(hidden)} 项登记步骤顺序待协调，例如：'+hidden[0][:150])
     if data['conflicts']:
         parts.append('建议先核对冲突，确认后再改期。')
     elif data['late']:
-        parts.append('建议先处理最早逾期的事项，再安排剩余任务。')
+        if data['late'][0] in data.get('orderPending',()):
+            parts.append('建议先核对最早逾期事项的登记前序，再决定处理安排。')
+        else:parts.append('建议先处理最早逾期的事项，再安排剩余任务。')
     elif evening and data['tomorrow']:
         parts.append('睡前可以先准备明天第一项任务需要的材料。')
     return '\n'.join(parts)

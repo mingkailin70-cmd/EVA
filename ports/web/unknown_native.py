@@ -194,7 +194,7 @@ def choose_unknown_dialog(picker,task,parent):
         prompt="输入要匹配的关键词；确定CSV/TXT首两字段为年、月时可用 ym:2024-05"
         if origin_reader.explicit_json_enabled():prompt+="；已明确选择JSON时可输入 ptr:/a/0/value 精确取单一字段"
         if embedded_records.enabled():prompt+="；已知公开HTML嵌入JSON数据ID和路径时可输入 embed:ID:/pointer"
-        if table_records.enabled():prompt+="；明确读取普通HTML表格可输入 table:关键词（仅完整单层列头表格）"
+        if table_records.enabled():prompt+="；明确读取普通HTML表格可输入 table:关键词（仅完整单层或明确两层表头表格）"
         if section_records.enabled():prompt+="; section:\u7cbe\u786e\u7ae0\u8282\u6807\u9898 (\u6700\u591a52\u5b57)"
         term=simpledialog.askstring("EVA 关键词",prompt,parent=parent)
         if not term:return
