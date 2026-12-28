@@ -18,6 +18,36 @@ from project_pptx import read as read_pptx
 from pdf_ocr import capture as capture_pdf
 
 
+def split_budget_review(rows, raw, grant):
+    """只核对用户勾选的 Word 原文和 Excel 同行 A 标签、B 原值。"""
+    from xlsx_numeric_copy import value
+    from project_documents import ParseRefused
+
+    cells = [r for r in rows if r["locator"] == "xlsx_cell"]
+    if len(rows) != 3 or len(cells) != 2:
+        return []
+    label, amount = sorted(cells, key=lambda r: r["cell"])
+    line = label["number"]
+    if (label["cell"] != f"A{line}" or amount["cell"] != f"B{line}"
+            or label["valueType"] != "text" or amount["valueType"] != "number_raw"
+            or any(label[k] != amount[k] for k in ("file_id","content_sha256","sheet","number"))
+            or not label["quote"].endswith("预算（元）")):
+        return []
+    try:
+        _, literal, sheet = value(raw, grant, amount["cell"], for_edit=False)
+    except ParseRefused:
+        return []
+    if literal != amount["quote"] or sum(c["row"] == line for c in sheet["cells"]) != 2:
+        return []
+    # 仅借用现有金额比较规则，合成文本不进入引用或导出。
+    word = next(r for r in rows if r["locator"] != "xlsx_cell")
+    combined = dict(amount, valueType="text", quote=label["quote"][:-3]+" "+literal+"元")
+    reviews = budget_reviews([word, combined])
+    for review in reviews:
+        review["labelRef"] = label["ref"]
+    return reviews
+
+
 class ExcerptCopy:
     def __init__(self, output):
         if type(output) is not TempOutput:
@@ -128,6 +158,7 @@ class ExcerptCopy:
                         raise Denied()
                 self.sources = []
                 verified_pdf = None
+                workbook = None
                 for ref in refs:
                     r = by_ref[ref]
                     name = r["file"]
@@ -161,6 +192,7 @@ class ExcerptCopy:
                             raise Denied()
                         try:
                             sheet = read_xlsx(raw,grant)
+                            workbook = raw, grant
                         except ValueError:
                             raise Denied() from None
                         # 导出只接受所授权工作表的原始常量，不导出公式或缓存结果。
@@ -237,7 +269,11 @@ class ExcerptCopy:
                               sha256=self.digest, writes=0)
                 if checklist is not None:
                     result["checklist"] = deepcopy(checklist)
-                    if reviews := budget_reviews([by_ref[ref] for ref in refs]):
+                    selected = [by_ref[ref] for ref in refs]
+                    reviews = budget_reviews(selected)
+                    if not reviews and workbook:
+                        reviews = split_budget_review(selected, *workbook)
+                    if reviews:
                         result["amountReviews"] = reviews
                 with self.host.lock:
                     self.check()

@@ -1620,6 +1620,10 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         for(const review of result.amountReviews||[]){
           const values=review.entries.map(e=>selected.find(c=>c.ref===e.ref).item.file+' '+e.amount+review.unit);
           put(summary,'p',review.metric+'金额不同，请核对期间和口径。'+values.join('、')+'（仅预览提示）');
+          if(review.labelRef){
+            const label=selected.find(c=>c.ref===review.labelRef).item;
+            put(summary,'p','金额单位来自 '+label.sheet+'!'+label.cell+' 的标签「'+label.quote+'」，请核实右侧原值的用途。');
+          }
         }
         put(summary,'p','下列原文为用户选择的并列资料，不证明该待核项不存在或来源独立。');
         const list=put(summary,'ol','');

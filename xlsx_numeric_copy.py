@@ -38,6 +38,11 @@ def value(raw,grant,cell,*,text=False,for_edit=True):
         path=paths[0];sheet=xml(z.read(path))
         if any(sheet.find(x.S+n) is not None for n in ("sheetProtection","mergeCells","autoFilter")):
             raise ParseRefused("xlsx_edit_protected_or_complex")
+        # 预算原值不解释行列继承样式或条件格式。
+        if not for_edit and not text and (sheet.find(x.S+"conditionalFormatting") is not None
+                or any("style" in col.attrib for col in sheet.iter(x.S+"col"))
+                or any("s" in row.attrib for row in sheet.iter(x.S+"row"))):
+            raise ParseRefused("xlsx_inherited_format")
         matches=[c for c in sheet.iter(x.S+"c") if c.get("r")==cell]
         if len(matches)!=1:raise ParseRefused("xlsx_edit_cell_required")
         c=matches[0]

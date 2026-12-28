@@ -56,3 +56,37 @@ class BudgetReview(unittest.TestCase):
                       "1,234.001", "::100", "1,234美元至100"):
             with self.subTest(value=value):
                 self.assertIsNone(compare(value))
+
+class SplitBudgetReview(unittest.TestCase):
+    def test_selected_three_sources_and_format_boundaries(self):
+        import zipfile
+        from kb_excerpt_copy import split_budget_review
+        from tests.test_xlsx_numeric_copy import fixture as numeric
+        grant = {"name":"budget.xlsx", "sheet":"Budget"}
+        word = next(r for r in documents() if r["file"]=="contract.docx")
+        def sample(label="采购预算（元）", amount="120", extra="", **opts):
+            out = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(numeric(**opts))) as source, zipfile.ZipFile(out,"w") as target:
+                for name in source.namelist():
+                    data = source.read(name)
+                    if name.endswith("sheet1.xml"):
+                        data = data.replace(b"unchanged",label.encode()).replace(b"12.5",amount.encode())
+                        data = data.replace(b'<c r="C1"><v>2</v></c>',extra.encode())
+                    target.writestr(name,data)
+            raw = out.getvalue()
+            pin = SimpleNamespace(sources={"budget.xlsx":dict(instance="b",sha256=docs.sha(raw),
+                                           xlsx=project_xlsx.read(raw,grant))})
+            rows = docs.passages("one_project","one_snapshot",pin)
+            return [word,rows[0],rows[1]],raw
+        rows,raw = sample()
+        review, = split_budget_review(rows[::-1],raw,grant)
+        self.assertEqual(review["labelRef"],rows[1]["ref"])
+        self.assertEqual({e["ref"]:e["amount"] for e in review["entries"]},
+                         {word["ref"]:"100",rows[2]["ref"]:"120"})
+        self.assertEqual(split_budget_review(rows[1:],raw,grant),[])
+        for field in ("number","file_id","content_sha256","sheet","cell"):
+            self.assertFalse(split_budget_review(rows[:2]+[dict(rows[2],**{field:"other"})],raw,grant))
+        for opts in (dict(amount="100.00"),dict(label="采购预算（万元）"),dict(label="2025年采购预算（元）"),
+                     dict(format_id=14),dict(format_id=10),dict(styled=True),dict(extra='<c r="C1"><v>2</v></c>')):
+            with self.subTest(opts=opts):
+                self.assertFalse(split_budget_review(*sample(**opts),grant))
