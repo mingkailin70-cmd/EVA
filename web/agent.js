@@ -1307,6 +1307,7 @@ function offerVerification(box,link,word){
         put(answer,'p',relation+' 不作为独立可信引用。');
         const overlapLabels={
           same_host:'两份材料来自同一主机。',
+          same_physical_line:'两份文件所选的整行原文相同。行号可不同，仍需核对是否共用数据源。',
           same_body:'两次读取的正文摘要完全相同。',
           same_table_row:'两份表的列头和整行文字都相同，不能仅凭网址不同算作两次独立观测。'
         };

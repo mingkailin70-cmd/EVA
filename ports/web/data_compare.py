@@ -149,12 +149,13 @@ def value(result,selection):
     else:
         if type(column) is not int or not 1<=column<=256 or type(p.get("line")) is not int:return None
         try:
-            fields=next(csv.reader([p["text"]],strict=True)) if urlsplit(result["url"]).path.lower().endswith(".csv") else p["text"].split()
+            is_csv=urlsplit(result["url"]).path.lower().endswith(".csv")
+            fields=next(csv.reader([p["text"]],strict=True)) if is_csv else p["text"].split()
         except (csv.Error,StopIteration):
             return None
         # 只解释所选物理行，不宣称它是一个跨行CSV记录。
         if column>len(fields) or not fields[column-1]:return None
-        raw=fields[column-1];where={"line":p["line"],"column":column}
+        raw=fields[column-1];where={"line":p["line"],"column":column,"line_format":"csv" if is_csv else "text","filled_fields":sum(bool(f.strip()) for f in fields)}
     return dict(url=result["url"],observed_at=r["observed_at"],body_sha256=r["digest"],
                 passage_sha256=p["sha256"],original=p["text"],value=raw,**where)
 
@@ -220,6 +221,12 @@ def compare(first,second,selection,conditions):
             and left["header_sha256"]==right["header_sha256"]
             and left["passage_sha256"]==right["passage_sha256"]):
         overlap.append("same_table_row")
+    # 单列数值巧合不算整行重合。截断行在 value 中已拒绝。
+    if (left and right and "line" in left and "line" in right
+            and left["passage_sha256"]==right["passage_sha256"]
+            and left["filled_fields"]>1 and right["filled_fields"]>1
+            and left["line_format"]==right["line_format"]):
+        overlap.append("same_physical_line")
     same=bool(shared or direct or overlap)
     return dict(state="compared",comparison=status,literal_relation=literal,context_status=metadata,
                 metadata_columns=metadata_columns,context_differences=differences,context_missing=one_sided_context_missing(left,right),

@@ -76,3 +76,26 @@ class NativeDataCompare(TestCase):
         self.p.jobs[self.key]["end"]=0
         with self.assertRaises(PermissionError):self.request("compare_data",selection=picks,conditions=COND)
         self.assertEqual(self.transport.call_count,2)
+
+    def test_mirrored_line_keeps_both_original_positions(self):
+        mirror="https://www.iana.org/archive.csv"
+        with patch.dict(DATA,{mirror:("year,month,value\n2024,5,426.70\n","text/csv")}):
+            self.first()
+            self.second(mirror)
+            result=self.request("compare_data",selection=[PICKS[0]]*2,conditions=COND)
+        self.assertEqual(result["overlap"],["same_physical_line"])
+        self.assertEqual(result["relation"],"possible_shared_source")
+        self.assertEqual([r["line"] for r in result["observations"]],[1,2])
+        self.assertEqual(self.transport.call_count,2)
+        self.assertFalse(result["publisher_independence_verified"])
+        self.assertEqual(result["sources"],[])
+
+    def test_matching_value_in_different_month_is_not_same_line(self):
+        mirror="https://www.iana.org/archive.csv"
+        with patch.dict(DATA,{mirror:("2024,6,426.70\n","text/csv")}):
+            self.first()
+            self.second(mirror)
+            result=self.request("compare_data",selection=[PICKS[0]]*2,conditions=COND)
+        self.assertEqual(result["literal_relation"],"literal_equal")
+        self.assertEqual(result["overlap"],[])
+        self.assertEqual(result["relation"],"unknown")
