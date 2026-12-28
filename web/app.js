@@ -898,6 +898,16 @@ async function previewGoalAttention(g,box){
     lockGoals(false)
   }
 }
+let moveTicket=null
+// 离开工作台或废弃预览时，尽力撤销未提交票据，不改时间。
+function cancelMove(ticket){
+  if(ticket===moveTicket)moveTicket=null
+  return fetch('/api/goals',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:'cancel_move',session:ticket.owner,token:ticket.token}),keepalive:true,redirect:'error'})
+}
+function discardMove(ticket=moveTicket){
+  if(ticket)cancelMove(ticket).catch(()=>{})
+}
 async function previewMove(g,box){
   if(goalBusy||switching)return
   clearWeek()
@@ -908,7 +918,9 @@ async function previewMove(g,box){
   panel.setAttribute('role','status')
   try{
     const data=await req('/api/goals',{action:'review_move',session:owner,id:g.id})
-    if(owner!==session||revision!==weekRevision||!panel.isConnected)return
+    const ticket=data.token?{owner,token:data.token}:null
+    if(owner!==session||revision!==weekRevision||!panel.isConnected){discardMove(ticket);return}
+    moveTicket=ticket
     const reasons={not_scheduled:'原来未安排',past_slot:'原时段已过',registered_conflict_or_outside_window:'时间冲突或超出可用时段'}
     const format=t=>t?beijing(t).slice(0,16):'未安排'
     panel.textContent=data.items.length?'以下调整尚未保存，已完成的任务保持不变。':'没有可调整的任务。'
@@ -927,6 +939,7 @@ async function previewMove(g,box){
       apply.type='button'
       apply.onclick=()=>{
         if(goalBusy||switching||owner!==session||revision!==weekRevision)return
+        moveTicket=null
         clearWeek()
         changeGoal('/api/goals',{action:'confirm_move',session:owner,token:data.token},'已更新待办时间。')
       }
@@ -938,14 +951,18 @@ async function previewMove(g,box){
       if(!data.token){clearWeek();return}
       lockGoals(true)
       try{
-        const result=await req('/api/goals',{action:'cancel_move',session:owner,token:data.token})
+        const response=await cancelMove(ticket)
+        const result=await response.json()
+        if(!response.ok)throw Error(result.error||'HTTP '+response.status)
         if(owner===session&&revision===weekRevision){
           clearWeek()
           goalStatus.textContent=result.cancelled?'预览已撤销，未修改待办。':'预览已失效或已提交，请刷新核对待办。'
         }
       }catch(err){
-        if(owner===session&&revision===weekRevision)
-          goalStatus.textContent='未确认关闭：'+err.message+' 请刷新核对。'
+        if(owner===session&&revision===weekRevision){
+          clearWeek()
+          goalStatus.textContent='关闭结果未确认，请刷新核对待办。'
+        }
       }finally{lockGoals(false)}
     }
   }catch(err){panel.textContent=err.message}
