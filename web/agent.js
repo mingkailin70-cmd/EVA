@@ -1011,7 +1011,7 @@ function offerVerification(box,link,word){
   const verify=$('direct-origin');
   const url=$('direct-url'), term=$('direct-term'), next=$('direct-next'), stop=$('direct-stop');
   const status=$('direct-state'), out=$('direct-output');
-  const send=body=>post('/api/agent/research-desk',body);
+  const send=body=>post('/api/agent/research-desk',body,body.action==='cancel'||body.action==='compare_cancel');
   const compareStart=$('compare-start'),compareReview=$('compare-review'),compareStop=$('compare-stop');
   const compareState=$('compare-state'),compareOut=$('compare-output');
   let ticket=null, generation=0, comparison=null, compareTimer=null;
@@ -1123,6 +1123,7 @@ function offerVerification(box,link,word){
   stop.onclick=()=>comparison?endCompare('已取消比较；已发送请求无法收回。'):reset('已取消；已发送请求无法收回。');
   url.oninput=()=>reset('输入已修改，请重新核对。');
   term.oninput=()=>comparison?endCompare('关键词已改变，比较已清空。'):reset('输入已修改，请重新核对。');
+  window.addEventListener('pagehide',()=>endCompare('页面已离开，原比较已清空。'));
   window.addEventListener('storage',e=>{if(!e.key||e.key==='eva.activeSession')endCompare('会话已切换。');});
   next.onclick=async()=>{
     const g=generation, old=ticket;
@@ -1228,9 +1229,10 @@ function offerVerification(box,link,word){
     // 旧成功回执是历史，不留在当前项目/权限的工作台。若未提交则取消；不撤销已提交效果。
     const job=task;task=null;cancel.disabled=true;status.textContent=scopeMessage;
     if(job){
-      post('/api/agent/file-copy',{session:job.owner,action:'cancel',id:job.id}).catch(()=>{}).finally(()=>finish(scopeMessage));
+      post('/api/agent/file-copy',{session:job.owner,action:'cancel',id:job.id},true).catch(()=>{}).finally(()=>finish(scopeMessage));
     }else if(!busy)finish(scopeMessage);
   }
+  addEventListener('pagehide',scopeChanged);
   addEventListener('eva.projectRegistryChanged',scopeChanged);
   addEventListener('storage',e=>{if(e.key===null||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))scopeChanged();});
   start.onclick=()=>offer('offer');

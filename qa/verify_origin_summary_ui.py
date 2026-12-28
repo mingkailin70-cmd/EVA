@@ -88,6 +88,19 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
             expect(page.locator('#compare-output blockquote')).to_have_count(2)
             expect(page.locator('#compare-output blockquote').first).to_contain_text('Python matching')
             assert len(calls)==2
+            if "--leave-review" in sys.argv:
+                pending = prepare("https://www.w3.org/new").json()
+                page.goto("about:blank")
+                deadline = time.monotonic()+3
+                while key in s.research_desk.compares and time.monotonic()<deadline:
+                    time.sleep(.05)
+                assert key not in s.research_desk.compares, "comparison still active"
+                assert replay(dict(session=session,action="compare_review",id=key)).status==409
+                assert replay(dict(session=session,action="direct_read",id=pending["id"],nonce=pending["nonce"])).status==409
+                assert len(calls)==2 and not errors
+                print("PASS",browser.version,"comparison and pending page released, 2 synthetic reads")
+                browser.close()
+                sys.exit(0)
             page.locator('#compare-output input').fill('Python matching public documentation')
             r=click('#compare-output button')
             assert r.ok and r.json()['verdict']=='insufficient' and not r.json()['claim_proven']

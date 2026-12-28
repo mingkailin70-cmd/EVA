@@ -1,6 +1,6 @@
 """Edge + actual registry + NTFS; exact Tk callbacks with scripted dialogs, no window."""
 from pathlib import Path
-import os,tempfile,threading
+import os,tempfile,threading,sys,time
 from contextlib import closing
 from unittest.mock import patch
 from playwright.sync_api import sync_playwright,expect
@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         with sync_playwright() as p:
             browser=p.chromium.launch(channel="msedge",chromium_sandbox=True)
-            page=browser.new_page();page.add_init_script("localStorage.setItem('eva.activeSession','alice')")
+            page=browser.new_page();page.add_init_script("if(location.protocol==='http:') localStorage.setItem('eva.activeSession','alice')")
             errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
             page.goto(url+"/agent")
             def request(data):return page.request.post(url+"/api/agent/file-copy",data={"session":"alice",**data},headers={"Origin":url})
@@ -43,6 +43,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert out.get("state")==state,out
                 expect(page.locator("#file-copy-start")).to_be_enabled()
             task=offer()
+            if "--leave-offer" in sys.argv:
+                page.goto("about:blank")
+                time.sleep(1)
+                result=request(dict(action="status",id=task)).json()
+                assert result.get("state")=="cancelled" and result.get("writes")==0,result
+                assert list(d.iterdir())==[src] and src.read_bytes()==b"synthetic" and not errors
+                print("PASS",browser.version,"native offer cancelled after leave, writes 0")
+                browser.close()
+                sys.exit(0)
             assert request({"action":"offer"}).status==409
             # Real Tk path receives cancellation, no show/no GUI.
             with patch("tkinter.filedialog.askopenfilename",return_value=""):
