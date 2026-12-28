@@ -1278,7 +1278,7 @@ function offerVerification(box,link,word){
         put(answer,'p',contextLabels[r.context_status]||contextLabels.metadata_pending);
         // 先列出不一致的字段，避免把相同数值误读为同口径。
         if(r.context_differences?.length){
-          const fields={unit:'单位',quantity:'观测量',metric:'指标',period:'时期',year:'年份',month:'月份',date:'日期',
+          const fields={unit:'单位',quantity:'观测量',metric:'指标',statistical_method:'统计方法',period:'时期',year:'年份',month:'月份',date:'日期',
             station:'站点',site:'站点',station_id:'站点编号',site_id:'站点编号',station_name:'站点名称',site_name:'站点名称',station_code:'站点代码',site_code:'站点代码'};
           const labels=new Set(r.context_differences.map(k=>fields[k]||k));
           put(answer,'p','须核对字段：'+[...labels].join('、')+'。请对照下方原表及声明。');
@@ -1315,7 +1315,7 @@ function offerVerification(box,link,word){
           const location=Number.isInteger(value.table)?'表 '+value.table+' 行 '+value.row+' 列 '+value.column+'（'+value.header+'）':value.json_pointer??('物理行 '+value.line+' 列 '+value.column);
           put(answer,'p',value.url+' / '+value.observed_at+' / '+location);
           if(value.header_sha256)put(answer,'small','列头 SHA-256 '+value.header_sha256);
-          for(const item of value.context||[])put(answer,'p','同一表 '+value.table+' 行 '+value.row+' 列 '+item.column+' '+item.header+'：'+(item.value||'（空）'));
+          for(const item of value.context||[])put(answer,'p','同一表 '+value.table+' 行 '+value.row+' 列 '+item.column+' '+item.header+(item.origin==='column_header'?'（观测值列标题，统计方法原文）':'：'+(item.value||'（空）')));
           put(answer,'blockquote',value.value);
           put(answer,'small','正文 SHA-256 '+value.body_sha256+' / 观察 SHA-256 '+value.passage_sha256);
         }

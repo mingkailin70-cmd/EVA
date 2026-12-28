@@ -9,6 +9,7 @@ from source_receipt import digest,valid
 CONTEXT={
     "unit":"unit","units":"unit","单位":"unit",
     "quantity":"quantity","metric":"metric","观测量":"quantity",
+    "statistical method":"statistical_method","统计方法":"statistical_method",
     "period":"period","时期":"period","date":"date","日期":"date",
     "year":"year","年份":"year","month":"month","月份":"month",
     "site":"site","站点":"site","station":"station",
@@ -22,10 +23,18 @@ CONTEXT={
 }
 
 
-def table_context(p):
-    return [dict(kind=CONTEXT[label.casefold()],header=label,column=i,value=raw)
+# 只认明确选中的这几种完整列名，不扫描值列的自由文本或猜统计方法。
+STATISTICAL_VALUE_HEADERS={"月均","月末","monthly mean","month-end"}
+
+
+def table_context(p,column):
+    context=[dict(kind=CONTEXT[label.casefold()],header=label,column=i,value=raw)
             for i,(label,raw) in enumerate(zip(p["headers"],p["values"]),1)
-            if label.casefold() in CONTEXT and (raw.strip() or CONTEXT[label.casefold()]=="upstream")]
+            if label.casefold() in CONTEXT and (raw.strip() or CONTEXT[label.casefold()] in ("upstream","statistical_method"))]
+    label=p["headers"][column-1]
+    if label.casefold() in STATISTICAL_VALUE_HEADERS:
+        context.append(dict(kind="statistical_method",header=label,column=column,value=label,origin="column_header"))
+    return context
 
 
 def context_state(left,right,conditions):
@@ -76,7 +85,9 @@ def context_state(left,right,conditions):
     # 只有两侧原文都明确提供量、单位和时期，才能说这些标签字面一致。
     # 其他未证口径、采集方法及独立性仍待核。
     required={"quantity","unit"}
-    enough=(a==b and required<=a.keys() and same_period
+    unknown_method=any(i["kind"]=="statistical_method" and not i["value"].strip()
+                       for side in (left,right) for i in (side or {}).get("context",[]))
+    enough=(not unknown_method and a==b and required<=a.keys() and same_period
             and a["quantity"]=={conditions["quantity"].strip()} and a["unit"]=={conditions["unit"].strip()}
             and all(v.strip() for v in conditions.values()))
     return ("metadata_labels_agree" if enough else "metadata_pending"),[],bool(shared)
@@ -113,7 +124,7 @@ def value(result,selection):
                 or digest(serial(p["headers"]).encode())!=p["header_sha256"]):return None
         raw=p["values"][column-1]
         if not raw:return None
-        where=dict(table=p["table"],row=p["row"],column=column,header=p["headers"][column-1],header_sha256=p["header_sha256"],context=table_context(p))
+        where=dict(table=p["table"],row=p["row"],column=column,header=p["headers"][column-1],header_sha256=p["header_sha256"],context=table_context(p,column))
     else:
         if type(column) is not int or not 1<=column<=256 or type(p.get("line")) is not int:return None
         try:
