@@ -687,6 +687,8 @@ for(const app of ['Word','Excel']){
     status.textContent='已清空。已发出的请求无法撤回。';
   }
   window.addEventListener('eva.projectRegistryChanged',()=>{if(active)reset();});
+  // 离开页面时清空旧结果，并尽力撤销未提交票据；宿主仍按原期限兜底。
+  window.addEventListener('pagehide',()=>{if(active)reset();});
   stop.onclick=reset;
   question.oninput=reset;
   window.addEventListener('storage',e=>{
@@ -793,12 +795,12 @@ for(const app of ['Word','Excel']){
       try{
         const r=await post(web||kb?api:'/api/plan-tools',payload);
         if(kb&&r.excerptOffer){
-          const cancel=()=>post(api,{session:job.owner,action:'excerpt_cancel',offer:r.excerptOffer}).catch(()=>{});
+          const cancel=()=>post(api,{session:job.owner,action:'excerpt_cancel',offer:r.excerptOffer},true).catch(()=>{});
           if(!current()){cancel();return;}
           job.dropExcerpt=cancel;
         }
         if(web&&r.export){
-          const drop=()=>post('/api/agent/research-desk',{action:'cancel',id:r.export.id}).catch(()=>{});
+          const drop=()=>post('/api/agent/research-desk',{action:'cancel',id:r.export.id},true).catch(()=>{});
           if(!current()){drop();return;}
           job.copy=r.export;
           job.dropCopy=drop;
@@ -917,7 +919,7 @@ for(const app of ['Word','Excel']){
         try{
           const r=await post(api,body);
           const id=web?r.id:r.requestId;
-          const revoke=()=>post(api,web?{action:'cancel',id}:{session:job.owner,action:'revoke',requestId:id}).catch(()=>{});
+          const revoke=()=>post(api,web?{action:'cancel',id}:{session:job.owner,action:'revoke',requestId:id},true).catch(()=>{});
           if(!current()){if(id)revoke();return;}
           if(!id||r.error||kb&&r.state!=='await_consent')return next(r.error||r.note||'未取得授权票据。');
           if(web)job.keyword=r.keyword;
@@ -935,7 +937,7 @@ for(const app of ['Word','Excel']){
                 try{
                   const scope=await post(path,{session:job.owner,action:'prepare_kb',question});
                   const requestId=scope.requestId;
-                  const clear=()=>{revoke();if(requestId)post(path,{session:job.owner,action:'revoke',requestId}).catch(()=>{});};
+                  const clear=()=>{revoke();if(requestId)post(path,{session:job.owner,action:'revoke',requestId},true).catch(()=>{});};
                   if(!current()){clear();return;}
                   if(!requestId||scope.state!=='await_consent')throw Error();
                   job.revoke=clear;
@@ -1635,7 +1637,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         const ticket=await post(api,{session:job.owner,action:'prepare_kb',question});
         if(ticket.state!=='await_consent'||!ticket.requestId)throw Error();
         const requestId=ticket.requestId;
-        abortSecond=()=>post(api,{session:job.owner,action:'revoke',requestId}).catch(()=>{});
+        abortSecond=()=>post(api,{session:job.owner,action:'revoke',requestId},true).catch(()=>{});
         if(!current()||dropped){dropSecond();return}
         put(group,'p',ticket.note+' · '+question+'。两次结果合并待选，仍按较早期限失效，不自动保存。');
         const yes=put(group,'button','同意第二次读取并合并');
@@ -1646,7 +1648,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
             const r=await post(api,{session:job.owner,action:'confirm',requestId});
             const secondOffer=r.excerptOffer;
             if(!secondOffer)throw Error();
-            abortSecond=()=>post(api,{session:job.owner,action:'excerpt_cancel',offer:secondOffer}).catch(()=>{});
+            abortSecond=()=>post(api,{session:job.owner,action:'excerpt_cancel',offer:secondOffer},true).catch(()=>{});
             if(!current()||dropped){dropSecond();return}
             const data=r.observations.find(o=>o.tool==='project.search_passages').data;
             if((await send('excerpt_join',{secondOffer})).state!=='joined')throw Error();

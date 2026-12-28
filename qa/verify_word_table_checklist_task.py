@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                 if route.request.url.startswith(origin+"/"):route.continue_()
                 else:blocked.append(route.request.url.split("?")[0]);route.abort()
             context.route("**/*",only_loopback)
-            page=context.new_page();page.add_init_script("localStorage.setItem('eva.activeSession','alice')")
+            page=context.new_page();page.add_init_script("if(location.protocol==='http:') localStorage.setItem('eva.activeSession','alice')")
             page.set_default_timeout(7000);errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
             page.goto(origin+"/agent");expect(page.locator("#project-picker option")).to_have_count(1)
             panel=page.locator("#outline-action");out=page.locator("#outline-list")
@@ -114,6 +114,26 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                 for i in data["items"]:
                     expect(section).to_contain_text(i["ref"]);expect(section).to_contain_text(i["quote"])
                 return preview,data
+            if "--leave-preview" in sys.argv:
+                import time
+                preview,_=preview_task(split=True)
+                with s.EXCERPTS.lock:
+                    jobs=list(s.EXCERPTS.jobs.values())
+                assert any(job.state=="preview" for job in jobs)
+                payload=dict(session="alice",action="excerpt_confirm",
+                             offer=preview.request.post_data_json["offer"],token=preview.json()["token"])
+                page.goto("about:blank")
+                # 不发状态查询，让页面撤销独立释放文件锁。
+                deadline=time.monotonic()+3
+                while any(job.state!="closed" for job in jobs) and time.monotonic()<deadline:
+                    time.sleep(.05)
+                assert all(job.state=="closed" for job in jobs)
+                replay=page.request.post(origin+"/api/agent/project-preview",headers={"Origin":origin},data=payload)
+                assert replay.status==409 and not list(dest.iterdir())
+                assert not errors and not blocked and initial=={x.name:sha(x) for x in (word,excel)}, (errors,blocked)
+                print("PASS",browser.version,"joined preview closed on leave, replay 409, writes 0")
+                browser.close()
+                sys.exit(0)
             first,data1=preview_task();cancel=submit("放弃摘录");assert cancel.status==200 and not list(dest.iterdir())
             def api(action,session="alice",**args):
                 return page.request.post(origin+"/api/agent/project-preview",headers={"Origin":origin},
