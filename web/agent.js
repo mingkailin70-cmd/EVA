@@ -1626,6 +1626,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
             const data=r.observations.find(o=>o.tool==='project.search_passages').data;
             if((await send('excerpt_join',{secondOffer})).state!=='joined')throw Error();
             if(!current()||dropped){abortSecond();return}
+            abortSecond=null; // 已合并，主票取消即可，不再重复取消别名票。
             const unique=new Map([...items,...data.items].map(i=>[i.ref,i]));
             box.remove();
             put(row,'p','两次独立检索已合并，同一引用仅保留一次。请重新选择摘录并核对来源。');
@@ -1647,6 +1648,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
   cancel.onclick=()=>{
     dropped=true;
     job.dropExcerpt?.();
+    job.dropExcerpt=null;
     box.remove();
   };
   preview.onclick=async()=>{

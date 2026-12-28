@@ -142,7 +142,22 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
             assert api("excerpt_join",offer=one,secondOffer=two).status==409
             for key in (one,two):api("excerpt_cancel",offer=key)
             assert not list(dest.iterdir())
+            # 合并后仅撤销主票，别名不能再发第二次取消。
+            joined,_=preview_task(split=True)
+            primary=joined.request.post_data_json["offer"]
+            cancellations=[]
+            def track_cancel(req):
+                if req.method=="POST" and req.url.endswith("/project-preview"):
+                    data=req.post_data_json
+                    if data.get("action")=="excerpt_cancel":
+                        cancellations.append(data["offer"])
+            page.on("request",track_cancel)
+            assert submit("放弃摘录").status==200
+            assert api("excerpt_confirm",offer=primary,token=joined.json()["token"]).status==409
+            assert api("excerpt_cancel",offer=primary).status==409
+            assert not list(dest.iterdir())
             second,data2=preview_task(split=True);assert {x["ref"] for x in data1["items"]}=={x["ref"] for x in data2["items"]}
+            assert cancellations==[primary], cancellations
             saved=submit("确认保存一次 DOCX 副本")
             assert saved.status==200 and saved.json()["state"]=="saved" and saved.json()["writes"]==1,saved.text()
             target=dest/saved.json()["filename"];assert list(dest.iterdir())==[target] and sha(target)==saved.json()["sha256"]
