@@ -1601,7 +1601,9 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
     const add=put(group,'button','核对第二次读取范围');
     const dropFirst=job.dropExcerpt;
     let abortSecond=null;
-    job.dropExcerpt=()=>{dropFirst();abortSecond?.()};
+    // 每次获准的辅助票只撤销一次，迟到回执不能重复取消。
+    const dropSecond=()=>{const abort=abortSecond;abortSecond=null;abort?.()};
+    job.dropExcerpt=()=>{job.dropExcerpt=null;dropFirst();dropSecond()};
     add.onclick=async()=>{
       const question=input.value.trim();
       if(!question||!current()||dropped)return;
@@ -1611,7 +1613,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         if(ticket.state!=='await_consent'||!ticket.requestId)throw Error();
         const requestId=ticket.requestId;
         abortSecond=()=>post(api,{session:job.owner,action:'revoke',requestId}).catch(()=>{});
-        if(!current()||dropped){abortSecond();return}
+        if(!current()||dropped){dropSecond();return}
         put(group,'p',ticket.note+' · '+question+'。两次结果合并待选，仍按较早期限失效，不自动保存。');
         const yes=put(group,'button','同意第二次读取并合并');
         yes.onclick=async()=>{
@@ -1622,10 +1624,10 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
             const secondOffer=r.excerptOffer;
             if(!secondOffer)throw Error();
             abortSecond=()=>post(api,{session:job.owner,action:'excerpt_cancel',offer:secondOffer}).catch(()=>{});
-            if(!current()||dropped){abortSecond();return}
+            if(!current()||dropped){dropSecond();return}
             const data=r.observations.find(o=>o.tool==='project.search_passages').data;
             if((await send('excerpt_join',{secondOffer})).state!=='joined')throw Error();
-            if(!current()||dropped){abortSecond();return}
+            if(!current()||dropped){dropSecond();return}
             abortSecond=null; // 已合并，主票取消即可，不再重复取消别名票。
             const unique=new Map([...items,...data.items].map(i=>[i.ref,i]));
             box.remove();
