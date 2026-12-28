@@ -137,8 +137,12 @@ class KnowledgeStageTest(unittest.TestCase):
         second.mkdir()
         (second/'b.txt').write_text('not selected')
         b=other.register('alice','second',str(second))
-        for mode in ("undelivered","cancel","switch","regrant","existing","valid"):
+        for mode in ("undelivered","cancel","switch","regrant","reserved_expiry","existing","valid"):
             copy=ExcerptCopy(output)
+            if mode=="reserved_expiry":
+                import time
+                from unittest.mock import patch
+                copy.deadline=time.monotonic()+5
             self.addCleanup(copy.cancel)
             rid=self.prepare()
             if mode=="undelivered":
@@ -160,7 +164,12 @@ class KnowledgeStageTest(unittest.TestCase):
             if mode=="regrant":
                 with closing(self.connect()) as db,db:
                     db.execute("UPDATE memory_acl_epoch SET rev=rev+2")
-            if mode=="existing":
+            if mode=="reserved_expiry":
+                # 模拟请求进入后到发布前跨过预留期限，读票仍然有效。
+                with patch("kb_excerpt_copy.time.monotonic",return_value=copy.deadline):
+                    with self.assertRaises(Denied):copy.confirm("alice",offer["token"])
+                self.assertFalse(path.exists())
+            elif mode=="existing":
                 path.write_bytes(b"existing")
                 with self.assertRaises(FileExistsError):copy.confirm("alice",offer["token"])
                 self.assertEqual(path.read_bytes(),b"existing")

@@ -55,6 +55,8 @@ class ExcerptCopy:
         if type(output) is not TempOutput:
             raise Denied()
         self.output = output
+        # 预留时开始计时，绑定和生成副本不能延长授权。
+        self.deadline = time.monotonic()+60
         self.lock = threading.RLock()
         self.state = "new"
         self.second = None
@@ -75,9 +77,12 @@ class ExcerptCopy:
                 if (self.project.key, self.project.generation) != (binding.project.key, binding.generation):
                     raise Denied()
                 self.stamp = host.knowledge_stamp(owner, self.project)
-                self.until = min(binding.ticket.expires, time.monotonic()+60)
+                self.until = min(binding.ticket.expires, self.deadline)
+                remaining = self.until - time.monotonic()
+                if remaining <= 0:
+                    raise Denied()
                 self.state = "bound"
-                self.timer = threading.Timer(60, self.cancel)
+                self.timer = threading.Timer(remaining, self.cancel)
                 self.timer.daemon = True
                 self.timer.start()
             except Exception:
@@ -344,7 +349,6 @@ class ExcerptRegistry:
             if len(self.jobs)>=16:
                 return None
             job = ExcerptCopy(self.output)
-            job.deadline = time.monotonic()+60
             job.offer_id = secrets.token_urlsafe(24)
             self.jobs[owner,job.offer_id] = job
             return job
