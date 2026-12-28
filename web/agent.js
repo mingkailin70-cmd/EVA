@@ -1573,7 +1573,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
     put(label,'span',[item.file,location,item.quote].join(' · '));
     return {check,ref:item.ref,item,location};
   });
-  const status=put(box,'p','仅限本次资料，60 秒内有效。');
+  const status=put(box,'p','仅限本次资料；从授权准备起最多 60 秒，合并按较早期限，合并或预览不会延长。过期请重新检索。');
   const preview=put(box,'button','预览 DOCX 保存范围');
   const cancel=put(box,'button','放弃摘录');
   const send=(action,extra)=>post(api,{session:job.owner,offer,action,...extra});
@@ -1669,7 +1669,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
       const result=await send('excerpt_preview',checklist?{refs,checklist}:{refs});
       if(!current()||dropped)return;
       if(result.state!=='await_save')throw Error();
-      status.textContent='将所选 '+refs.length+' 条摘录及来源保存到 '+result.directory+' / '+result.filename+'。不会覆盖已有文件。';
+      status.textContent='将所选 '+refs.length+' 条摘录及来源保存到 '+result.directory+' / '+result.filename+'。不会覆盖已有文件。授权仍按原期限，预览不延长；过期请重新检索。';
       if(checklist){
         if(result.checklist?.topic!==checklist.topic||result.checklist?.pending!==checklist.pending)throw Error();
         const summary=put(box,'section','');
