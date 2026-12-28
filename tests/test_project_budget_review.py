@@ -39,6 +39,18 @@ class BudgetReview(unittest.TestCase):
             with self.subTest(other=other):
                 self.assertNotIn("amountReviews", docs.search(documents(excel=other), "采购预算")["comparison"])
 
+    def test_ten_thousand_yuan_requires_matching_units_and_scope(self):
+        word="2026年采购预算 100万元"
+        def reviews(excel):
+            return docs.budget_reviews(documents(word,excel))
+        review,=reviews("2026年采购预算 120万元")
+        self.assertEqual((review["metric"],review["unit"]),("2026年采购预算","万元"))
+        self.assertEqual({e["amount"] for e in review["entries"]},{"100","120"})
+        for other in ("2026年采购预算100.00万元","2026年采购预算120元","2026年采购预算120万美元",
+                      "2025年采购预算120万元","甲项目2026年采购预算120万元","2026年采购预算120万元/月"):
+            with self.subTest(other=other):
+                self.assertEqual(reviews(other),[])
+
     def test_no_extra_evidence_for_filtered_partial_or_single_file(self):
         rows = documents()
         for query in ("采购预算 100", "采购预算 付款确认", "合同草案 预算表"):
@@ -78,6 +90,11 @@ class SplitBudgetReview(unittest.TestCase):
                                            xlsx=project_xlsx.read(raw,grant))})
             rows = docs.passages("one_project","one_snapshot",pin)
             return [word,rows[0],rows[1]],raw
+        large,book = sample(label="采购预算（万元）")
+        large[0]=next(r for r in documents(word="采购预算 100万元") if r["file"]=="contract.docx")
+        review,=split_budget_review(large,book,grant)
+        self.assertEqual((review["unit"],review["labelRef"]),("万元",large[1]["ref"]))
+        self.assertEqual({e["ref"] for e in review["entries"]},{large[0]["ref"],large[2]["ref"]})
         rows,raw = sample()
         with self.assertRaises(docs.ParseRefused):
             docs.search(rows, "单元格:B1:B8")

@@ -28,10 +28,12 @@ def split_budget_review(rows, raw, grant):
         return []
     label, amount = sorted(cells, key=lambda r: r["cell"])
     line = label["number"]
+    # 单位必须由选中的标签给出，保留原量级，不换算。
+    metric, _, suffix = label["quote"].rpartition("（")
     if (label["cell"] != f"A{line}" or amount["cell"] != f"B{line}"
             or label["valueType"] != "text" or amount["valueType"] != "number_raw"
             or any(label[k] != amount[k] for k in ("file_id","content_sha256","sheet","number"))
-            or not label["quote"].endswith("预算（元）")):
+            or not metric.endswith("预算") or suffix not in ("元）","万元）")):
         return []
     try:
         _, literal, sheet = value(raw, grant, amount["cell"], for_edit=False)
@@ -41,7 +43,7 @@ def split_budget_review(rows, raw, grant):
         return []
     # 仅借用现有金额比较规则，合成文本不进入引用或导出。
     word = next(r for r in rows if r["locator"] != "xlsx_cell")
-    combined = dict(amount, valueType="text", quote=label["quote"][:-3]+" "+literal+"元")
+    combined = dict(amount, valueType="text", quote=metric+" "+literal+suffix[:-1])
     reviews = budget_reviews([word, combined])
     for review in reviews:
         review["labelRef"] = label["ref"]

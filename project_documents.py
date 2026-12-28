@@ -316,7 +316,7 @@ def partial_term_evidence(words, partial):
 
 _BUDGET_LINE = re.compile(
     r"(?P<metric>[\u4e00-\u9fffA-Za-z0-9_-]{0,36}预算)[ \t]*(?:[：:][ \t]*)?"
-    r"(?P<amount>(?:[0-9]{1,16}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,5})(?:\.[0-9]{1,2})?)[ \t]*元"
+    r"(?P<amount>(?:[0-9]{1,16}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,5})(?:\.[0-9]{1,2})?)[ \t]*(?P<unit>万元|元)"
     r"(?:（(?:合同草案|预算表)）)?[。]?"
 )
 
@@ -335,15 +335,15 @@ def budget_reviews(shown):
         match = _BUDGET_LINE.fullmatch(row["quote"].strip())
         # 只对格式正确的千分位去逗号比较，引用保留原文。
         if match and len(match["amount"].split(".")[0].replace(",", "")) <= 16:
-            groups.setdefault(match["metric"], []).append((kind, row, match["amount"]))
+            groups.setdefault((match["metric"], match["unit"]), []).append((kind, row, match["amount"]))
     reviews = []
-    for metric, entries in groups.items():
+    for (metric, unit), entries in groups.items():
         if len({kind for kind, _, _ in entries}) < 2:
             continue
         if len({Decimal(value.replace(",", "")) for _, _, value in entries}) < 2:
             continue
         # 仅提示字面金额不同，原引用留在 items，不新增决策冲突或选定正确值。
-        reviews.append({"metric": metric, "unit": "元", "status": "needs_review",
+        reviews.append({"metric": metric, "unit": unit, "status": "needs_review",
                         "entries": [{"ref": row["ref"], "amount": value} for _, row, value in entries]})
     return reviews
 
