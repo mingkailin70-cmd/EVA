@@ -89,6 +89,10 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                     review, = data["comparison"]["amountReviews"]
                     assert {e["ref"]:e["amount"] for e in review["entries"]} == {w["ref"]:"100", x["ref"]:"120"}
                     expect(out).to_contain_text("采购预算金额不同")
+                    for e in review["entries"]:
+                        out.get_by_role("button",name=e["amount"]+review["unit"]+" ·").click()
+                        expect(out.locator("p:focus")).to_contain_text(e["ref"])
+                    assert not list(dest.iterdir())
                 checks=out.locator("fieldset input[type=checkbox]");expect(checks).to_have_count(2)
                 for check in checks.all():check.check()
                 out.locator("fieldset select").select_option("checklist")

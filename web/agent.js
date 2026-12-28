@@ -824,9 +824,13 @@ for(const app of ['Word','Excel']){
           if(data.cellAddress)put(row,'p','单元格 '+data.cellAddress+'：仅匹配本次结果范围内获准工作表的字面索引，不匹配正文或公式缓存。');
           if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method,!data.selectedSources);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
+          const lines=new Map();
           for(const review of data.comparison?.amountReviews||[]){
-            const amounts=review.entries.map(e=>data.items.find(item=>item.ref===e.ref).file+' '+e.amount+review.unit);
-            put(row,'p',review.metric+'金额不同，请核对期间和口径。'+amounts.join('、'));
+            put(row,'p',review.metric+'金额不同，请核对期间和口径。点击金额定位原文。');
+            for(const entry of review.entries){
+              const item=data.items.find(item=>item.ref===entry.ref);
+              if(item)sourceButton(row,lines,entry.ref,entry.amount+review.unit+' · '+item.file);
+            }
           }
           for(const item of data.items){
             const where=item.locator==='csv_cell'?'CSV 第 '+item.row+' 行 · 第 '+item.column+' 列 · 字面值':item.locator==='xlsx_cell'?'工作表 '+item.sheet+' · 单元格 '+item.cell:
@@ -837,7 +841,8 @@ for(const app of ['Word','Excel']){
               item.locator==='docx_table_cell_paragraph'?'正文直系表格 '+item.table+' · XML行 '+item.row+' · XML单元格 '+item.cell+' · 格内段落 '+item.cellParagraph+' · 正文全局段落 '+item.number:
               item.locator==='docx_table_unmapped_paragraph'?'复杂表格未定位 · 正文全局段落 '+item.number:
               (item.locator==='paragraph'?'正文段落 ':'行 ')+item.number;
-            put(row,'p',item.file+' · '+where+' · 字符 '+item.start+'–'+item.end+'：'+item.quote+' / SHA-256 '+item.content_sha256+' / 来源 '+item.ref);
+            const source=put(row,'p',item.file+' · '+where+' · 字符 '+item.start+'–'+item.end+'：'+item.quote+' / SHA-256 '+item.content_sha256+' / 来源 '+item.ref);
+            bindSource(lines,item.ref,source);
               // OCR 是机器转录而不是已人工核实的原文；保留实际栅格及行框证据。
               if(item.ocr){
                 const o=item.ocr;
@@ -1508,6 +1513,18 @@ function offerVerification(box,link,word){
 }
 
 // 只提交本次已展示的引用编号。原文与本机输出目录均由宿主核对。
+// 每一组结果独立绑定原文，避免同一引用在检索区与保存预览间跳错位置。
+function sourceButton(parent,lines,ref,title){
+  const button=put(parent,'button',title);
+  button.type='button';
+  button.onclick=()=>lines.get(ref)?.focus();
+}
+function bindSource(lines,ref,node){
+  node.tabIndex=-1;
+  node.classList.add('excerpt-source');
+  lines.set(ref,node);
+}
+
 function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
   function position(item){
     const ext=item.file.split('.').pop().toLowerCase();
@@ -1637,9 +1654,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         const lines=new Map();
         function locate(ref,title){
           const choice=selected.find(c=>c.ref===ref);
-          const button=put(summary,'button',title+' · '+choice.item.file+' · '+choice.location);
-          button.type='button';
-          button.onclick=()=>lines.get(ref).focus();
+          sourceButton(summary,lines,ref,title+' · '+choice.item.file+' · '+choice.location);
         }
         for(const review of result.amountReviews||[]){
           put(summary,'p',review.metric+'金额不同，请核对期间和口径。（仅预览提示，点击金额定位原文）');
@@ -1653,8 +1668,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         const list=put(summary,'ol','');
         for(const choice of selected){
           const item=choice.item,li=put(list,'li',[item.file,choice.location,item.quote].join(' · '));
-          li.tabIndex=-1;li.className='excerpt-source';
-          lines.set(item.ref,li);
+          bindSource(lines,item.ref,li);
           put(li,'small','引用 '+item.ref+' · SHA-256 '+item.content_sha256);
         }
       }
