@@ -174,7 +174,7 @@ class _Links(HTMLParser):
         elif tag == "body":
             self.head_closed = True
             self.in_head = False
-        elif tag in ("template", "noscript") and self.in_head:
+        elif tag in ("template", "noscript"):
             self.inert.append(tag)
         fields = dict(attrs)
         url = fields.get("href") or ""
@@ -185,7 +185,7 @@ class _Links(HTMLParser):
             if (self.in_head and not self.inert and len(attrs) == len(fields)
                     and (fields.get("rel") or "").lower().split() == ["canonical"]):
                 self.canonical_head.append(url)
-        if tag == "a" and url:
+        if tag == "a" and url and not self.inert and sum(k == "href" for k, _ in attrs) == 1:
             self.links.add(url)
 
     def handle_endtag(self, tag):
@@ -242,7 +242,7 @@ def editorial_source(url, html, digest):
         pattern = r"python/cpython/blob/(?:main|3\.\d+)/Doc/library/" + re.escape(py[1]) + r"\.rst"
         repo = "python/cpython"
     elif mdn:
-        pattern = "mdn/content/blob/main/files/en-us/" + re.escape(mdn[1].lower()) + "/index.md"
+        pattern = "mdn/content/blob/main/files/en-us/" + re.escape(mdn[1].lower()) + r"/index\.md"
         repo = "mdn/content"
     else:
         pattern = repo = None

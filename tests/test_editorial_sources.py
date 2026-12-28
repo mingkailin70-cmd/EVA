@@ -89,3 +89,21 @@ class EditorialTests(unittest.TestCase):
             record=editorial_source(url,html,sha256(html.encode()).hexdigest())
             self.assertIsNone(record["canonical_declaration"])
             self.assertIsNone(record["repo"])
+
+    def test_mdn_filename_must_be_exact(self):
+        for suffix in ("indexXmd", "index/md", "index-md"):
+            record = self.record(1, path=self.paths[1].replace("index.md", suffix))
+            self.assertIsNone(record["source"])
+            self.assertIsNone(record["repo"])
+
+    def test_inert_and_ambiguous_links_are_not_page_citations(self):
+        url = self.urls[1]
+        for fragment in (f'<template><a href="{url}"></a></template>',
+                         f'<noscript><a href="{url}"></a></noscript>',
+                         f'<a href="/other" href="{url}"></a>'):
+            with self.subTest(fragment=fragment):
+                result = self.compare(fragment)
+                self.assertNotEqual(result["status"], "cross_reference")
+                self.assertFalse(result["factual_independence_verified"])
+                active = self.compare(fragment + f'<a href="{url}"></a>')
+                self.assertEqual(active["directions"], ["A→B"])
