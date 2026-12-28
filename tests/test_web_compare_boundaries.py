@@ -4,6 +4,17 @@ from unittest.mock import patch
 from ports.web import data_compare, unknown_native as native
 
 
+class CalendarTests(TestCase):
+    def test_matching_labels_require_real_calendar_period(self):
+        for period in ("0000", "2023-02-29", "2024-04-31", "2024-02-29", "2024-02", "2024"):
+            with self.subTest(period=period):
+                labels = dict(period=period, quantity="CO2", unit="ppm")
+                row = dict(context=[dict(kind=k, value=v) for k, v in labels.items()])
+                state = data_compare.context_state(row, row, labels)[0]
+                valid = period in ("2024-02-29", "2024-02", "2024")
+                self.assertEqual(state, "metadata_labels_agree" if valid else "metadata_pending")
+
+
 class FinalLeaseTests(TestCase):
     def setUp(self):
         self.now = 0

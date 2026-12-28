@@ -1,5 +1,6 @@
 """同一次明确授权任务的两条原始数据观察；不推断单位、独立性或事实真假。"""
 import csv,os,re
+from datetime import date
 from urllib.parse import urlsplit
 from source_receipt import digest,valid
 
@@ -24,14 +25,14 @@ CONTEXT={
 def table_context(p):
     return [dict(kind=CONTEXT[label.casefold()],header=label,column=i,value=raw)
             for i,(label,raw) in enumerate(zip(p["headers"],p["values"]),1)
-            if label.casefold() in CONTEXT and raw.strip()]
+            if label.casefold() in CONTEXT and (raw.strip() or CONTEXT[label.casefold()]=="upstream")]
 
 
 def context_state(left,right,conditions):
     def fields(v):
         out={}
         for item in (v or {}).get("context",[]):
-            out.setdefault(item["kind"],set()).add(item["value"])
+            if item["value"].strip():out.setdefault(item["kind"],set()).add(item["value"])
         return out
     a,b=fields(left),fields(right)
     shared=a.get("upstream",set()) & b.get("upstream",set())
@@ -55,6 +56,12 @@ def context_state(left,right,conditions):
     iso=r"[0-9]{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01]))?)?"
     same_period=False
     if re.fullmatch(iso,declared):
+        # 用每年或每月的首日校验日历合法性，不改变原始时期精度。
+        try:
+            date.fromisoformat(declared + {4:"-01-01",7:"-01"}.get(len(declared),""))
+        except ValueError:
+            if differences:return "explicit_metadata_difference",differences,bool(shared)
+            return "metadata_pending",[],bool(shared)
         expected={"period":declared,"date":declared,"year":declared[:4],"month":declared[5:7]}
         same_period=bool({"period","date"} & a.keys() or len(declared)==7 and {"year","month"}<=a.keys())
         for kind,label in expected.items():
@@ -125,13 +132,33 @@ def direct_upstream(left,right):
     if left is None or right is None or left["url"]==right["url"]:return []
     links=[]
     for source,target,direction in ((left,right,"A→B"),(right,left,"B→A")):
-        for item in source.get("context",[]):
-            if item["kind"]=="upstream" and item["value"]==target["url"]:
-                links.append(dict(direction=direction,source_url=source["url"],target_url=target["url"],
-                                  table=source["table"],row=source["row"],column=item["column"],header=item["header"],
-                                  body_sha256=source["body_sha256"],passage_sha256=source["passage_sha256"],
-                                  header_sha256=source["header_sha256"],target_body_sha256=target["body_sha256"]))
+        matches=[item for item in source.get("context",[]) if item["kind"]=="upstream" and item["value"]==target["url"]]
+        if matches:
+            # 同一方向、同一目标只是一条可能关系，保留所有原列位置而不重复计数。
+            item=matches[0]
+            links.append(dict(direction=direction,source_url=source["url"],target_url=target["url"],
+                              table=source["table"],row=source["row"],column=item["column"],header=item["header"],
+                              locations=[dict(column=m["column"],header=m["header"]) for m in matches],
+                              body_sha256=source["body_sha256"],passage_sha256=source["passage_sha256"],
+                              header_sha256=source["header_sha256"],target_body_sha256=target["body_sha256"]))
     return links
+
+
+def upstream_warnings(left,right):
+    # 上游声明自身不完整或文字矛盾，与原数值口径分开标记。
+    warnings=[]
+    for side,source in zip("AB",(left,right)):
+        items=[i for i in (source or {}).get("context",[]) if i["kind"]=="upstream"]
+        values={i["value"] for i in items if i["value"].strip()}
+        if len(values)>1:state="conflicting"
+        elif items and not values:state="empty"
+        elif any(not i["value"].strip() for i in items):state="partial"
+        elif len(items)>1:state="repeated"
+        else:continue
+        warnings.append(dict(side=side,source_url=source["url"],table=source["table"],row=source["row"],
+                             status=state,columns=[dict(column=i["column"],header=i["header"],value=i["value"]) for i in items],
+                             body_sha256=source["body_sha256"],passage_sha256=source["passage_sha256"],header_sha256=source["header_sha256"]))
+    return warnings
 
 
 def compare(first,second,selection,conditions):
@@ -152,6 +179,7 @@ def compare(first,second,selection,conditions):
           first["receipt"]["digest"]==second["receipt"]["digest"])
     return dict(state="compared",comparison=status,literal_relation=literal,context_status=metadata,
                 context_differences=differences,shared_upstream_observed=shared,direct_upstream_observed=direct,
+                upstream_warnings=upstream_warnings(left,right),
                 observations=[left,right],conditions=conditions,
                 relation="possible_shared_source" if same else "unknown",
                 sources=[],publisher_independence_verified=False,claim_proven=False)

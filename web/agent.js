@@ -1285,9 +1285,25 @@ function offerVerification(box,link,word){
         }
         put(answer,'p',label[r.literal_relation||r.comparison]);
         put(answer,'p','用户声明：'+r.conditions.quantity+' / '+r.conditions.period+' / '+r.conditions.unit);
-        put(answer,'p',(new Set(r.direct_upstream_observed?.map(x=>x.direction)).size===2?'两份表格的上游列相互指向，不能视为独立证据。':r.direct_upstream_observed?.length?'一份表格的上游列指向另一份的原网址，可能存在转引。':r.shared_upstream_observed?'明确转载/上游列字面相同，可能同源。':r.relation==='possible_shared_source'?'域名或正文相同，可能同源。':'来源关系未知。')+' 不作为独立可信引用。');
+        const contradictory=r.upstream_warnings?.some(x=>x.status==='conflicting');
+        const directions=new Set(r.direct_upstream_observed?.map(x=>x.direction));
+        let relation='来源关系未知。';
+        if(contradictory) relation='原文上游声明矛盾，来源链待核；以下精确网址匹配只表示候选关系。';
+        else if(directions.size===2) relation='两份表格的上游列相互指向，不能视为独立证据。';
+        else if(directions.size) relation='一份表格的上游列指向另一份的原网址，可能存在转引。';
+        else if(r.shared_upstream_observed) relation='明确转载/上游列字面相同，可能同源。';
+        else if(r.relation==='possible_shared_source') relation='域名或正文相同，可能同源。';
+        put(answer,'p',relation+' 不作为独立可信引用。');
+        put(answer,'p','原站读取回执只说明此次读取，不能证明原始数据独立采集。');
+        const upstreamLabels={conflicting:'同一观察的明确上游列文字互相矛盾，来源待核，不能确定转引链。',partial:'明确上游列有空值及非空值，来源声明不完整，待核。',empty:'上游列为空，来源待核。',repeated:'重复上游文字只算同一可能关系，不是多份独立来源。'};
+        for(const warning of r.upstream_warnings||[]){
+          put(answer,'p','来源 '+warning.side+'：'+upstreamLabels[warning.status]);
+          put(answer,'p',warning.source_url+' 表 '+warning.table+' 行 '+warning.row+' / '+warning.columns.map(c=>'列 '+c.column+' '+c.header+'：'+(c.value||'（空）')).join('；'));
+          put(answer,'small','正文 SHA-256 '+warning.body_sha256+' / 列头 SHA-256 '+warning.header_sha256+' / 行 SHA-256 '+warning.passage_sha256);
+        }
         for(const link of r.direct_upstream_observed||[]){
-          put(answer,'p','原文上游方向 '+link.direction+'：'+link.source_url+' 表 '+link.table+' 行 '+link.row+' 列 '+link.column+' '+link.header+' → '+link.target_url);
+          const columns=link.locations||[{column:link.column,header:link.header}];
+          put(answer,'p',(contradictory?'原文上游候选方向 ':'原文上游方向 ')+link.direction+'：'+link.source_url+' 表 '+link.table+' 行 '+link.row+' '+columns.map(c=>'列 '+c.column+' '+c.header).join(' / ')+' → '+link.target_url);
           put(answer,'small','上游列头 SHA-256 '+link.header_sha256+' / 行 SHA-256 '+link.passage_sha256+' / 对方正文 SHA-256 '+link.target_body_sha256);
         }
         for(const value of r.observations){
@@ -1295,7 +1311,7 @@ function offerVerification(box,link,word){
           const location=Number.isInteger(value.table)?'表 '+value.table+' 行 '+value.row+' 列 '+value.column+'（'+value.header+'）':value.json_pointer??('物理行 '+value.line+' 列 '+value.column);
           put(answer,'p',value.url+' / '+value.observed_at+' / '+location);
           if(value.header_sha256)put(answer,'small','列头 SHA-256 '+value.header_sha256);
-          for(const item of value.context||[])put(answer,'p','同一表 '+value.table+' 行 '+value.row+' 列 '+item.column+' '+item.header+'：'+item.value);
+          for(const item of value.context||[])put(answer,'p','同一表 '+value.table+' 行 '+value.row+' 列 '+item.column+' '+item.header+'：'+(item.value||'（空）'));
           put(answer,'blockquote',value.value);
           put(answer,'small','正文 SHA-256 '+value.body_sha256+' / 观察 SHA-256 '+value.passage_sha256);
         }
