@@ -44,3 +44,15 @@ class BudgetReview(unittest.TestCase):
         for query in ("采购预算 100", "采购预算 付款确认", "合同草案 预算表"):
             self.assertNotIn("comparison", docs.search(rows, query))
         self.assertNotIn("comparison", docs.search([r for r in rows if r["file"] == "budget.xlsx"], "采购预算"))
+
+    def test_grouped_amounts_keep_original_notation(self):
+        word = "采购预算：1,234,567.80元（合同草案）"
+        def compare(other):
+            rows = documents(word, "采购预算" + other + "元")
+            return docs.search(rows, "采购预算")["comparison"].get("amountReviews")
+        review, = compare("1,234,568")
+        self.assertEqual({e["amount"] for e in review["entries"]}, {"1,234,567.80", "1,234,568"})
+        for value in ("1234567.8", "12,34", "1,,234", "1,000,00", "10,000,000,000,000,000",
+                      "1,234.001", "::100", "1,234美元至100"):
+            with self.subTest(value=value):
+                self.assertIsNone(compare(value))

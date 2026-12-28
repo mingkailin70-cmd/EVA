@@ -27,8 +27,8 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
     word=d/"contract.docx";excel=d/"budget.xlsx"
     # Each approved source literally records the same item and a different number.
     # No source is asserted independent, truthful, newer, or authoritative.
-    word_text="采购预算 100元（合同草案）"
-    excel_text="采购预算 120元（预算表）"
+    word_text="采购预算 1,000.50元（合同草案）"
+    excel_text="采购预算 1,200元（预算表）"
     docx(word,word_text)
     fixture(excel,value=excel_text,sheet='<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>')
     initial={word.name:digest(word),excel.name:digest(excel)}
@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
             assert not complete["conflicts"]  # A difference is NOT a truth or conflict decision.
             review,=complete["comparison"]["amountReviews"]
             assert (review["metric"],review["unit"],review["status"])==("采购预算","元","needs_review")
-            expected={by[word.name]["ref"]:"100",by[excel.name]["ref"]:"120"}
+            expected={by[word.name]["ref"]:"1,000.50",by[excel.name]["ref"]:"1,200"}
             assert {e["ref"]:e["amount"] for e in review["entries"]}==expected
             line=project_box.locator("p").filter(has_text="金额不同，请核对期间和口径")
             expect(line).to_have_count(1)
@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                 "scope":{"approvedFiles":[word.name,excel.name],"approvedSheet":GRANT["sheet"],"hiddenSheetTextExposed":False},
                 "same_item":{"query":"采购预算","matchedFiles":complete["matchedFiles"],"byteVersions":complete["matchedContentVersions"],
                     "sources":[{k:item[k] for k in ("file","file_id","locator","number","start","end","quote","ref","content_sha256") if k in item}|({"sheet":item["sheet"],"cell":item["cell"]} if "cell" in item else {}) for item in complete["items"]],
-                    "automaticConflictCount":len(complete["conflicts"]),"hostAmountReview":review,"directAnchorLinksVerified":True,"outlineAmountReviewVerified":True,"humanReview":"两个合成文档记录采购预算100元/120元，数字不一致需核对；不能判定哪个正确或证明来源独立"},
+                    "automaticConflictCount":len(complete["conflicts"]),"hostAmountReview":review,"directAnchorLinksVerified":True,"outlineAmountReviewVerified":True,"humanReview":"两个合成文档记录采购预算1,000.50元/1,200元，数字不一致需核对；不能判定哪个正确或证明来源独立"},
                 "insufficient":{"query":"采购预算 付款确认","matchedPassages":insufficient["matchedPassages"],"missingTerms":coverage["missingTerms"],
                     "partialRefs":[x["ref"] for x in partial],"partialOffer":False},
                 "preview":{"http":preview.status,"refs":req["refs"],"writesBeforeCancel":0,"cancelHttp":cancel.status,"cancelOutputFiles":0,"secondPreviewHttp":second.status,"saveHttp":saved.status,"outputFiles":len(list(dest.iterdir())),"outputSha256":digest(target),"checklist":checklist,"readbackParagraphs":paras},
