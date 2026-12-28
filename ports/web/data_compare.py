@@ -172,13 +172,16 @@ def compare(first,second,selection,conditions):
     complete=left is not None and right is not None and all(v.strip() for v in conditions.values()) and not differences
     # 共同条件来自用户声明，不从数据格式/相似字段推断。
     status="insufficient"
-    if complete:
+    # 元数据列的字面值可保留供核对，但不能替代观测值。
+    metadata_columns=[side for side,row in zip("AB",(left,right))
+                      if row and row.get("header","").casefold() in CONTEXT]
+    if complete and not metadata_columns:
         status=literal
     direct=direct_upstream(left,right)
     same=(shared or bool(direct) or urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname or
           first["receipt"]["digest"]==second["receipt"]["digest"])
     return dict(state="compared",comparison=status,literal_relation=literal,context_status=metadata,
-                context_differences=differences,shared_upstream_observed=shared,direct_upstream_observed=direct,
+                metadata_columns=metadata_columns,context_differences=differences,shared_upstream_observed=shared,direct_upstream_observed=direct,
                 upstream_warnings=upstream_warnings(left,right),
                 observations=[left,right],conditions=conditions,
                 relation="possible_shared_source" if same else "unknown",

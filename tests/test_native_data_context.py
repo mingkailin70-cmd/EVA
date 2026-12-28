@@ -58,6 +58,16 @@ class ContextData(TestCase):
         self.assertEqual(set(r["context_differences"]),{"unit","period"})
         self.assertEqual(r["comparison"],"insufficient")
 
+    def test_metadata_cannot_substitute_for_observation(self):
+        other=table(L[:-1]+["400"])
+        for column in range(1,7):
+            with self.subTest(column=column):
+                r=self.pair(table(L),other,column=column)
+                self.assertEqual(r["metadata_columns"],["A","B"])
+                self.assertEqual(r["comparison"],"insufficient")
+                self.assertEqual(r["observations"][0]["value"],L[column-1])
+        self.assertEqual(self.pair(table(L),other)["comparison"],"literal_different")
+
     def test_explicit_labels_agree_without_independence(self):
         right=L.copy();right[-2]="Another explicit upstream";right[-1]="426.71"
         r=self.pair(table(L),table(right))

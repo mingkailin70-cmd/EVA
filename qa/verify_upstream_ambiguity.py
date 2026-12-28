@@ -82,6 +82,14 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
                 else:
                     expect(out).to_contain_text('列 4 Upstream：（空）')
                 assert calls==[URL1,URL2] and not errors
+            out.get_by_label('来源 1 列号').fill('3')
+            with response('compare_data') as wrong:
+                out.get_by_role('button',name='对照选定原值').click()
+            result=wrong.value.json()
+            assert result['metadata_columns']==['A'] and result['comparison']=='insufficient'
+            expect(out).to_contain_text('来源 A 选中了说明列')
+            expect(out).not_to_contain_text('所选原值字面不同')
+            assert calls==[URL1,URL2] and not errors
             out.get_by_label('观测量').fill('other')
             expect(out).not_to_contain_text('明确上游列有空值及非空值')
             page.click('#unknown-cancel')
