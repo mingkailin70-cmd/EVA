@@ -50,6 +50,14 @@ class SelectedWriteTests(unittest.TestCase):
         self.assertNotIn('synthetic private',str(self.status()))
         with self.assertRaises(PermissionError):self.picker.commit(self.task,offer)
         with self.assertRaises(PermissionError):offer.commit()
+    def test_empty_draft_requires_separate_confirmation(self):
+        self.value=""
+        task=self.registry.request("alice",{"action":"confirm"})["id"]
+        consent=self.picker.confirm(task,self.pin,dict(self.identity),"control-id","EVA test")
+        self.assertEqual((consent.old,consent.new,self.writes),("","EVA test",0))
+        self.assertEqual(self.picker.commit(task,consent),{"state":"read_back","writes":1})
+        self.assertEqual((self.value,self.writes),("EVA test",1))
+
     def test_cancel_before_write(self):
         offer=self.offer();self.registry.request('alice',{'action':'cancel','id':self.task})
         with self.assertRaises(PermissionError):self.picker.commit(self.task,offer)

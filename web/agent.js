@@ -646,7 +646,7 @@ for(const app of ['Word','Excel']){
       if(grant.state!=='await_native'||!grant.id)return finish(grant.error||'授权未完成。');
       id=task=grant.id;
       cancel.hidden=false;
-      status.textContent='等待本机选择。请保持目标窗口在前台。';
+      status.textContent='从任务栏打开「EVA 本机窗口授权」，选择本次任务，点「指定已安装的记事本」。等窗口提示后，5 秒内切到自有草稿。';
       while(task===id){
         await new Promise(resolve=>setTimeout(resolve,1000));
         if(task!==id)return;
@@ -656,7 +656,7 @@ for(const app of ['Word','Excel']){
           return finish('\u672c\u673a\u8bfb\u53d6\u5b8c\u6210\uff0c\u672a\u5199\u5165\uff0c\u539f\u6587\u53ea\u5728\u672c\u673a\u6388\u6743\u7a97\u5c55\u793a\u3002');
         if(result.state==='complete' && result.review?.writes===0)
           return finish(result.review.changed?'已预览差异，未写入。':'内容一致，未写入。');
-        if(result.state==='read_back'&&result.writes===1)return finish('本机明确确认后已写入一次并读回核对。');
+        if(result.state==='read_back'&&result.writes===1)return finish('已写入一次并读回核对。撤回授权不会恢复旧文字，请在草稿中自行核对。');
         if(result.state==='cancelled')return finish(result.writes===0?'本机已撤回，未写入。':'本机已撤回；若已提交写入，请核对目标。');
         if(result.state==='revoking')status.textContent='本机正在撤回，请等待结果。';
         if(result.state==='write_uncertain')return finish('写入结果未知，请核对目标；不会自动重试。');

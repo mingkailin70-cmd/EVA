@@ -323,7 +323,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                 state.update(task=chosen, pin=pin, identity=identity, items=items)
                 for i, x in enumerate(items):
                     controls.insert("end", f"{i+1}: {x.get('name','')} / {x.get('id','')}")
-                message.set("选择控件并输入自有草稿。" if items else "没有受支持的可写文本框，未写入。")
+                message.set("选中文本框并勾选自有草稿。仅读取可跳过输入；预览写入请填写完整新文字。" if items else "没有受支持的可写文本框，未写入。")
 
             run_operation(chosen, lambda:picker.capture(chosen, pin), finish)
 
@@ -338,7 +338,8 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
             control = snap["items"][chosen[0]]["id"]
             proposal = None if read_only else draft.get()
             reset()
-            message.set("请在 5 秒内自行切回原目标窗口；只预览，不写入。")
+            action = "仅本机读取" if read_only else "仅预览新旧文字"
+            message.set(f"请在 5 秒内切回同一草稿，{action}，不写入。")
             def done():
                 nonlocal pending
                 pending = None
