@@ -93,3 +93,15 @@ class ContextData(TestCase):
             self.assertEqual(result["literal_relation"],"literal_equal")
             self.assertEqual(result["overlap"],[])
             self.assertEqual(result["relation"],"unknown")
+
+    def test_shared_placeholder_is_not_a_shared_publisher(self):
+        for label in ("N/A","unknown","未知","—"):
+            with self.subTest(label=label):
+                a,b=L.copy(),R.copy()
+                a[5]=b[5]=label
+                r=self.pair(table(a),table(b))
+                self.assertFalse(r["shared_upstream_observed"])
+                self.assertEqual(r["relation"],"unknown")
+                self.assertEqual([(w["side"],w["status"]) for w in r["upstream_warnings"]],
+                                 [("A","placeholder"),("B","placeholder")])
+                self.assertEqual(r["upstream_warnings"][0]["columns"][0]["value"],label)

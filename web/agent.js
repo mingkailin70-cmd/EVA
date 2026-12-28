@@ -1313,7 +1313,7 @@ function offerVerification(box,link,word){
         };
         for(const reason of r.overlap||[]) put(answer,'p',overlapLabels[reason]);
         put(answer,'p','原站读取回执只说明此次读取，不能证明原始数据独立采集。');
-        const upstreamLabels={conflicting:'同一观察的明确上游列文字互相矛盾，来源待核，不能确定转引链。',partial:'明确上游列有空值及非空值，来源声明不完整，待核。',empty:'上游列为空，来源待核。',repeated:'重复上游文字只算同一可能关系，不是多份独立来源。'};
+        const upstreamLabels={placeholder:'上游列含占位符，不能据此判断来源是否相同。',conflicting:'同一观察的明确上游列文字互相矛盾，来源待核，不能确定转引链。',partial:'明确上游列有空值及非空值，来源声明不完整，待核。',empty:'上游列为空，来源待核。',repeated:'重复上游文字只算同一可能关系，不是多份独立来源。'};
         for(const warning of r.upstream_warnings||[]){
           put(answer,'p','来源 '+warning.side+'：'+upstreamLabels[warning.status]);
           put(answer,'p',warning.source_url+' 表 '+warning.table+' 行 '+warning.row+' / '+warning.columns.map(c=>'列 '+c.column+' '+c.header+'：'+(c.value||'（空）')).join('；'));

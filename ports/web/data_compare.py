@@ -38,6 +38,11 @@ def table_context(p,column):
     return context
 
 
+def upstream_placeholder(value):
+    # 只识别整格占位符，保留出版者名称中的相同字样。
+    return value.strip().casefold() in {"n/a","unknown","not available","未知","不详","未提供","—","-"}
+
+
 def context_state(left,right,conditions):
     def fields(v):
         out={}
@@ -45,7 +50,7 @@ def context_state(left,right,conditions):
             if item["value"].strip():out.setdefault(item["kind"],set()).add(item["value"])
         return out
     a,b=fields(left),fields(right)
-    shared=a.get("upstream",set()) & b.get("upstream",set())
+    shared=any(not upstream_placeholder(v) for v in a.get("upstream",set()) & b.get("upstream",set()))
     a.pop("upstream",None);b.pop("upstream",None)
     differences=[]
     for kind in sorted(a.keys()|b.keys()):
@@ -183,7 +188,9 @@ def upstream_warnings(left,right):
     for side,source in zip("AB",(left,right)):
         items=[i for i in (source or {}).get("context",[]) if i["kind"]=="upstream"]
         values={i["value"] for i in items if i["value"].strip()}
-        if len(values)>1:state="conflicting"
+        named={v for v in values if not upstream_placeholder(v)}
+        if len(named)>1:state="conflicting"
+        elif named!=values:state="placeholder"
         elif items and not values:state="empty"
         elif any(not i["value"].strip() for i in items):state="partial"
         elif len(items)>1:state="repeated"
