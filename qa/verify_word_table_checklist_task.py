@@ -103,6 +103,10 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                 assert {e["ref"]:e["amount"] for e in amounts["entries"]} == {w["ref"]:"100", x["ref"]:"120"}
                 expect(section).to_contain_text("采购预算金额不同")
                 expect(section).to_contain_text("仅预览提示")
+                for e in amounts["entries"]:
+                    section.get_by_role("button",name=e["amount"]+amounts["unit"]+" ·").click()
+                    expect(section.locator("li:focus")).to_contain_text(e["ref"])
+                assert not list(dest.iterdir())
                 for i in data["items"]:
                     expect(section).to_contain_text(i["ref"]);expect(section).to_contain_text(i["quote"])
                 return preview,data

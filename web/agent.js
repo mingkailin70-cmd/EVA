@@ -1633,18 +1633,28 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         put(summary,'h4','资料核查清单预览（待人工核对）');
         put(summary,'p','核查主题（用户录入）：'+result.checklist.topic);
         put(summary,'p','待补/待核项（用户录入，未核实）：'+result.checklist.pending);
+        // 仅定位本次已选原文，不重新读文件，也不向副本追加推断。
+        const lines=new Map();
+        function locate(ref,title){
+          const choice=selected.find(c=>c.ref===ref);
+          const button=put(summary,'button',title+' · '+choice.item.file+' · '+choice.location);
+          button.type='button';
+          button.onclick=()=>lines.get(ref).focus();
+        }
         for(const review of result.amountReviews||[]){
-          const values=review.entries.map(e=>selected.find(c=>c.ref===e.ref).item.file+' '+e.amount+review.unit);
-          put(summary,'p',review.metric+'金额不同，请核对期间和口径。'+values.join('、')+'（仅预览提示）');
+          put(summary,'p',review.metric+'金额不同，请核对期间和口径。（仅预览提示，点击金额定位原文）');
+          for(const e of review.entries)locate(e.ref,e.amount+review.unit);
           if(review.labelRef){
             const label=selected.find(c=>c.ref===review.labelRef).item;
-            put(summary,'p','金额单位来自 '+label.sheet+'!'+label.cell+' 的标签「'+label.quote+'」，请核实右侧原值的用途。');
+            locate(review.labelRef,'金额单位来自 '+label.sheet+'!'+label.cell);
           }
         }
         put(summary,'p','下列原文为用户选择的并列资料，不证明该待核项不存在或来源独立。');
         const list=put(summary,'ol','');
         for(const choice of selected){
           const item=choice.item,li=put(list,'li',[item.file,choice.location,item.quote].join(' · '));
+          li.tabIndex=-1;li.className='excerpt-source';
+          lines.set(item.ref,li);
           put(li,'small','引用 '+item.ref+' · SHA-256 '+item.content_sha256);
         }
       }

@@ -124,3 +124,4 @@
 #desk-output pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 #desk-output details{border-top:1px solid #425648;padding:1rem 0}
 #desk-output button{margin:0 .5rem .5rem 0}
+.excerpt-source:focus{outline:2px solid currentColor;outline-offset:3px;scroll-margin-block:3rem}
