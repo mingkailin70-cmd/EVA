@@ -182,6 +182,18 @@ def direct_upstream(left,right):
     return links
 
 
+def upstream_documents(row):
+    # 仅比较明示的 HTTPS 地址，不访问链接。路径及查询串逐字保留，锚点仍见原列。
+    docs=set()
+    for item in (row or {}).get("context",[]):
+        if item["kind"]!="upstream":continue
+        url=item["value"].partition("#")[0]
+        match=re.fullmatch(r"https://([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::443)?(/[^\s\\]*)?",url,re.I|re.ASCII)
+        if match:
+            docs.add((match[1].lower(),match[2] or "/"))
+    return docs
+
+
 def upstream_warnings(left,right):
     # 上游声明自身不完整或文字矛盾，与原数值口径分开标记。
     warnings=[]
@@ -220,6 +232,8 @@ def compare(first,second,selection,conditions):
     direct=direct_upstream(left,right)
     # 整页不同也可能复用一行数据。仅标明重合，不据此认定转载方向。
     overlap=[]
+    if not shared and upstream_documents(left) & upstream_documents(right):
+        overlap.append("same_upstream_document")
     if urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname:
         overlap.append("same_host")
     if first["receipt"]["digest"]==second["receipt"]["digest"]:

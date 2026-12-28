@@ -1306,6 +1306,7 @@ function offerVerification(box,link,word){
         else if(r.overlap?.length) relation='两份材料有重合，可能同源。';
         put(answer,'p',relation+' 不作为独立可信引用。');
         const overlapLabels={
+          same_upstream_document:'两份上游声明指向同一 HTTPS 文档地址，页内位置可能不同。未访问该地址，仍需核对原始记录。',
           same_host:'两份材料来自同一主机。',
           same_physical_line:'两份文件所选的整行原文相同。行号可不同，仍需核对是否共用数据源。',
           same_body:'两次读取的正文摘要完全相同。',

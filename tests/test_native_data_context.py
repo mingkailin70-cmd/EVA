@@ -105,3 +105,18 @@ class ContextData(TestCase):
                 self.assertEqual([(w["side"],w["status"]) for w in r["upstream_warnings"]],
                                  [("A","placeholder"),("B","placeholder")])
                 self.assertEqual(r["upstream_warnings"][0]["columns"][0]["value"],label)
+
+    def test_upstream_document_overlap_keeps_original_anchors(self):
+        a,b=L.copy(),R.copy()
+        a[5]="https://EXAMPLE.org:443/Report?year=2024#table1"
+        b[5]="https://example.org/Report?year=2024#table2"
+        r=self.pair(table(a),table(b))
+        self.assertEqual(r["overlap"],["same_upstream_document"])
+        self.assertFalse(r["shared_upstream_observed"])
+        self.assertEqual(r["direct_upstream_observed"],[])
+        self.assertEqual(r["relation"],"possible_shared_source")
+        self.assertEqual([next(i["value"] for i in row["context"] if i["kind"]=="upstream")
+                          for row in r["observations"]],[a[5],b[5]])
+        for change in ("Report?year=2025","report?year=2024","Report/?year=2024"):
+            b[5]="https://example.org/"+change
+            self.assertEqual(self.pair(table(a),table(b))["relation"],"unknown")
