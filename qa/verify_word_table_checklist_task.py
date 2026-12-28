@@ -160,6 +160,10 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
             assert cancellations==[primary], cancellations
             saved=submit("确认保存一次 DOCX 副本")
             assert saved.status==200 and saved.json()["state"]=="saved" and saved.json()["writes"]==1,saved.text()
+            expect(out).to_contain_text("已保存并回读")
+            page.click("#outline-start")
+            expect(panel.locator("input")).to_be_visible()
+            assert cancellations==[primary], "已保存的副本不应再次撤销"
             target=dest/saved.json()["filename"];assert list(dest.iterdir())==[target] and sha(target)==saved.json()["sha256"]
             with zipfile.ZipFile(target) as z:
                 tree=ET.fromstring(z.read("word/document.xml"));paras=["".join(x.itertext()) for x in tree.findall(".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p")]

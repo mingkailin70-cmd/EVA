@@ -1704,6 +1704,8 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         try{
           const done=await send('excerpt_confirm',{token:result.token});
           if(!current()||dropped)return;
+          // 已确认保存的票据已消费，下一任务无需撤销。
+          if(done.state==='saved')job.dropExcerpt=null;
           status.textContent=done.state==='saved'?'已保存并回读 '+done.filename+' · SHA-256 '+done.sha256:
             done.state==='unverified'?'副本状态待核对，请检查目标目录，未重试。':'未获保存确认，请核对目录。';
         }catch{status.textContent='回执丢失，请先检查目标目录，未重试。';}
