@@ -1706,7 +1706,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
           sourceButton(summary,lines,ref,title+' · '+choice.item.file+' · '+choice.location);
         }
         for(const review of result.amountReviews||[]){
-          put(summary,'p',review.metric+'金额不同，请核对期间和口径。（仅预览提示，点击金额定位原文）');
+          put(summary,'p',review.metric+'金额不同。仅凭所选摘录无法确认期间和口径一致，请核对后再判断是否冲突。（仅预览提示，点击金额定位原文）');
           for(const e of review.entries)locate(e.ref,e.amount+(e.unit||review.unit)+(e.normalizedYuan!==undefined?' (折算 '+e.normalizedYuan+'元)':''));
           if(review.labelRef){
             const label=selected.find(c=>c.ref===review.labelRef).item;
