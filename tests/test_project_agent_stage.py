@@ -120,6 +120,27 @@ class KnowledgeStageTest(unittest.TestCase):
                     confirm_knowledge(self.host,'alice',rid,20,self.dispatch,deliver)
         self.assertEqual(sent,['valid'])
 
+    def test_join_releases_files_at_earlier_deadline_without_request(self):
+        from kb_excerpt_copy import ExcerptCopy
+        from project_report import TempOutput
+        import time
+        self.host.fence_connect=self.connect
+        with closing(self.connect()) as db,db:
+            db.executescript("CREATE TABLE memory_acl_epoch(session TEXT PRIMARY KEY,rev INTEGER); INSERT INTO memory_acl_epoch VALUES('alice',1);")
+        with tempfile.TemporaryDirectory(prefix="eva-report-output-") as folder:
+            primary,early=(ExcerptCopy(TempOutput(folder)) for _ in range(2))
+            for copy,query in ((early,"alpha"),(primary,"private")):
+                self.addCleanup(copy.cancel)
+                confirm_knowledge(self.host,"alice",self.prepare(query),20,self.dispatch,self.emit,export=copy)
+            early.until=time.monotonic()+0.25
+            old=primary.timer
+            primary.join(early)
+            self.assertEqual(primary.until,early.until)
+            self.assertTrue(old.finished.is_set())
+            primary.timer.join(timeout=2)
+            self.assertEqual(primary.state,"closed")
+            self.assertEqual(early.state,"closed")
+
     def test_excerpt_copy_only_after_delivery_and_separate_consent(self):
         from kb_excerpt_copy import ExcerptCopy
         from project_report import TempOutput

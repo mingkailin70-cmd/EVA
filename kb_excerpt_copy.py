@@ -77,17 +77,26 @@ class ExcerptCopy:
                 if (self.project.key, self.project.generation) != (binding.project.key, binding.generation):
                     raise Denied()
                 self.stamp = host.knowledge_stamp(owner, self.project)
-                self.until = min(binding.ticket.expires, self.deadline)
-                remaining = self.until - time.monotonic()
-                if remaining <= 0:
-                    raise Denied()
+                self.set_expiry(min(binding.ticket.expires, self.deadline))
                 self.state = "bound"
-                self.timer = threading.Timer(remaining, self.cancel)
-                self.timer.daemon = True
-                self.timer.start()
             except Exception:
                 self.project.close()
                 raise
+
+    def set_expiry(self, until):
+        # 持有任务锁，只缩短期限。先启动新计时器，避免启动失败后丢失清理。
+        previous = getattr(self, "timer", None)
+        if previous and until >= self.until:
+            return
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            raise Denied()
+        timer = threading.Timer(remaining, self.cancel)
+        timer.daemon = True
+        timer.start()
+        self.timer, self.until = timer, until
+        if previous:
+            previous.cancel()
 
     def delivered(self):
         if self.state != "bound":
@@ -129,8 +138,8 @@ class ExcerptCopy:
             with self.host.lock:
                 self.check()
                 other.check()
+                self.set_expiry(other.until)
                 self.second = (other.query, list(other.items))
-                self.until = min(self.until, other.until, other.deadline)
             other.cancel()
 
     def reviewed_items(self, query, expected):
