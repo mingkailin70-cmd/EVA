@@ -99,6 +99,10 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                 refs={i["ref"] for i in data["items"]};assert set(preview.request.post_data_json["refs"])==refs
                 section=out.locator("fieldset section");expect(section).to_contain_text("表格 1 XML行 2 XML单元格 2 格内段落 1")
                 expect(section).to_contain_text("预算 · A1 · text")
+                amounts, = preview.json()["amountReviews"]
+                assert {e["ref"]:e["amount"] for e in amounts["entries"]} == {w["ref"]:"100", x["ref"]:"120"}
+                expect(section).to_contain_text("采购预算金额不同")
+                expect(section).to_contain_text("仅预览提示")
                 for i in data["items"]:
                     expect(section).to_contain_text(i["ref"]);expect(section).to_contain_text(i["quote"])
                 return preview,data

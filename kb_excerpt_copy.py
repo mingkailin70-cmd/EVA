@@ -12,7 +12,7 @@ from kb_excerpt_docx import render_excerpt_docx, checklist_lines
 from project_files import Close, identity, open_checked
 from project_report import TempOutput
 from file_copy_port import read_pinned, staged
-from project_documents import docx_segments
+from project_documents import budget_reviews, docx_segments
 from project_xlsx import read as read_xlsx
 from project_pptx import read as read_pptx
 from pdf_ocr import capture as capture_pdf
@@ -232,11 +232,17 @@ class ExcerptCopy:
                 self.digest = sha256(self.raw).hexdigest()
                 self.name = "EVA-"+secrets.token_hex(12)+".docx"
                 self.nonce = secrets.token_urlsafe(24)
+                # 两轮查询仅核对本次勾选且已重验的引用，不把提示写进用户清单。
+                result = dict(token=self.nonce, sources=deepcopy(self.sources), filename=self.name,
+                              sha256=self.digest, writes=0)
+                if checklist is not None:
+                    result["checklist"] = deepcopy(checklist)
+                    if reviews := budget_reviews([by_ref[ref] for ref in refs]):
+                        result["amountReviews"] = reviews
                 with self.host.lock:
                     self.check()
                     self.state = "preview"
-                    return dict(token=self.nonce, sources=deepcopy(self.sources), filename=self.name,
-                                sha256=self.digest, writes=0, **({"checklist":deepcopy(checklist)} if checklist is not None else {}))
+                    return result
             except Exception:
                 self.cancel()
                 raise

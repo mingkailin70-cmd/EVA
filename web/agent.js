@@ -1617,6 +1617,10 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         put(summary,'h4','资料核查清单预览（待人工核对）');
         put(summary,'p','核查主题（用户录入）：'+result.checklist.topic);
         put(summary,'p','待补/待核项（用户录入，未核实）：'+result.checklist.pending);
+        for(const review of result.amountReviews||[]){
+          const values=review.entries.map(e=>selected.find(c=>c.ref===e.ref).item.file+' '+e.amount+review.unit);
+          put(summary,'p',review.metric+'金额不同，请核对期间和口径。'+values.join('、')+'（仅预览提示）');
+        }
         put(summary,'p','下列原文为用户选择的并列资料，不证明该待核项不存在或来源独立。');
         const list=put(summary,'ol','');
         for(const choice of selected){
