@@ -351,8 +351,9 @@ def budget_reviews(shown):
 def search(rows,query):
     words=terms(query)
     # 明确坐标只匹配已获准工作表的索引位置，不从文档正文猜测地址。
-    address = re.fullmatch(r"单元格:([a-z]{1,3}[1-9][0-9]{0,6})",key(query.strip()))
-    if not address and key(query.strip()).startswith("单元格:"):
+    normalized=key(query.strip())
+    address = re.fullmatch(r"单元格\s*:\s*([a-z]{1,3}[1-9][0-9]{0,6})",normalized)
+    if not address and re.match(r"单元格\s*:",normalized):
         raise ParseRefused("invalid_cell_address")
     matches=[];partial=[]
     for row in rows:

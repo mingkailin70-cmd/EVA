@@ -821,6 +821,7 @@ for(const app of ['Word','Excel']){
             if(data.coverage?.missingTerms?.length)put(row,'p','所选文件未匹配词项：'+data.coverage.missingTerms.join('、'));
             showPartialEvidence(row,data.coverage,'outline-kb-partial-');
           }
+          if(data.cellAddress)put(row,'p','单元格 '+data.cellAddress+'：仅匹配本次结果范围内获准工作表的字面索引，不匹配正文或公式缓存。');
           if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method,!data.selectedSources);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
           for(const review of data.comparison?.amountReviews||[]){
@@ -853,7 +854,7 @@ for(const app of ['Word','Excel']){
               }
               if(data.conflictsTruncated)put(row,'p','冲突展示有界，未展示全部。');
             }
-            next((data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。')+(data.conflicts?.length?' 另有已登记决策冲突，待核对。':''),data.items.length>0,data.items.length?'ok':'empty',data.items.length);
+            next((data.cellAddress?(data.items.length?'坐标字面索引已匹配。':'该坐标未命中字面索引；不代表单元格不存在、空白或为零。'):(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。'))+(data.conflicts?.length?' 另有已登记决策冲突，待核对。':''),data.items.length>0,data.items.length?'ok':'empty',data.items.length);
         }else if(r.tool===key && r.writes===0)next(r.note,true,'ok',r.cards||0);
         else next('未取得只读预览。');
       }catch{next('请求失败，未自动重试。');}
@@ -867,6 +868,7 @@ for(const app of ['Word','Excel']){
     if(!web&&!job.owner)put(panel,'p','请先在主页选择会话并授权。');
     else if(web||kb){
       const q=field(web?'仅向 Bing 发送以下公开词':'本地项目关键词',web?100:80);
+      if(kb)put(panel,'small',document.getElementById('coordinate-help').textContent);
       const d=web&&field('限定原页域名',100,'docs.python.org'), k=web&&field('原页关键词',60);
       let limiting=false,catalog=null,choices=[],scopeBox=null;
       if(kb)button('限定结果文件（仍核验整个登记项目）',async()=>{
@@ -1543,7 +1545,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
     const group=put(box,'div','');
     const input=put(put(group,'label','同一项目追加一次检索 '),'input','');
     input.maxLength=80;
-    put(group,'small','已授权的 Excel 可按位置查找，例如输入“单元格:B1”。只查索引中的该格，不匹配正文。');
+    put(group,'small',document.getElementById('coordinate-help').textContent);
     const add=put(group,'button','核对第二次读取范围');
     const dropFirst=job.dropExcerpt;
     let abortSecond=null;

@@ -400,8 +400,9 @@ $('project-confirm').onclick=async()=>{
   }
   if(x.completion==='registered_project_kb_search'){
    const d=x.observations.find(o=>o.tool==='project.search_passages').data,box=$('project-results'),by=new Map(d.items.map(item=>[item.ref,item]));
-   put(box,'h3','本次关键词检索 · 已登记原文');
-   put(box,'p',(d.method==='lexical_cross_document_evidence'?'跨文件词项证据：':'词法 AND 匹配：')+d.matchedFiles+' 个文件、'+d.matchedPassages+' 段，展示 '+d.items.length+' 段；索引 '+d.indexedPassages+' 段。'+(d.truncated?' 结果有界，未展示全部。':''));
+   put(box,'h3',d.cellAddress?'本次单元格坐标检索 · 已登记原文':'本次关键词检索 · 已登记原文');
+   if(d.cellAddress)put(box,'p','单元格 '+d.cellAddress+'：仅匹配本次结果范围内获准工作表的字面索引，命中 '+d.matchedPassages+' 条，展示 '+d.items.length+' 条。');
+   else put(box,'p',(d.method==='lexical_cross_document_evidence'?'跨文件词项证据：':'词法 AND 匹配：')+d.matchedFiles+' 个文件、'+d.matchedPassages+' 段，展示 '+d.items.length+' 段；索引 '+d.indexedPassages+' 段。'+(d.truncated?' 结果有界，未展示全部。':''));
    if(Number.isInteger(d.matchedContentVersions)&&Number.isInteger(d.shownContentVersions)&&d.matchedContentVersions>0&&d.matchedContentVersions<=d.matchedFiles&&d.shownContentVersions<=d.matchedContentVersions){
      put(box,'p','命中文件按原始 SHA-256 区分为 '+d.matchedContentVersions+' 种字节版本，展示 '+d.shownContentVersions+' 种。相同摘要的文件副本不作为额外独立来源，不同摘要也不证明来源独立。');
     }
@@ -409,7 +410,8 @@ $('project-confirm').onclick=async()=>{
    if(d.method==='lexical_cross_document_evidence'){
     put(box,'p','没有单段包含所有词项；以下是各词项分别定位的原文证据，不表示来源独立、同一对象或跨文档结论。');
     const map=put(box,'ul','');for(const entry of d.coverage.termEvidence){const row=put(map,'li',entry.term+'：');for(const ref of entry.refs)kbSourceLink(row,by,ref)}
-   }else if(!d.items.length){put(box,'p','没有同时包含所有关键词的段落，也未找到完整的跨文件词项证据。');if(d.coverage?.missingTerms?.length)put(box,'p','未匹配词项：'+d.coverage.missingTerms.join('、'));showPartialEvidence(box,d.coverage)}
+   }else if(!d.items.length&&d.cellAddress){put(box,'p','该坐标未命中字面索引；不代表单元格不存在、空白或为零，也不读取公式缓存。');}
+   else if(!d.items.length){put(box,'p','没有同时包含所有关键词的段落，也未找到完整的跨文件词项证据。');if(d.coverage?.missingTerms?.length)put(box,'p','未匹配词项：'+d.coverage.missingTerms.join('、'));showPartialEvidence(box,d.coverage)}
    if(d.comparison?.state==='parallel_evidence_only'){
     put(box,'p','同主题跨文件原文并列：优先每份文件一段；不自动判定一致、冲突或独立来源。');
     const groups=put(box,'ul','');

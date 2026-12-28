@@ -152,7 +152,7 @@ class GoalHost:
                   "不外发、不写入。" if review
                   else pp.QUESTION+" 仅本次，范围："+pp.SCOPE+" "+b.project.name)
             if kb:note=("关键词「"+question+"」；仅本次只读检索已登记项目 "+b.project.name+
-                " 的有界本地文档段落。非联网、非语义/向量检索、不修改文件。")
+                " 的有界本地索引原文（含明确获准工作表的字面单元格）。非联网、非语义/向量检索、不修改文件。")
             if selected:
                 note+=" 本次结果仅限所选登记文件（不包含其他文件的匹配、冲突或补充证据）："+"；".join(name+" SHA-256 "+sha for _,name,sha in selected)+"。仍会读取整个原已批准登记项目进行版本一致性校验；这不是物理上只读取所选文件。"
             if report:
