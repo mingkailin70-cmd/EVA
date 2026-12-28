@@ -706,8 +706,12 @@ el('desktop').onchange=async e=>{
 }
 const cadence=el('cadence')
 Array.from('一二三四五六日').forEach((x,i)=>cadence.add(new Option('每周'+x,String(i))))
+for(let d=1;d<=31;d++)cadence.add(new Option(`每月 ${d} 日（无该日跳过）`,`monthly:${d}`))
+cadence.add(new Option('每月月末','monthly:last'))
 el('rule-kind').onchange=()=>{
   const kind=el('rule-kind').value
+  for(const option of cadence.options)if(option.value.startsWith('monthly:'))option.disabled=kind!=='reminder'
+  if(kind!=='reminder'&&cadence.value.startsWith('monthly:'))cadence.value='daily'
   el('rule-label').hidden=el('rule-label').disabled=kind!=='reminder'
   el('rule-clock').value=kind==='evening'?'21:00':'08:00'
 }
@@ -739,9 +743,11 @@ async function refreshBrief(){
     for(const [title,n] of [['已逾期',d.late.length],['今日剩余',d.today.length],['明日',d.tomorrow.length],['今日完成',d.completed.length],['未定时间',d.open]]){
       const item=lifeNode(stats,'div','');lifeNode(item,'strong',n);lifeNode(item,'span',title)
     }
+    const recurringToday=d.recurringToday||[], recurringTomorrow=d.recurringTomorrow||[]
+    const next=[d.today[0],recurringToday[0]].filter(Boolean).sort()[0]
     el('priority').textContent=d.conflicts.length?'发现 '+d.conflicts.length+' 处同分钟冲突 · '+d.conflicts[0]:
-      d.late.length?'优先处理 · '+d.late[0]:d.today.length?'接下来 · '+d.today[0]:'今天没有剩余的定时待办。'
-    for(const [title,items] of [['同分钟冲突',d.conflicts],['已逾期',d.late],['今天',d.today],['明天',d.tomorrow],['今日完成',d.completed]]){
+      d.late.length?'优先处理 · '+d.late[0]:next?'接下来 · '+next:'今天没有剩余的定时待办或周期提醒。'
+    for(const [title,items] of [['同分钟冲突',d.conflicts],['已逾期',d.late],['今天',d.today],['今日周期提醒（预计入箱）',recurringToday],['明天',d.tomorrow],['明日周期提醒（预计入箱）',recurringTomorrow],['今日完成',d.completed]]){
       if(!items.length)continue
       lifeNode(body,'h3',title)
       const list=lifeNode(body,'ul','')

@@ -64,7 +64,7 @@ def _move(handle, target):
         raise RenameUnverified("rename_status_unknown")
 
 
-def rename_verified(*, root, source, target, root_id, file_id, sha256, size, guard):
+def rename_verified(*, root, source, target, root_id, file_id, sha256, size, guard, source_check=None):
     """仅供已消费本机单次许可的宿主使用；guard 每次核 owner/ACL/epoch/gen/TTL。
     返回内部身份回执，撤销必须由宿主另行授权并交换两个名称，不能自动执行。
     """
@@ -103,6 +103,7 @@ def rename_verified(*, root, source, target, root_id, file_id, sha256, size, gua
         handle = None  # fd 负责关闭原句柄。
         with os.fdopen(fd, "rb", buffering=0) as f:
             pinned = msvcrt.get_osfhandle(f.fileno())
+            if source_check is not None:source_check(pinned)
             if _read_digest(f) != (sha256, size):
                 raise PermissionError("rename_content_changed")
             if os.path.lexists(root / target):
@@ -110,13 +111,16 @@ def rename_verified(*, root, source, target, root_id, file_id, sha256, size, gua
             if guard() is not True or not _same_path(parent, root) or not _same_path(pinned, root / source):
                 raise PermissionError("rename_scope_changed")
             # 在同一 DELETE 句柄上一次原生提交，内核拒覆盖。
+            if source_check is not None:source_check(pinned)
             _move(pinned, target)
             try:
+                if source_check is not None:source_check(pinned)
                 if (guard() is not True or not _same_path(parent, root) or not _same_path(pinned, root / target)
                         or identity(pinned) != file_id or not _regular(pinned)
                         or _read_digest(f) != (sha256, size) or os.path.lexists(root / source)
                         or guard() is not True):
                     raise RenameUnverified("rename_readback")
+                if source_check is not None:source_check(pinned)
             except Exception as e:
                 raise RenameUnverified("rename_readback_unknown") from e
             return dict(state="renamed", source=source, target=target,

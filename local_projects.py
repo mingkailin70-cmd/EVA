@@ -282,6 +282,7 @@ class RegisteredProject:
    self.guard(t)
    rows,records,omitted=self.kb_rows,self.rows,self.omitted_formats
    xlsx=self.files.pin.xlsx_source
+   names=None
    if source_scope:
     # 原登记项目整体仍做字节版本校验；只有明确选中的资料参与匹配、冲突与漏项判断。
     ids={(fid,name,sha) for fid,name,sha in source_scope}
@@ -291,13 +292,18 @@ class RegisteredProject:
     records=[r for r in records if selected(r["source"])]
     omitted=[r for r in omitted if r["file"] in names]
     if xlsx is not None and xlsx["file"] not in names:xlsx=None
+   # 仅已授权范围的空 OCR 页元数据，不加入搜索引用，不宣称页面无内容。
+   pdf_no_text=[dict(file=name,page=page["page"],content_sha256=source["sha256"],render_sha256=page["render_sha256"])
+       for name,source in self.files.pin.sources.items() if names is None or name in names
+       for page in source.get("pdf_ocr",{}).get("pages",[]) if not page["lines"]]
    result=docs.search(rows,query)
    conflicts,truncated=([],False) if "cellAddress" in result else docs.registered_conflicts(records,query)
    self.guard(t)
    return {**result,"unsupported":omitted,"indexedPassages":len(rows),
            "conflicts":conflicts,"conflictsTruncated":truncated,
            **({"selectedSources":[dict(fileId=fid,file=name,sha256=sha) for fid,name,sha in source_scope]} if source_scope else {}),
-           **({"xlsxSources":[xlsx]} if xlsx is not None else {})}
+           **({"xlsxSources":[xlsx]} if xlsx is not None else {}),
+           **({"pdfNoTextPages":pdf_no_text} if pdf_no_text else {})}
  def resolve(self,t,ref):
   with self.lock:
    self.guard(t);self.ensure_source(t)

@@ -8,6 +8,7 @@ from contextlib import contextmanager, ExitStack
 from project_files import approved_root, open_checked, Close, identity, Refused, info
 
 MAX_ENTRIES = 64
+MAX_FIND_ENTRIES = 256
 
 
 def directory_stamp(root, expected):
@@ -22,6 +23,15 @@ def directory_stamp(root, expected):
 
 
 def snapshot(raw_root, expected):
+    return _snapshot(raw_root, expected)
+
+
+def find_snapshot(raw_root, expected, query):
+    # 只为本地明确查询读取匹配的文件元数据，不扩大普通目录列表。
+    return _snapshot(raw_root, expected, query=query)
+
+
+def _snapshot(raw_root, expected, *, query=None):
     root = approved_root(raw_root)
     h = open_checked(root, True)
     try:
@@ -31,8 +41,10 @@ def snapshot(raw_root, expected):
         rows, omitted = [], 0
         with os.scandir(root) as entries:
             for n, entry in enumerate(entries, 1):
-                if n > MAX_ENTRIES:
-                    raise Refused("directory_list_bound")
+                if n > (MAX_ENTRIES if query is None else MAX_FIND_ENTRIES):
+                    raise Refused("directory_list_bound" if query is None else "directory_find_scan_bound")
+                if query is not None and query not in entry.name.casefold():
+                    continue
                 details = os.stat(entry.path, follow_symlinks=False)
                 # 隐藏/系统/重解析项不显示名字；硬链接不显示。
                 if (details.st_file_attributes & (0x2 | 0x4 | 0x400)
@@ -40,9 +52,12 @@ def snapshot(raw_root, expected):
                     omitted += 1
                     continue
                 if stat.S_ISDIR(details.st_mode):
-                    rows.append(dict(name=entry.name,kind="directory"))
+                    if query is None:
+                        rows.append(dict(name=entry.name,kind="directory"))
                 elif stat.S_ISREG(details.st_mode) and details.st_nlink == 1:
                     rows.append(dict(name=entry.name,kind="file",bytes=details.st_size))
+                    if query is not None and len(rows) > MAX_ENTRIES:
+                        raise Refused("directory_find_match_bound")
                 else:
                     omitted += 1
         if directory_stamp(root, expected) != stamp:

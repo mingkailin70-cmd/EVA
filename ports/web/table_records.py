@@ -23,8 +23,10 @@ def grouped_headers(rows,sections,head_count,section_bad):
     first,second=rows[:2]
     if not first or not second:return None
     if any(k!="th" or not v or " / " in v for k,s,v,c,r in first+second):return None
-    labels=[v.casefold() for k,s,v,c,r in first+second]
+    labels=[v.casefold() for k,s,v,c,r in first]
+    # 根表头不重名，叶表头可在不同父组重复，完整路径仍须唯一。
     if len(set(labels))!=len(labels):return None
+    if any(v.casefold() in labels for k,s,v,c,r in second):return None
     if not any(c>1 or r>1 for k,s,v,c,r in first):return None
     if any(c!=1 or r!=1 or s not in ("","col") for k,s,v,c,r in second):return None
     names=[];paths=[];j=0

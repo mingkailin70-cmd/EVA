@@ -1,7 +1,7 @@
 import unittest
 from hashlib import sha256
 
-from ports.web.origin_summary import editorial_source, compare_origins
+from ports.web.origin_summary import editorial_source, compare_origins, declared_same_canonical
 
 
 class EditorialTests(unittest.TestCase):
@@ -12,7 +12,7 @@ class EditorialTests(unittest.TestCase):
 
     def record(self, i, extra="", path=None):
         url = self.urls[i]
-        body = (f'<link rel="canonical" href="{url}">'
+        body = (f'<head><link rel="canonical" href="{url}"></head>'
                 f'<a href="https://github.com/{path or self.paths[i]}">source</a>' + extra)
         return editorial_source(url, body, sha256(body.encode()).hexdigest())
 
@@ -69,3 +69,23 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual(result["status"],"shared_upstream")
         result=compare_origins(urls,{u:page(u,"No references") for u in urls})
         self.assertEqual(result["status"],"unknown")
+
+    def test_canonical_is_pair_specific_and_never_fetches(self):
+        third="https://example.org/third"
+        records={}
+        for url,target in zip((*self.urls,third),(self.urls[1],self.urls[1],third)):
+            html=f'<head><link rel="canonical" href="{target}"></head>'
+            records[url]=editorial_source(url,html,sha256(html.encode()).hexdigest())
+        self.assertTrue(declared_same_canonical(self.urls,records))
+        for url in self.urls:
+            self.assertFalse(declared_same_canonical((url,third),records))
+
+    def test_body_cannot_reopen_head_or_establish_editorial_identity(self):
+        url=self.urls[0]
+        link=f'<link rel="canonical" href="{url}">'
+        for fragment in (f'<body><head>{link}</head>',f'<head><template>{link}</template></head>',
+                         f'<head>{link}{link}</head>'):
+            html=fragment+f'<a href="https://github.com/{self.paths[0]}">source</a>'
+            record=editorial_source(url,html,sha256(html.encode()).hexdigest())
+            self.assertIsNone(record["canonical_declaration"])
+            self.assertIsNone(record["repo"])

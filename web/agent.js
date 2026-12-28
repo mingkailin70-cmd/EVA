@@ -821,6 +821,7 @@ for(const app of ['Word','Excel']){
             if(data.coverage?.missingTerms?.length)put(row,'p','所选文件未匹配词项：'+data.coverage.missingTerms.join('、'));
             showPartialEvidence(row,data.coverage,'outline-kb-partial-');
           }
+          for(const p of data.pdfNoTextPages||[])put(row,'p',p.file+' PDF 第 '+p.page+' 页 OCR 未识别文本，不代表该页无内容；原文件 SHA-256 '+p.content_sha256+' · 渲染 SHA-256 '+p.render_sha256);
           if(data.cellAddress)put(row,'p','单元格 '+data.cellAddress+'：仅匹配本次结果范围内获准工作表的字面索引，不匹配正文或公式缓存。');
           if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method,!data.selectedSources);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
@@ -829,7 +830,7 @@ for(const app of ['Word','Excel']){
             put(row,'p',review.metric+'金额不同，请核对期间和口径。点击金额定位原文。');
             for(const entry of review.entries){
               const item=data.items.find(item=>item.ref===entry.ref);
-              if(item)sourceButton(row,lines,entry.ref,entry.amount+review.unit+' · '+item.file);
+              if(item)sourceButton(row,lines,entry.ref,entry.amount+(entry.unit||review.unit)+(entry.normalizedYuan!==undefined?' (折算 '+entry.normalizedYuan+'元)':'')+' · '+item.file);
             }
           }
           for(const item of data.items){
@@ -1064,7 +1065,7 @@ function offerVerification(box,link,word){
         if(check.common_standards?.length)put(compareOut,'p','两页均提及 '+check.common_standards.join('、')+'，需另核对与陈述的关系。');
         if(check.shared_link_count)put(compareOut,'small','共同链接路径 '+check.shared_link_count+' 个，最多展示三个路径指纹 '+check.link_fingerprints.join(' / '));
       }
-      const excluded={same_publisher:'同一发布方',same_body:'正文完全相同',same_excerpt:'摘录完全相同',shared_passage:'命中片段重合，可能转载'};
+      const excluded={same_publisher:'同一发布方',same_body:'正文完全相同',same_excerpt:'摘录完全相同',shared_passage:'命中片段重合，可能转载',declared_same_canonical:'网页声明相同 canonical 文档，不计入双源候选（上游未核实）'};
       for(const item of r.exclusions||[])put(compareOut,'p',excluded[item.reason]+'，已排除该对：'+item.urls.join(' / '));
       if(r.review){
         const pick=put(put(compareOut,'label','对照来源'),'select','');
@@ -1176,6 +1177,7 @@ function offerVerification(box,link,word){
       const r=await post('/api/agent/file-copy',{session:job.owner,action:'status',id:job.id});
       if(task!==job)return;
       if(r.state==='renamed'||r.state==='rename_undone'){finish('\u540c\u76ee\u5f55\u6539\u540d\u5df2\u8bfb\u56de\u6821\u9a8c\uff0cSHA-256\uff1a'+r.sha256);return;}
+      if(r.state==='copy_undone'){finish('副本已改为恢复名称，未删除。SHA-256：'+r.sha256);return;}
       if(r.state==='copied'){finish('已创建新副本，SHA-256：'+r.sha256);return;}
       if(r.state==='created'){finish('新空目录已创建并核对。');return;}
       if(r.state==='cancelled'){finish('已取消申请，未创建文件或目录。');return;}
@@ -1418,6 +1420,18 @@ function offerVerification(box,link,word){
             if(typeof part.json_pointer==='string'){
               put(out,'blockquote',part.json_pointer+' ['+part.json_type+'] '+part.text+' / SHA-256 '+part.sha256);
               if(part.value_sha256)put(out,'small','\u6574\u4e2a\u5b57\u6bb5 SHA-256 '+part.value_sha256+' / '+part.start+'-'+part.end);
+              continue;
+            }
+            if(Array.isArray(part.definition_pair)&&part.definition_pair.length===2){
+              put(out,'small','HTML 词条对：下列两段分别规范化，非单段逐字引文');
+              for(const item of part.definition_pair){
+                put(out,'blockquote',item.tag+' / HTML '+item.line+':'+item.column+' / '+item.text+' / SHA-256 '+item.sha256);
+              }
+              continue;
+            }
+            if(Number.isInteger(part.text_block)&&part.block_sha256){
+              put(out,'blockquote','\u63d0\u53d6\u6587\u672c\u5757 '+part.text_block+' / \u89c4\u8303\u5316\u5b57\u7b26 '+part.start+'-'+part.end+' / '+part.text+' / SHA-256 '+part.sha256);
+              put(out,'small','\u6574\u63d0\u53d6\u5757 SHA-256 '+part.block_sha256+' / \u975eHTML\u884c\u5217\u6216\u5b57\u8282\u504f\u79fb');
               continue;
             }
             const where=Number.isInteger(part.line)?'原文第 '+part.line+' 行':'';
@@ -1684,7 +1698,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
         }
         for(const review of result.amountReviews||[]){
           put(summary,'p',review.metric+'金额不同，请核对期间和口径。（仅预览提示，点击金额定位原文）');
-          for(const e of review.entries)locate(e.ref,e.amount+review.unit);
+          for(const e of review.entries)locate(e.ref,e.amount+(e.unit||review.unit)+(e.normalizedYuan!==undefined?' (折算 '+e.normalizedYuan+'元)':''));
           if(review.labelRef){
             const label=selected.find(c=>c.ref===review.labelRef).item;
             locate(review.labelRef,'金额单位来自 '+label.sheet+'!'+label.cell);

@@ -3,7 +3,7 @@ import hashlib,io,zipfile,os
 from xml.parsers import expat
 from xml.sax.saxutils import escape
 from pathlib import Path
-from file_copy_port import FileCopy,read_pinned
+from file_copy_port import FileCopy
 from project_documents import docx_segments,xml,W,CT,DOCX_TYPE,ParseRefused
 
 REL="{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -130,7 +130,7 @@ class OpenXmlWordAppend(FileCopy):
             raise ValueError("word_append_text")
         super().__init__(owner,root,source,target,current)
         if Path(self.source).suffix.casefold()!=".docx":raise ValueError("word_append_docx_only")
-        instance,raw=read_pinned(self.root,self.source)
+        instance,raw=self.read_source()
         if instance!=self.source_id or hashlib.sha256(raw).hexdigest()!=self.sha:raise PermissionError("source_changed")
         self.lines=plain_paragraphs(raw)
         # Keep enough room for the single appended paragraph and post-write validation.

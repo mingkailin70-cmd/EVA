@@ -439,6 +439,7 @@ $('project-confirm').onclick=async()=>{
     }
 
    }
+   for(const p of d.pdfNoTextPages||[])put(box,'p',p.file+' PDF 第 '+p.page+' 页 OCR 未识别文本，不代表该页无内容；原文件 SHA-256 '+p.content_sha256+' · 渲染 SHA-256 '+p.render_sha256);
    for(const x of d.xlsxSources||[])put(box,'p','表格 '+x.file+' · 工作表 '+x.sheet+' · 字面单元格 '+x.literalCells+'；未索引公式/缓存 '+x.omittedFormulas+'，错误单元格 '+x.omittedErrors+'。其他工作表不读取正文；数值未格式化或计算。');
    if(d.unsupported.length)put(box,'p','未解析：'+d.unsupported.map(z=>z.file+'（'+unsupportedLabel(z.reason)+'）').join('；'));
    if(d.conflicts?.length){

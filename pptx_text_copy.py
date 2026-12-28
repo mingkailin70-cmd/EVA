@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 from xml.parsers import expat
 from xml.sax.saxutils import escape
-from file_copy_port import FileCopy, read_pinned
+from file_copy_port import FileCopy
 from project_pptx import P,A,R,REL,CT,MAIN,SLIDE,read,MAX_SLIDES,fail
 from project_documents import xml
 
@@ -176,7 +176,7 @@ class PptxTextCopy(FileCopy):
         if type(new) is not str or not new.strip() or len(new.encode("utf-16-le"))//2>512 or any(ord(c)<32 for c in new):raise ValueError("pptx_text_value")
         super().__init__(owner,root,source,target,current)
         if Path(source).suffix.casefold()!=".pptx":raise ValueError("pptx_text_only")
-        instance,raw=read_pinned(self.root,self.source)
+        instance,raw=self.read_source()
         if instance!=self.source_id or hashlib.sha256(raw).hexdigest()!=self.sha:raise PermissionError("source_changed")
         if listed_sha is not None and self.sha!=listed_sha:raise PermissionError("pptx_copy_choice_changed")
         self.slide=slide;self.shape=shape;self.new=new

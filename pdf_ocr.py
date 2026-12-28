@@ -74,11 +74,23 @@ def clean(raw,g,witness):
         if type(rw) is not int or type(rh) is not int or not (0<rw<=1000 and 0<rh<=1000 and rw*rh<=900000):raise Refused("pdf_render_request_bound")
         rs=p.get("render_sha256");length=p.get("render_bytes")
         if not isinstance(rs,str) or not re.fullmatch("[0-9a-f]{64}",rs) or type(length) is not int or not 0<length<=8*1024*1024:raise Refused("pdf_render_witness")
-        try:obs=image_ocr.clean_lines({"engine":"Windows.Media.Ocr","language":"zh-Hans-CN","confidenceAvailable":False,"width":w,"height":h,"lines":p.get("lines")},w,h)
-        except image_ocr.Refused as e:raise Refused(str(e)) from None
+        lines=p.get("lines")
+        if type(lines) is list and not lines:
+            # PDF 单页可能真实未识别文字；严格接受封存引擎或原规范缓存的空页见证，不生成引用。
+            fields={"page","pageWidth","pageHeight","requestedWidth","requestedHeight","width","height","render_sha256","render_bytes","lines"}
+            cached={"engine":"Windows.Data.Pdf+Windows.Media.Ocr","language":"zh-Hans-CN","confidenceAvailable":False,"uncertainty":"machine_read_unreviewed"}
+            top={"engine","language","confidenceAvailable","first","last","pageCount","processMemoryLimitBytes","peakProcessMemoryBytes","totalPixels","pages"}
+            if (type(p.get("page")) is not int or set(witness)!=top or
+                (set(p)!=fields and (set(p)!=fields|cached.keys() or any(p[k]!=v for k,v in cached.items())))):
+                raise Refused("pdf_empty_page_witness_invalid")
+            obs=dict(cached,width=w,height=h,lines=[])
+        else:
+            try:obs=image_ocr.clean_lines({"engine":"Windows.Media.Ocr","language":"zh-Hans-CN","confidenceAvailable":False,"width":w,"height":h,"lines":lines},w,h)
+            except image_ocr.Refused as e:raise Refused(str(e)) from None
         obs.update(page=p["page"],pageWidth=pw,pageHeight=ph,requestedWidth=rw,requestedHeight=rh,render_sha256=rs,render_bytes=length,engine="Windows.Data.Pdf+Windows.Media.Ocr")
         out.append(obs)
     if witness.get("totalPixels")!=pixels:raise Refused("pdf_pixels_mismatch")
+    if not any(p["lines"] for p in out):raise Refused("ocr_no_text_or_line_bound")
     return {"engine":"Windows.Data.Pdf+Windows.Media.Ocr","language":"zh-Hans-CN","confidenceAvailable":False,"pageCount":count,"first":g["first"],"last":g["last"],"processMemoryLimitBytes":MEMORY_LIMIT,"peakProcessMemoryBytes":peak,"totalPixels":pixels,"pages":out}
 def capture(raw,g):
     if not grant_ok(g):raise Refused("pdf_explicit_scope")

@@ -10,6 +10,8 @@ import source_receipt as provenance
 class TextBlocks(StaticBlocks):
     """只读静态段落；不把明确隐藏的节点作为正文证据。"""
     ignored=StaticBlocks.ignored|{"head"}
+    # 只过滤明确的非正文ARIA地标，不猜测页面CSS或类名。
+    ignored_roles=StaticBlocks.ignored_roles|{"banner","complementary","search","contentinfo"}
     tags={"p","dd","li"}
     def __init__(self):
         super().__init__()

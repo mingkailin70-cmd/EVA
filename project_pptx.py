@@ -48,11 +48,16 @@ def plain_table(frame,table,pres):
     grids=table.findall(A+"tblGrid");rows=table.findall(A+"tr")
     if len(grids)!=1 or not rows or not tags(grids[0],A,("gridCol",)) or any(set(x.attrib)!={"w"} or len(x) for x in grids[0]):return []
     widths=[c.get("w","") for c in grids[0]]
-    if not widths or not re.fullmatch(r"[1-9][0-9]{0,8}",widths[0]) or len(set(widths))!=1:return []
+    if not widths or any(not re.fullmatch(r"[1-9][0-9]{0,8}",v) for v in widths):return []
+    nonuniform=len(set(widths))!=1
+    # 不等宽只允许列宽和、行高和与显式图框准确匹配，仍仅定位 XML 物理行列。
+    if nonuniform and (frame.attrib or set(off.attrib)!={"x","y"} or len(off)
+                       or set(ext.attrib)!={"cx","cy"} or len(ext) or sum(map(int,widths))!=w):return []
     if len(rows)*len(widths)>MAX_PARAGRAPHS:return []
-    result=[]
+    result=[];height=0
     for i,row in enumerate(rows,1):
         if set(row.attrib)!={"h"} or not re.fullmatch(r"[1-9][0-9]{0,8}",row.get("h","")) or not tags(row,A,("tc",)) or len(row)!=len(widths):return []
+        height+=int(row.get("h"))
         for j,cell in enumerate(row,1):
             if cell.attrib or not tags(cell,A,("txBody","tcPr")) or len(cell.findall(A+"tcPr"))>1:return []
             if any(not tags(pr,A,("lnL","lnR","lnT","lnB","noFill","solidFill")) for pr in cell.findall(A+"tcPr")):return []
@@ -69,7 +74,7 @@ def plain_table(frame,table,pres):
             text=values[0].text or ""
             if any(ord(c)<32 and c not in "\t\n\r" for c in text):return []
             if text.strip():result.append((i,j,text))
-    return result
+    return result if not nonuniform or height==h else []
 
 
 def read(raw,g):

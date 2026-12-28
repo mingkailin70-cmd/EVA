@@ -21,7 +21,9 @@ def initialize(db):
         seen INTEGER NOT NULL DEFAULT 0 CHECK(seen IN (0,1)))""")
     # 每个未来冲突时点仅留最近一次已读签名。过期清除，不保留任务正文。
     db.execute("""CREATE TABLE IF NOT EXISTS proactive_conflict_seen (
-        slot TEXT PRIMARY KEY, signature TEXT NOT NULL)""")
+        slot TEXT PRIMARY KEY, signature TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0)""")
+    if "generation" not in {r[1] for r in db.execute("PRAGMA table_info(proactive_conflict_seen)")}:
+        db.execute("ALTER TABLE proactive_conflict_seen ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
 
 
 def enabled(db):
@@ -60,12 +62,7 @@ def _rule_points(db, cutoff, horizon):
     return sorted(rows,key=lambda r:r["slot"])
 
 
-def _select_conflict(db, cutoff, horizon, migrate):
-    """每次选一个尚未处理的时点；已读的首项不遮住后续冲突。"""
-    legacy = db.execute("SELECT signature FROM proactive_cards WHERE kind='conflict' AND seen=1").fetchone()
-    acknowledged = dict(db.execute("SELECT slot,signature FROM proactive_conflict_seen"))
-    if legacy and legacy[0] in acknowledged.values():legacy=None
-    selected=None
+def _conflict_groups(db, cutoff, horizon):
     # 未来登记的单次待办及周期发送点；不推断活动时长或日历忙闲。
     # 保留纯待办签名及旧回执。混合组用类型、记录 ID 和发生时点防止编号重叠。
     tasks=db.execute("""SELECT 'task' AS kind,id,content,due,created,strftime('%Y-%m-%d %H:%M',due) AS slot
@@ -87,10 +84,50 @@ def _select_conflict(db, cutoff, horizon, migrate):
         if count<2:continue
         signature=(_digest(["conflict-v3",slot,sorted(typed)]) if mixed else
                    _digest(["conflict-v2",slot,sorted(members)]))
-        if acknowledged.get(slot)==signature:continue
+        yield slot,preview,count,mixed,signature
+
+
+def _generation_signature(signature,generation):
+    return _digest(["conflict-reopen-v1",signature,generation]) if generation else signature
+
+
+def _window(now):
+    return (now.astimezone(timezone.utc).isoformat(),
+            (now.astimezone(life.BJ).replace(hour=0, minute=0, second=0, microsecond=0)
+             + timedelta(days=2)).astimezone(timezone.utc).isoformat())
+
+
+def entry_reopened(db,eid,now):
+    # 调用方已确认真实 1→0，复用完整成员签名；不同成员同分钟不会使原回执失效。
+    if not db.in_transaction:raise ValueError("transaction required")
+    cutoff,horizon=_window(now)
+    receipt=db.execute("""SELECT s.slot,s.signature,s.generation FROM entries e
+        JOIN proactive_conflict_seen s ON s.slot=strftime('%Y-%m-%d %H:%M',e.due)
+        WHERE e.id=? AND e.kind='task' AND e.done=0 AND julianday(e.due)>=julianday(?)
+        AND julianday(e.due)<julianday(?)""",(eid,cutoff,horizon)).fetchone()
+    if not receipt:return
+    target,seen,generation=receipt
+    for slot,_,_,_,signature in _conflict_groups(db,cutoff,horizon):
+        if slot>target:break
+        if slot==target:
+            if _generation_signature(signature,generation)==seen:
+                db.execute("UPDATE proactive_conflict_seen SET generation=generation+1 WHERE slot=?",(slot,))
+            break
+
+
+def _select_conflict(db, cutoff, horizon, migrate):
+    """每次选一个尚未处理的时点；已读的首项不遮住后续冲突。"""
+    legacy = db.execute("SELECT signature FROM proactive_cards WHERE kind='conflict' AND seen=1").fetchone()
+    acknowledged = {r[0]:(r[1],r[2]) for r in db.execute("SELECT slot,signature,generation FROM proactive_conflict_seen")}
+    if legacy and any(legacy[0]==r[0] for r in acknowledged.values()):legacy=None
+    selected=None
+    for slot,preview,count,mixed,signature in _conflict_groups(db,cutoff,horizon):
+        seen,generation=acknowledged.get(slot,(None,0))
+        signature=_generation_signature(signature,generation)
+        if seen==signature:continue
         # 旧版只记录前三项，<=3项的旧已读可精确继承。
         # >3项无法证明其未展示成员，升级时允许重新核对一次。
-        if legacy and not mixed and count<=3 and legacy[0]==_digest(["conflict",count,
+        if legacy and not generation and not mixed and count<=3 and legacy[0]==_digest(["conflict",count,
                 [{k:r[k] for k in ("id","content","due","created")} for r in preview]]):
             if migrate:
                 db.execute("""INSERT INTO proactive_conflict_seen(slot,signature) VALUES(?,?)
@@ -115,9 +152,7 @@ def _select_conflict(db, cutoff, horizon, migrate):
 
 def candidates(db, now, *, migrate=False):
     """At most one card per kind; at most 3 explicit source records/card."""
-    cutoff = now.astimezone(timezone.utc).isoformat()
-    horizon = (now.astimezone(life.BJ).replace(hour=0, minute=0, second=0, microsecond=0)
-               + timedelta(days=2)).astimezone(timezone.utc).isoformat()
+    cutoff,horizon=_window(now)
     base = " FROM entries WHERE kind='task' AND done=0 AND "
     conflict = _select_conflict(db,cutoff,horizon,migrate)
     specs = []

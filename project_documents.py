@@ -45,7 +45,7 @@ def refuse_hidden_docx(root):
 
 
 def plain_table_paragraphs(table):
-    # 仅允许普通等宽矩形表。坐标始终是XML位置，不推算合并或屏幕单元格。
+    # 仅允许普通矩形表，等宽或逐列宽度明示且匹配。坐标始终是XML位置，不推算合并或屏幕单元格。
     def tags(node, names):return all(x.tag in {W+n for n in names} for x in node)
     if not tags(table,("tblPr","tblGrid","tr")):return set()
     unsupported={W+n for n in ("tbl","gridSpan","hMerge","vMerge","cellMerge","gridBefore","gridAfter",
@@ -54,7 +54,10 @@ def plain_table_paragraphs(table):
     grids=table.findall(W+"tblGrid");rows=table.findall(W+"tr")
     if len(grids)!=1 or not rows or not tags(grids[0],("gridCol",)):return set()
     widths=[x.get(W+"w","") for x in grids[0]]
-    if not widths or not re.fullmatch(r"[1-9][0-9]{0,5}",widths[0]) or len(set(widths))!=1:return set()
+    if not widths or any(not re.fullmatch(r"[1-9][0-9]{0,5}",w) for w in widths):return set()
+    nonuniform=len(set(widths))!=1
+    # 不等宽仅接受每列明示正值及逐格精确匹配，仍只定位 XML 物理单元格。
+    if nonuniform and any(len(col) or set(col.attrib)!={W+"w"} for col in grids[0]):return set()
     items=set()
     for row in rows:
         if not tags(row,("trPr","tc")):return set()
@@ -62,12 +65,15 @@ def plain_table_paragraphs(table):
             if not tags(prop,("trHeight","cantSplit","tblHeader","jc")):return set()
         cells=row.findall(W+"tc")
         if len(cells)!=len(widths):return set()
-        for cell in cells:
+        for column,cell in enumerate(cells):
             if not tags(cell,("tcPr","p")):return set()
-            for prop in cell.findall(W+"tcPr"):
+            props=cell.findall(W+"tcPr")
+            if nonuniform and (len(props)!=1 or len(props[0].findall(W+"tcW"))!=1):return set()
+            for prop in props:
                 if not tags(prop,("tcW","tcBorders","shd","tcMar","vAlign","noWrap")):return set()
                 for width in prop.findall(W+"tcW"):
-                    if width.get(W+"type")!="dxa" or width.get(W+"w")!=widths[0]:return set()
+                    if width.get(W+"type")!="dxa" or width.get(W+"w")!=widths[column]:return set()
+                    if nonuniform and (len(width) or set(width.attrib)!={W+"type",W+"w"}):return set()
             paragraphs=cell.findall(W+"p")
             if not paragraphs:return set()
             for p in paragraphs:
@@ -324,6 +330,7 @@ _BUDGET_LINE = re.compile(
 def budget_reviews(shown):
     # 只比较已展示原文中的完整预算行，保留期间等前缀，不根据文件名推断归属。
     groups = {}
+    cross_unit = {}
     for row in shown:
         if row.get("locator") == "xlsx_cell" and row.get("valueType") == "text":
             kind = "excel"
@@ -335,16 +342,63 @@ def budget_reviews(shown):
         match = _BUDGET_LINE.fullmatch(row["quote"].strip())
         # 只对格式正确的千分位去逗号比较，引用保留原文。
         if match and len(match["amount"].split(".")[0].replace(",", "")) <= 16:
-            groups.setdefault((match["metric"], match["unit"]), []).append((kind, row, match["amount"]))
+            metric, unit, value = match["metric"], match["unit"], match["amount"]
+            groups.setdefault((metric, unit), []).append((kind, row, value))
+            # 仅比较明示人民币的同科目；普通“元”不自动认定币种。
+            if re.fullmatch(r"人民币[一-鿿]{0,30}预算", metric) and not re.search(
+                    r"元|币|镑|铢|卢布|法郎|里拉|克朗|林吉特|比索|里亚尔|卢比", metric[3:]):
+                cross_unit.setdefault(metric, []).append((kind, row, value, unit))
     reviews = []
     for (metric, unit), entries in groups.items():
-        if len({kind for kind, _, _ in entries}) < 2:
-            continue
+        kinds={kind for kind, _, _ in entries}
+        if len(kinds)<2:
+            # 两版 Word 必须来自不同登记文件及不同原字节，仍仅提示金额待核。
+            if (kinds!={"word"} or len({row["file_id"] for _,row,_ in entries})<2
+                    or len({row["content_sha256"] for _,row,_ in entries})<2):
+                continue
+            # 每个Word来源只允许一个不同的明确金额；重复同值保留首条待核引用，原文列表不删。
+            by_file={}
+            for item in entries:
+                _,row,value=item
+                by_file.setdefault(row["file_id"],{}).setdefault(Decimal(value.replace(",","")),item)
+            if any(len(values)!=1 for values in by_file.values()):continue
+            entries=[next(iter(values.values())) for values in by_file.values()]
+            # 同一原字节的副本不增加金额待核来源；若选到不同值，则该字节版本仍有歧义。
+            by_digest={}
+            for item in entries:
+                _,row,value=item
+                by_digest.setdefault(row["content_sha256"],{}).setdefault(Decimal(value.replace(",","")),item)
+            if any(len(values)!=1 for values in by_digest.values()):continue
+            entries=[next(iter(values.values())) for values in by_digest.values()]
         if len({Decimal(value.replace(",", "")) for _, _, value in entries}) < 2:
             continue
         # 仅提示字面金额不同，原引用留在 items，不新增决策冲突或选定正确值。
         reviews.append({"metric": metric, "unit": unit, "status": "needs_review",
                         "entries": [{"ref": row["ref"], "amount": value} for _, row, value in entries]})
+    # 不改同单位/表格原规则；只补两个不同 Word 原文的明确跨单位情形。
+    for metric, entries in cross_unit.items():
+        if ({kind for kind, _, _, _ in entries} != {"word"}
+                or {unit for _, _, _, unit in entries} != {"元", "万元"}):
+            continue
+        seen_refs = {row["ref"] for _, row, _, _ in entries}
+        if any(row["quote"].strip().startswith(metric) and row["ref"] not in seen_refs for row in shown):
+            continue
+        by_file = {}
+        for _, row, value, unit in entries:
+            by_file.setdefault(row["file_id"], {}).setdefault((Decimal(value.replace(",", "")), unit), (row, value, unit))
+        if len(by_file) != 2 or any(len(values) != 1 for values in by_file.values()):
+            continue
+        chosen = [next(iter(values.values())) for values in by_file.values()]
+        if len({row["content_sha256"] for row, _, _ in chosen}) != 2:
+            continue
+        normalized = [Decimal(value.replace(",", "")) * (10000 if unit == "万元" else 1)
+                      for _, value, unit in chosen]
+        if normalized[0] == normalized[1]:
+            continue
+        reviews.append({"metric": metric, "unit": "元", "status": "needs_review",
+                        "entries": [{"ref": row["ref"], "amount": value, "unit": unit,
+                                     "normalizedYuan": format(yuan, "f")}
+                                    for (row, value, unit), yuan in zip(chosen, normalized)]})
     return reviews
 
 

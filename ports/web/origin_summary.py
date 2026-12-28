@@ -144,11 +144,13 @@ def summarize(owner, session, task, term, records, current):
                 reason = "same_excerpt"
             elif keys[pair[0]] & keys[pair[1]]:
                 reason = "shared_passage"
+            elif declared_same_canonical(pair, records_by_url):
+                reason = "declared_same_canonical"
             else:
                 pairs.append(pair)
                 continue
             exclusions.append(dict(urls=pair, reason=reason))
-            if reason != "same_publisher":
+            if reason not in ("same_publisher", "declared_same_canonical"):
                 overlaps.append(pair)
     guard()
     return dict(exclusions=exclusions, origin_checks=[compare_origins(pair, records_by_url) for pair in pairs],
@@ -162,14 +164,36 @@ class _Links(HTMLParser):
     def __init__(self):
         super().__init__()
         self.canonical, self.links = [], set()
+        self.canonical_head, self.in_head, self.inert = [], False, []
+        self.head_closed = False
+        self.canonical_seen = 0
 
     def handle_starttag(self, tag, attrs):
+        if tag == "head" and not self.head_closed and not self.inert:
+            self.in_head = True
+        elif tag == "body":
+            self.head_closed = True
+            self.in_head = False
+        elif tag in ("template", "noscript") and self.in_head:
+            self.inert.append(tag)
         fields = dict(attrs)
         url = fields.get("href") or ""
+        if tag == "link" and any(k == "rel" and "canonical" in (v or "").lower().split() for k, v in attrs):
+            self.canonical_seen += 1
         if tag == "link" and "canonical" in (fields.get("rel") or "").lower().split():
             self.canonical.append(url)
+            if (self.in_head and not self.inert and len(attrs) == len(fields)
+                    and (fields.get("rel") or "").lower().split() == ["canonical"]):
+                self.canonical_head.append(url)
         if tag == "a" and url:
             self.links.add(url)
+
+    def handle_endtag(self, tag):
+        if self.inert and tag == self.inert[-1]:
+            self.inert.pop()
+        elif tag == "head":
+            self.head_closed = True
+            self.in_head = False
 
 
 def _document_key(parts):
@@ -186,6 +210,26 @@ def _document_key(parts):
     if any("\0" in field for field in fields):
         return None
     return provenance.digest("\0".join(fields).encode())
+
+
+def _canonical_declaration(links):
+    # 只使用唯一、明确的 head canonical，不访问目标，不保存原链接。
+    if links.canonical_seen != 1 or len(links.canonical) != 1 or links.canonical != links.canonical_head:
+        return None
+    url = links.canonical[0]
+    if not url.isascii() or web.normalized(url) != url:
+        return None
+    parts = urlsplit(url)
+    if parts.query or parts.fragment or re.search(r"%0[0-9a-f]|%1[0-9a-f]|%7f", url, re.I):
+        return None
+    return provenance.digest(url.encode())
+
+
+def declared_same_canonical(pair, records):
+    # 页面自述只能降低候选资格，不能证明真实上游或独立性。
+    a, b = (records.get(url, {}).get("canonical_declaration") for url in pair)
+    return bool((a and b and a == b) or (a and a == provenance.digest(pair[1].encode()))
+                or (b and b == provenance.digest(pair[0].encode())))
 
 
 def editorial_source(url, html, digest):
@@ -208,7 +252,8 @@ def editorial_source(url, html, digest):
     if len(links.links) > 4096:
         return None
     source = None
-    if pattern and links.canonical == [url]:
+    declaration = _canonical_declaration(links)
+    if pattern and declaration == provenance.digest(url.encode()):
         sources = [x for x in links.links if re.fullmatch(
             r"https://github\.com/" + pattern + r"(?:\?plain=1)?", x)]
         if len(sources) == 1:
@@ -231,7 +276,8 @@ def editorial_source(url, html, digest):
     if len(standards) > 512:
         return None
     return dict(url=url, digest=digest, repo=repo, source=source,
-                refs=sorted(refs), standards=sorted(standards))
+                refs=sorted(refs), standards=sorted(standards),
+                canonical_declaration=declaration)
 
 
 def compare_origins(pair, records):

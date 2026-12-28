@@ -19,6 +19,7 @@ def hidden(tag,attrs):
 class StaticBlocks(HTMLParser):
     # 无CSS布局和脚本执行；遇到明确隐藏子树只保留此前连续原文。
     ignored={"script","style","nav","header","footer","form","aside","noscript","template"}
+    ignored_roles={"navigation"}
     tags=set()
     def __init__(self):
         super().__init__()
@@ -41,7 +42,7 @@ class StaticBlocks(HTMLParser):
             # 追踪完整隐藏子树，嵌套同名标签及void元素不能提前结束跳过。
             if tag not in VOID:self.skip.append(tag)
             return
-        if tag in self.ignored or hidden(tag,attrs) or (attrs.get("role") or "").strip().lower()=="navigation":
+        if tag in self.ignored or hidden(tag,attrs) or (attrs.get("role") or "").strip().lower() in self.ignored_roles:
             self.flush()
             if tag not in VOID:self.skip.append(tag)
         elif tag in self.tags:

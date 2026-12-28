@@ -1,5 +1,6 @@
 """Local workbench. Only explicitly scheduled rules create inbox items."""
 from datetime import datetime, timedelta, timezone
+from calendar import monthrange
 import re
 import sqlite3
 import semantic_local
@@ -10,6 +11,16 @@ UTC = timezone.utc
 BJ = timezone(timedelta(hours=8))
 DAYS = {"daily": range(7), "weekdays": range(5), "weekend": (5, 6),
         **{str(i): (i,) for i in range(7)}}
+MONTHLY = {f"monthly:{i}": i for i in range(1,32)}
+MONTHLY["monthly:last"] = None
+
+
+def day_matches(cadence, due):
+    # 每月指定日不存在时跳过，月末是单独规则。
+    if cadence in MONTHLY:
+        day=MONTHLY[cadence]
+        return due.day==(day if day is not None else monthrange(due.year,due.month)[1])
+    return due.weekday() in DAYS[cadence]
 
 
 def initialize(db):
@@ -180,8 +191,22 @@ def briefing(db, now, *, step_notes=None):
         result[bucket].append(f"{date:%m-%d %H:%M}  {label}")
         if note:result.setdefault('orderPending',[]).append(result[bucket][-1])
         if date>=now:
-            slots.setdefault(date.strftime('%m-%d %H:%M'),[]).append(row['content'])
-    result['conflicts']=[k+'  '+' / '.join(v) for k,v in slots.items() if len(v)>1]
+            slots.setdefault(date.replace(second=0,microsecond=0),[]).append(row['content'])
+    # 周期提醒按现有预计入箱时点展示；简报、回顾和行动建议本身不是待办。
+    recurring = []
+    horizon = end + timedelta(days=1)
+    for rule in db.execute("SELECT * FROM life_rules WHERE kind='reminder' ORDER BY id"):
+        for scheduled,delivery in occurrences(rule,now):
+            if now <= delivery < horizon:
+                recurring.append((delivery,rule['id'],scheduled,rule['label']))
+    result['recurringToday'],result['recurringTomorrow']=[],[]
+    for delivery,_,scheduled,label in sorted(recurring):
+        name='周期提醒 · '+label
+        notice=f"（原定 {scheduled:%m-%d %H:%M}，免打扰顺延）" if scheduled!=delivery else ''
+        key='recurringToday' if delivery<end else 'recurringTomorrow'
+        result[key].append(f"{delivery:%m-%d %H:%M}  {name}{notice}")
+        slots.setdefault(delivery.replace(second=0,microsecond=0),[]).append(name)
+    result['conflicts']=[f"{k:%m-%d %H:%M}  "+' / '.join(v) for k,v in sorted(slots.items()) if len(v)>1]
     result['completed']=[r[0] for r in db.execute("""SELECT content FROM entries JOIN task_finished f
         ON entries.id=f.entry_id WHERE done=1 AND f.at>=? AND f.at<? ORDER BY f.at DESC""",
         (utc(start)[:19].replace('T',' '),utc(end)[:19].replace('T',' ')))]
@@ -196,6 +221,9 @@ def summary(data, evening=False):
     for key,label in [('conflicts','时间冲突'),('late','逾期'),('today','接下来'),('tomorrow','明日'),('completed','今日完成')]:
         if data[key] and (evening or key!='completed'):
             parts.append(label+'：'+'；'.join(x[:90] for x in data[key][:3]))
+    for key,label in (('recurringToday','今日周期提醒（预计入箱）'),('recurringTomorrow','明日周期提醒（预计入箱）')):
+        rows=data.get(key,())
+        if rows:parts.append(label+'：'+'；'.join(x[:160] for x in rows[:3])+(f'；另有 {len(rows)-3} 项' if len(rows)>3 else ''))
     visible={row for key in ('late','today','tomorrow') for row in data[key][:3]}
     hidden=[row for row in data.get('orderPending',()) if row not in visible]
     if hidden:
@@ -211,14 +239,14 @@ def summary(data, evening=False):
     return '\n'.join(parts)
 
 
-def occurrences(rule, now):
+def occurrences(rule, now, *, future_days=8):
     # Beijing has no DST. Catch up the last 24h, including yesterday's quiet hours.
     now=now.astimezone(BJ)
     hour,minute=map(int,rule['clock'].split(':'))
     base=now.replace(hour=hour,minute=minute,second=0,microsecond=0)
-    for delta in range(-2,9):
+    for delta in range(-2,future_days+1):
         due=base+timedelta(days=delta)
-        if due.weekday() not in DAYS[rule['cadence']] or due<datetime.fromisoformat(rule['created']):
+        if not day_matches(rule['cadence'],due) or due<datetime.fromisoformat(rule['created']):
             continue
         delivery=due
         if rule['quiet'] and (hour>=22 or hour<7):
@@ -232,7 +260,9 @@ def dashboard(db, now):
     result=briefing(db,now)
     result['rules']=[]
     for row in db.execute("SELECT * FROM life_rules ORDER BY id"):
-        upcoming=next((t for _,t in occurrences(row,now) if t>now),None)
+        # 月期的 31 日可能跨过无该日的月份，只在查看下次送达时扩大范围。
+        future_days=62 if row['cadence'] in MONTHLY else 8
+        upcoming=next((t for _,t in occurrences(row,now,future_days=future_days) if t>now),None)
         result['rules'].append({**dict(row),'next':upcoming.isoformat() if upcoming else None})
     return result
 
@@ -245,7 +275,7 @@ def change(db,p,now):
     if not all(isinstance(p[k],str) for k in ('label','clock','kind','cadence')):
         raise ValueError()
     label=p['label'].strip()
-    if p['kind'] not in ('reminder','brief','evening','plan') or p['cadence'] not in DAYS:
+    if p['kind'] not in ('reminder','brief','evening','plan') or (p['cadence'] not in DAYS and not (p['kind']=='reminder' and p['cadence'] in MONTHLY)):
         raise ValueError()
     if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',p['clock'],re.ASCII):
         raise ValueError()

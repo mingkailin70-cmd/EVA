@@ -4,7 +4,7 @@ from copy import copy
 from decimal import Decimal,InvalidOperation
 from xml.parsers import expat
 from xml.sax.saxutils import escape
-from file_copy_port import FileCopy,read_pinned
+from file_copy_port import FileCopy
 from project_documents import ParseRefused,xml
 import project_xlsx as x
 
@@ -232,7 +232,7 @@ class XlsxCellCopy(FileCopy):
         self.cell,self.new=cell,new
         if not x.grant_ok(self.grant):raise ValueError("xlsx_edit_scope")
         super().__init__(owner,root,source,target,current)
-        instance,raw=read_pinned(self.root,self.source)
+        instance,raw=self.read_source()
         if instance!=self.source_id or hashlib.sha256(raw).hexdigest()!=self.sha:raise PermissionError("source_changed")
         _,self.old,_=value(raw,self.grant,self.cell,text=self.text)
         if self.old==self.new:raise ValueError("xlsx_edit_same")

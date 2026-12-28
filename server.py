@@ -1163,13 +1163,16 @@ class Handler(BaseHTTPRequestHandler):
                             return self.output({"error":"记忆已更改，请刷新核对。"},409)
                         memory_origin.record(db,int(payload["id"]),profile_local.kind_of(text.strip()),"corrected")
                     elif payload.get("action") in ("complete", "reopen"):
+                        reopened=False
                         if payload["action"]=="reopen":
                             db.execute("BEGIN IMMEDIATE")
                             if db.execute("""SELECT 1 FROM goal_steps s JOIN goals g ON s.goal_id=g.id
                                              WHERE s.entry_id=? AND g.stopped=1""",(int(payload["id"]),)).fetchone():
                                 return self.output({"error":"目标已停止，保留完成记录。"},409)
+                            reopened=bool(db.execute("SELECT 1 FROM entries WHERE id=? AND kind='task' AND done=1",(int(payload["id"]),)).fetchone())
                         n = db.execute("UPDATE entries SET done=? WHERE id=? AND kind='task'", (payload["action"] == "complete", int(payload["id"]))).rowcount
                         if n and payload["action"]=="complete":goal_watch.entry_completed(db,int(payload["id"]),datetime.now(timezone.utc))
+                        if n and reopened:proactive.entry_reopened(db,int(payload["id"]),datetime.now(timezone.utc))
                     else:
                         raise ValueError("不支持的操作。")
                 return self.output({"ok": bool(n)}, 200 if n else 404)

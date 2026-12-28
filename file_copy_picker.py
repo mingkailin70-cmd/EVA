@@ -1,5 +1,6 @@
 """本机文件选择入口：仅本地手动弹窗可以提供路径，浏览器只有任务 ID。"""
 from pathlib import Path
+from contextlib import ExitStack, contextmanager
 import secrets
 import sqlite3
 import os
@@ -7,7 +8,7 @@ import time
 
 from file_copy_port import FileCopy, CopyNameConflict
 from ports.desktop.native_picker import NativePicker
-from project_files import approved_root
+from project_files import approved_root, open_checked, Close, info, identity, Refused
 
 
 class NativeFilePicker(NativePicker):
@@ -20,6 +21,7 @@ class NativeFilePicker(NativePicker):
         self.file_roots = {}
         self.rename_scopes = {}
         self.rename_receipts = {}
+        self.copy_receipts = {}
         self.observer = None
 
     def registry_version(self, path):
@@ -49,9 +51,10 @@ class NativeFilePicker(NativePicker):
             self.offer(self_key, publish)
             self.scopes[self_key] = (owner, current, root_allowed)
             self.rename_scopes[self_key]=rename_scope
-            old=self.rename_receipts.get(owner)
-            if old and (old[0]!=rename_scope or time.monotonic()>=old[3]):
-                self.rename_receipts.pop(owner,None)
+            for receipts in (self.rename_receipts,self.copy_receipts):
+                old=receipts.get(owner)
+                if old and (old[0]!=rename_scope or time.monotonic()>=old[3]):
+                    receipts.pop(owner,None)
             self.settled[self_key] = settle
             if directory_root is not None:
                 self.directory_roots[self_key] = directory_root
@@ -85,9 +88,37 @@ class NativeFilePicker(NativePicker):
             self._active(task)
             return {"id": task, "state": "await_native"}
 
-    def choose_local(self, task, path, new_name, *, numeric=None, append=None, rename_mode=None, pptx=None, xlsx_text=None):
+    @staticmethod
+    def _listed_identity(handle):
+        # 列表只保存所见普通文件身份和元数据，不读取正文。
+        i=info(handle)
+        if i.attrs & (0x2 | 0x4 | 0x400 | 0x10) or i.links!=1:
+            raise PermissionError("file_find_hidden_or_nonregular")
+        return (identity(handle),(i.highSize<<32)|i.lowSize,i.write.dwHighDateTime,i.write.dwLowDateTime,i.attrs)
+
+    def _check_listed(self,handle,listed):
+        if self._listed_identity(handle)!=listed[3]:
+            raise PermissionError("file_find_choice_changed")
+
+    @contextmanager
+    def _hold_listed(self,task,path,listed):
+        if listed is None:
+            yield
+            return
+        # 精确本地列表项，不能用同名替换文件。持有原生读句柄直到预览完成。
+        if listed[:3]!=(task,path.parent,path.name):
+            raise PermissionError("file_find_choice_scope")
+        handle=open_checked(path)
+        try:
+            self._check_listed(handle,listed)
+            yield
+            self._check_listed(handle,listed)
+        finally:
+            Close(handle)
+
+    def choose_local(self, task, path, new_name, *, numeric=None, append=None, rename_mode=None, pptx=None, xlsx_text=None, listed=None):
         """仅可信本机 UI 调用。路径不接受 HTTP 或模型输入。"""
-        with self.lock:
+        with self.lock, ExitStack() as stack:
             self._active(task)
             if task in self.selected or task in self.directory_roots:
                 raise PermissionError("file_picker_already_selected")
@@ -98,15 +129,22 @@ class NativeFilePicker(NativePicker):
             root = approved_root(p.parent)
             if not root_allowed(owner, root):
                 raise PermissionError("file_picker_unregistered_root")
+            stack.enter_context(self._hold_listed(task,p,listed))
             def live(who):
-                return (who == owner and current(owner, task)
-                        and root_allowed(owner, root) and task in self.pending())
+                ok=(who==owner and current(owner,task) and root_allowed(owner,root) and task in self.pending())
+                if ok and listed is not None and rename_mode is None:
+                    # 新副本在最终确认前也必须是同一可见列表项。
+                    with self._hold_listed(task,p,listed):
+                        pass
+                return ok
+            if listed is not None:
+                live.source_check=lambda h:self._check_listed(h,listed)
             if sum(v is not None for v in (numeric,append,rename_mode,pptx,xlsx_text))>1:
                 raise ValueError("exclusive_file_operation")
             if rename_mode is not None:
                 from file_rename_port import FileRename
                 scope=self.rename_scopes.get(task)
-                if rename_mode not in ("rename","undo") or scope is None:
+                if rename_mode not in ("rename","undo","copy_undo") or scope is None:
                     raise PermissionError("rename_scope_required")
                 undo=None
                 if rename_mode=="undo":
@@ -114,7 +152,19 @@ class NativeFilePicker(NativePicker):
                     if (not receipt or receipt[0]!=scope or receipt[1]!=root or time.monotonic()>=receipt[3]):
                         raise PermissionError("rename_undo_scope")
                     undo=receipt[2]
-                copying=FileRename(owner,root,p.name,new_name,live,undo=undo)
+                if rename_mode=="copy_undo":
+                    from file_rename_port import FileCopyUndo
+                    receipt=self.copy_receipts.get(owner)
+                    if not receipt or receipt[0]!=scope or receipt[1]!=root or time.monotonic()>=receipt[3]:
+                        raise PermissionError("copy_undo_scope")
+                    # 旧回执到期后，已打开的预览也不得提交。
+                    live_before=live
+                    def live(who):
+                        return time.monotonic()<receipt[3] and live_before(who)
+                    if listed is not None:live.source_check=live_before.source_check
+                    copying=FileCopyUndo(owner,root,p.name,new_name,live,receipt[2])
+                else:
+                    copying=FileRename(owner,root,p.name,new_name,live,undo=undo)
             elif pptx is not None:
                 from pptx_text_copy import PptxTextCopy
                 copying = PptxTextCopy(owner,root,p.name,new_name,live,*pptx)
@@ -135,7 +185,7 @@ class NativeFilePicker(NativePicker):
 
     def find_files_local(self,task,query):
         # 仅本机明确选择的登记根顶层元数据；不读取文件内容、不收网页路径。
-        from registered_file_list import snapshot
+        from registered_file_list import find_snapshot, directory_stamp
         from file_copy_port import filename
         if os.environ.get("EVA_FILE_FIND")!="1":raise PermissionError("file_find_disabled")
         if type(query) is not str or not 1<=len(query.strip())<=80 or any(ord(c)<32 or c in "/\\:" for c in query):
@@ -146,18 +196,24 @@ class NativeFilePicker(NativePicker):
             owner,current,root_allowed=self.scopes[task]
             root,instance=self.file_roots[task]
             if not current(owner,task) or not root_allowed(owner,root):raise PermissionError("file_find_scope")
-            result,_=snapshot(root,instance)
+            result,stamp=find_snapshot(root,instance,query.strip().casefold())
             matches=[]
             for item in result["files"]:
                 if item["kind"]!="file" or query.strip().casefold() not in item["name"].casefold():continue
                 try:filename(item["name"])
                 except ValueError:continue
-                matches.append(item)
+                handle=open_checked(root/item["name"])
+                try:witness=self._listed_identity(handle)
+                finally:Close(handle)
+                if witness[1]!=item["bytes"]:raise PermissionError("file_find_choice_changed")
+                # 凭据仅保留在本地选择框，不进入浏览器。
+                matches.append(dict(item,_listed=(task,root,item["name"],witness)))
+            if directory_stamp(root,instance)!=stamp:raise PermissionError("file_find_choice_changed")
             self._active(task)
             if not current(owner,task) or not root_allowed(owner,root):raise PermissionError("file_find_scope")
             return root,matches
 
-    def pptx_choices_local(self,task,path,slide):
+    def pptx_choices_local(self,task,path,slide,listed=None):
         # 列表仅本机选择窗；复核当前任务及所选文件所在登记根，不经网页。
         import hashlib
         from file_copy_port import read_pinned
@@ -171,7 +227,9 @@ class NativeFilePicker(NativePicker):
             if not p.is_absolute() or p.suffix.casefold()!=".pptx":raise ValueError("pptx_choice_source")
             root=approved_root(p.parent)
             if not current(owner,task) or not root_allowed(owner,root):raise PermissionError("pptx_choice_scope")
-            _,raw=read_pinned(root,p.name)
+            with self._hold_listed(task,p,listed):
+                if listed is None:_,raw=read_pinned(root,p.name)
+                else:_,raw=read_pinned(root,p.name,source_check=lambda h:self._check_listed(h,listed))
             choices=package(raw,slide_number(slide),None)
             self._active(task)
             if not current(owner,task) or not root_allowed(owner,root):raise PermissionError("pptx_choice_scope")
@@ -210,6 +268,8 @@ class NativeFilePicker(NativePicker):
             publish = self.jobs[task][0]
             if getattr(copying, "rename_operation", False):
                 self.rename_receipts.pop(owner, None)
+            # 任意提交尝试消耗该会话的最近普通复制回执。
+            self.copy_receipts.pop(owner,None)
         try:
             # 转换和文件操作不持选择器锁，撤权无需等待复制结束。
             result = copying.confirm(owner, token)
@@ -217,12 +277,17 @@ class NativeFilePicker(NativePicker):
                 self._active(task)
                 copying.guard()
                 internal = result.pop("local_receipt", None)
+                copied = result.pop("local_copy_receipt", None)
                 publish(result)
                 self.settled.pop(task, None)
                 if internal is not None:
                     if len(self.rename_receipts) >= 16:
                         self.rename_receipts.pop(next(iter(self.rename_receipts)))
                     self.rename_receipts[owner] = (self.rename_scopes[task], copying.root, internal, time.monotonic()+60)
+                if copied is not None and self.rename_scopes[task] is not None:
+                    if len(self.copy_receipts)>=16:
+                        self.copy_receipts.pop(next(iter(self.copy_receipts)))
+                    self.copy_receipts[owner]=(self.rename_scopes[task],copying.root,copied,time.monotonic()+60)
                 return result
         finally:
             self.discard(task)
@@ -234,6 +299,7 @@ class NativeFilePicker(NativePicker):
                 self.observer.close()
                 self.observer = None
             self.rename_receipts.clear()
+            self.copy_receipts.clear()
             for task in tuple(self.scopes):
                 self.discard(task)
         super().shutdown()
@@ -243,6 +309,7 @@ def choose_file_dialog(picker, task, parent):
     """由现有本机 Tk 窗口的手动按钮调用；offer 不打开或激活窗口。"""
     from tkinter import filedialog, simpledialog, messagebox
     xlsx_text=None
+    listed=None
     try:
         if task not in picker.pending():
             raise PermissionError("file_picker_expired")
@@ -259,7 +326,13 @@ def choose_file_dialog(picker, task, parent):
         if os.environ.get("EVA_FILE_FIND")=="1":
             query=simpledialog.askstring("EVA 登记目录查找","请输入已登记项目顶层文件名关键词（只查名称）",parent=parent)
             if not query:return
-            root,matches=picker.find_files_local(task,query)
+            try:
+                root,matches=picker.find_files_local(task,query)
+            except Refused as exc:
+                if str(exc) not in {"directory_find_scan_bound","directory_find_match_bound"}:raise
+                detail=("目录过大，未完成搜索。" if str(exc)=="directory_find_scan_bound" else "匹配文件太多，请缩小关键词。")
+                messagebox.showwarning("EVA",detail+"未执行操作。",parent=parent)
+                return
             if not matches:
                 messagebox.showwarning("EVA","没有匹配的普通可选文件。未读取正文，未执行操作。",parent=parent)
                 return
@@ -267,6 +340,7 @@ def choose_file_dialog(picker, task, parent):
             index=simpledialog.askinteger("EVA 登记目录查找","请选择登记根内的文件编号：\n"+items,minvalue=1,maxvalue=len(matches),parent=parent)
             if index is None or not 1<=index<=len(matches):return
             path=str(root/matches[index-1]["name"])
+            listed=matches[index-1]["_listed"]
         else:
             path = filedialog.askopenfilename(parent=parent, title="选择要复制的已授权文件")
         if not path:
@@ -276,8 +350,14 @@ def choose_file_dialog(picker, task, parent):
             return
         rename_mode=None
         if os.environ.get("EVA_FILE_RENAME")=="1":
-            mode=simpledialog.askstring("EVA file operation","选择 copy（新副本）、rename（同目录不覆盖改名）或 undo（单独授权撤销最近一次改名）",parent=parent)
-            if mode not in ("copy","rename","undo"):return
+            prompt="选择 copy（新副本）、rename（同目录改名）、undo（反向改名）"
+            if os.environ.get("EVA_FILE_COPY_UNDO")=="1":
+                from file_rename_port import recovery_name
+                prompt+="、copy_undo（收回最近普通副本，不删除）；新名称须为 "+recovery_name(Path(path).name)
+            mode=simpledialog.askstring("EVA file operation",prompt,parent=parent)
+            if os.environ.get("EVA_FILE_COPY_UNDO")=="1":
+                if mode not in ("copy","rename","undo","copy_undo"):return
+            elif mode not in ("copy","rename","undo"):return
             rename_mode=None if mode=="copy" else mode
         numeric=None
         if rename_mode is None and os.environ.get("EVA_XLSX_NUMERIC_COPY")=="1" and Path(path).suffix.casefold()==".xlsx":
@@ -300,7 +380,7 @@ def choose_file_dialog(picker, task, parent):
             if messagebox.askyesno("EVA PPTX OpenXML", "静态替换新副本中一个普通文本框，不启动 PowerPoint、不修改原件？",parent=parent):
                 slide=simpledialog.askstring("EVA PPTX OpenXML","幻灯片顺序（从1开始）",parent=parent)
                 if not slide:return
-                choices,listed_sha=picker.pptx_choices_local(task,path,slide)
+                choices,listed_sha=picker.pptx_choices_local(task,path,slide,listed=listed)
                 shape=simpledialog.askstring("EVA PPTX OpenXML","请选择以下支持的普通文本框编号（短旧文字仅供本机辨认）：\n"+"\n".join(sid+"："+old for sid,old in choices),parent=parent)
                 if shape not in {sid for sid,_ in choices}:return
                 new=simpledialog.askstring("EVA PPTX OpenXML","新的单段文字",parent=parent)
@@ -308,9 +388,10 @@ def choose_file_dialog(picker, task, parent):
                 pptx=(slide,shape,new,listed_sha)
         options = dict(numeric=numeric, append=append, rename_mode=rename_mode, pptx=pptx, xlsx_text=xlsx_text)
         try:
-            preview = picker.choose_local(task, path, name, **options)
+            preview = picker.choose_local(task, path, name, listed=listed, **options)
         except CopyNameConflict as conflict:
-            if any(value is not None for value in options.values()):
+            # Office 新副本也可重新选名，仍须重新预览并最终确认；重命名/撤销不能改名。
+            if rename_mode is not None:
                 raise
             if conflict.suggestion is None:
                 messagebox.showwarning("EVA 副本名称冲突", "目标已存在，未找到空闲的建议名称。未执行。", parent=parent)
@@ -318,11 +399,13 @@ def choose_file_dialog(picker, task, parent):
             if not messagebox.askyesno("EVA 副本名称冲突",
                     f"目标已存在：{conflict.target}\n保留原有文件。\n建议新名：{conflict.suggestion}\n使用该名称重新预览？本步不写入。", parent=parent):
                 return
-            preview = picker.choose_local(task, path, conflict.suggestion, **options)
+            preview = picker.choose_local(task, path, conflict.suggestion, listed=listed, **options)
         text = (f"源文件：{path}\n新文件名：{preview['target']}\n大小：{preview['bytes']} 字节\n"
                 f"SHA-256：{preview['sha256']}\n不会覆盖原件或已有文件。确认创建？")
         if rename_mode is not None:
             text=("同目录"+("撤销改名（另次授权）" if rename_mode=="undo" else "改名")+"\n旧名："+preview["source"]+"\n新名："+preview["target"]+"\nSHA-256："+preview["sha256"]+"\n原路径将消失、内容不变，不覆盖、不跨目录。明确确认？")
+        if rename_mode=="copy_undo":
+            text="收回最近普通副本（不删除，保留恢复名称）\n"+preview["source"]+" → "+preview["target"]+"\nSHA-256："+preview["sha256"]+"\n原件不变，副本内容不变，不覆盖现有文件。确认？"
         if numeric is not None:
             text += "\nStatic XLSX, no Excel\nSheet: "+preview["sheet"]+" / "+preview["cell"]+"\nOld raw number: "+preview["old"]+"\nNew raw number: "+preview["new"]
         if xlsx_text is not None:

@@ -47,9 +47,10 @@ def _copy_alternative(root, source, target):
 
 
 @contextmanager
-def pinned_bytes(root, name):
+def pinned_bytes(root, name, *, source_check=None):
     h = open_checked(root / name)
     try:
+        if source_check is not None:source_check(h)
         instance = identity(h)
         fd = msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
         h = None
@@ -57,14 +58,15 @@ def pinned_bytes(root, name):
             raw = f.read(LIMIT + 1)
             if len(raw) > LIMIT:
                 raise ValueError("file_bound")
+            if source_check is not None:source_check(msvcrt.get_osfhandle(f.fileno()))
             yield instance, raw
     finally:
         if h is not None:
             Close(h)
 
 
-def read_pinned(root, name):
-    with pinned_bytes(root, name) as item:
+def read_pinned(root, name, *, source_check=None):
+    with pinned_bytes(root, name, source_check=source_check) as item:
         return item
 
 
@@ -116,6 +118,7 @@ class FileCopy:
     """宿主先选目录及两个文件名；模型不传入路径，也不能确认。"""
     def __init__(self, owner, root, source, target, current):
         self.owner, self.current = owner, current
+        self.source_check=getattr(current,"source_check",None)
         self.root = approved_root(root)
         self.source, self.target = filename(source), filename(target)
         if self.source.casefold() == self.target.casefold() or Path(source).suffix.lower() != Path(target).suffix.lower():
@@ -127,7 +130,7 @@ class FileCopy:
         h = open_checked(self.root, True)
         try:
             self.root_id = identity(h)
-            self.source_id, raw = read_pinned(self.root, self.source)
+            self.source_id, raw = self.read_source()
             self.guard()
             self.sha = hashlib.sha256(raw).hexdigest()
             self.size = len(raw)
@@ -137,6 +140,11 @@ class FileCopy:
                 raise CopyNameConflict(self.target, alternative)
         finally:
             Close(h)
+
+    def read_source(self):
+        # 仅本地列表选择附带校验回调；直接选择保持原有行为。
+        if self.source_check is None:return read_pinned(self.root,self.source)
+        return read_pinned(self.root,self.source,source_check=self.source_check)
 
     def guard(self):
         if time.monotonic() >= self.until or not self.current(self.owner):
@@ -168,7 +176,7 @@ class FileCopy:
         try:
             if identity(h) != self.root_id:
                 raise PermissionError("root_changed")
-            with pinned_bytes(self.root, self.source) as (instance, raw):
+            with pinned_bytes(self.root,self.source,source_check=self.source_check) as (instance,raw):
                 if instance != self.source_id or hashlib.sha256(raw).hexdigest() != self.sha:
                     raise PermissionError("source_changed")
                 result_body=self.output_bytes(raw)
@@ -182,6 +190,9 @@ class FileCopy:
                 actual, result = read_pinned(self.root, self.target)
                 if actual != expected or hashlib.sha256(result).hexdigest() != result_sha:
                     raise OSError("copy_result_unknown")
-                return dict(state="copied", filename=self.target, sha256=result_sha, bytes=len(result), source_sha256=self.sha)
+                receipt=dict(state="copied", filename=self.target, sha256=result_sha, bytes=len(result), source_sha256=self.sha)
+                if type(self) is FileCopy and os.environ.get("EVA_FILE_COPY_UNDO")=="1" and os.environ.get("EVA_FILE_RENAME")=="1":
+                    receipt["local_copy_receipt"]=dict(source=self.source,target=self.target,root_id=self.root_id,file_id=actual,sha256=result_sha,size=len(result))
+                return receipt
         finally:
             Close(h)

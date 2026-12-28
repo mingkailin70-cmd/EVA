@@ -203,12 +203,21 @@ class UnknownRead:
                         navigation=[],data_observation="html_table_rows")
         parser=TextBlocks();parser.feed(html);parser.flush()
         hits=[]
-        for line in dict.fromkeys(parser.lines):
+        # 仅为摘录提取块编号，非HTML行列或字节偏移；重复块保留首次位置。
+        bound=(digest(html.encode("utf8"))==r.get("digest") and len(html.encode("utf8"))==r.get("bytes"))
+        positions={}
+        for index,line in enumerate(parser.lines,1):positions.setdefault(line,index)
+        for line,index in positions.items():
             m=re.search(re.escape(proposal.term),line,re.I)
             if not m or len(line)<20:continue
             start=max(0,m.start()-180);piece=line[start:start+590]
-            hits.append(dict(text=piece,sha256=digest(piece.encode())))
+            hit=dict(text=piece,sha256=digest(piece.encode()))
+            if bound:hit.update(text_block=index,start=start+1,end=start+len(piece),block_sha256=digest(line.encode()))
+            hits.append(hit)
             if len(hits)>=4:break
+        if not hits and bound:
+            from .definition_records import observations
+            hits=observations(html,[proposal.term])
         self.guard()
         # 原站连接身份并不证明发布方独立或内容真实，不加入九域来源列表。
         from ports.web import visible_links

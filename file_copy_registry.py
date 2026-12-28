@@ -59,7 +59,7 @@ class FileCopyRegistry:
                             if result["state"]!="created":raise ValueError("directory_receipt")
                             job.update(state="created",writes=1)
                         else:
-                            if result["state"] not in ("copied","renamed","rename_undone"):raise ValueError("file_receipt")
+                            if result["state"] not in ("copied","renamed","rename_undone","copy_undone"):raise ValueError("file_receipt")
                             job.update(state=result["state"],sha256=result["sha256"],bytes=result["bytes"],writes=1)
             with self.lock:
                 self.jobs = {key: j for key, j in self.jobs.items() if time.monotonic() < j["end"]}
@@ -87,7 +87,7 @@ class FileCopyRegistry:
         if state == "created":
             if data["action"]=="cancel":raise PermissionError()
             return dict(id=task,state="created",writes=1)
-        if state in ("copied","renamed","rename_undone"):
+        if state in ("copied","renamed","rename_undone","copy_undone"):
             if data["action"] == "cancel":
                 raise PermissionError()
             return dict(id=task, state=state, sha256=job["sha256"], bytes=job["bytes"], writes=1)
@@ -110,6 +110,6 @@ class FileCopyRegistry:
             with self.lock:
                 if job["state"]=="created":
                     return dict(id=task,state="created",writes=1)
-                if job["state"] in ("copied","renamed","rename_undone"):
+                if job["state"] in ("copied","renamed","rename_undone","copy_undone"):
                     return dict(id=task, state=job["state"], sha256=job["sha256"], bytes=job["bytes"], writes=1)
             return dict(id=task, state="unverified")
