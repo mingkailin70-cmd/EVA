@@ -107,3 +107,13 @@ class EditorialTests(unittest.TestCase):
                 self.assertFalse(result["factual_independence_verified"])
                 active = self.compare(fragment + f'<a href="{url}"></a>')
                 self.assertEqual(active["directions"], ["A→B"])
+
+    def test_inactive_standard_mentions_do_not_imply_shared_sources(self):
+        for fragment in ("<!--RFC 8259-->", "<script>RFC 8259</script>",
+                         "<style>/* RFC 8259 */</style>", '<div title="RFC 8259"></div>',
+                         "<p hidden>RFC 8259</p>", "<template><span>RFC 8259</span></template>"):
+            with self.subTest(fragment=fragment):
+                result = self.compare(fragment, "RFC 8259")
+                self.assertEqual(result["common_standards"], [])
+                self.assertFalse(result["factual_independence_verified"])
+                self.assertEqual(self.compare(fragment + "<p>RFC 8259</p>", "rfc8259")["common_standards"], ["RFC 8259"])

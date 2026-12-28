@@ -7,6 +7,8 @@ import ipaddress
 import re
 import unicodedata
 
+from .static_blocks import VOID, hidden
+
 import public_web as web
 import source_receipt as provenance
 
@@ -167,6 +169,16 @@ class _Links(HTMLParser):
         self.canonical_head, self.in_head, self.inert = [], False, []
         self.head_closed = False
         self.canonical_seen = 0
+        self.standards = set()
+
+    def handle_data(self, data):
+        # 仅取连续静态文本中的编号，不把脚本、注释和属性当作正文引用。
+        if self.in_head or self.inert or len(self.standards) > 512:
+            return
+        for match in re.finditer(r"\b(rfc|ecma)[\s-]*([0-9]{1,6})\b", data, re.I):
+            self.standards.add(f"{match[1].upper()} {match[2]}")
+            if len(self.standards) > 512:
+                break
 
     def handle_starttag(self, tag, attrs):
         if tag == "head" and not self.head_closed and not self.inert:
@@ -174,9 +186,10 @@ class _Links(HTMLParser):
         elif tag == "body":
             self.head_closed = True
             self.in_head = False
-        elif tag in ("template", "noscript"):
-            self.inert.append(tag)
         fields = dict(attrs)
+        if tag not in VOID and (self.inert or tag in ("template", "noscript", "script", "style")
+                                or hidden(tag, fields)):
+            self.inert.append(tag)
         url = fields.get("href") or ""
         if tag == "link" and any(k == "rel" and "canonical" in (v or "").lower().split() for k, v in attrs):
             self.canonical_seen += 1
@@ -271,8 +284,7 @@ def editorial_source(url, html, digest):
         if key:
             refs.add(key)
     # HTML 中的编号只表示页面提及，不证明该陈述由该标准直接支撑。
-    standards = {f"{kind.upper()} {n}" for kind, n in
-                 re.findall(r"\b(rfc|ecma)[\s-]*([0-9]{1,6})\b", html, re.I)}
+    standards = links.standards
     if len(standards) > 512:
         return None
     return dict(url=url, digest=digest, repo=repo, source=source,
