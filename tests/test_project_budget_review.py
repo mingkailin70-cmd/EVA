@@ -79,6 +79,14 @@ class SplitBudgetReview(unittest.TestCase):
             rows = docs.passages("one_project","one_snapshot",pin)
             return [word,rows[0],rows[1]],raw
         rows,raw = sample()
+        with self.assertRaises(docs.ParseRefused):
+            docs.search(rows, "单元格:B1:B8")
+        indexed = rows + [dict(word, quote="单元格:B1")]
+        for query in ("单元格:B1", "单元格：b1"):
+            result = docs.search(indexed, query)
+            self.assertEqual(result["items"], [rows[2]])
+            self.assertEqual(result["cellAddress"], "B1")
+        self.assertEqual(docs.search(indexed, "单元格:B2")["items"], [])
         review, = split_budget_review(rows[::-1],raw,grant)
         self.assertEqual(review["labelRef"],rows[1]["ref"])
         self.assertEqual({e["ref"]:e["amount"] for e in review["entries"]},

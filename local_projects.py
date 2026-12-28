@@ -292,7 +292,7 @@ class RegisteredProject:
     omitted=[r for r in omitted if r["file"] in names]
     if xlsx is not None and xlsx["file"] not in names:xlsx=None
    result=docs.search(rows,query)
-   conflicts,truncated=docs.registered_conflicts(records,query)
+   conflicts,truncated=([],False) if "cellAddress" in result else docs.registered_conflicts(records,query)
    self.guard(t)
    return {**result,"unsupported":omitted,"indexedPassages":len(rows),
            "conflicts":conflicts,"conflictsTruncated":truncated,

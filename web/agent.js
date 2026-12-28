@@ -1543,6 +1543,7 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
     const group=put(box,'div','');
     const input=put(put(group,'label','同一项目追加一次检索 '),'input','');
     input.maxLength=80;
+    put(group,'small','已授权的 Excel 可按位置查找，例如输入“单元格:B1”。只查索引中的该格，不匹配正文。');
     const add=put(group,'button','核对第二次读取范围');
     const dropFirst=job.dropExcerpt;
     let abortSecond=null;

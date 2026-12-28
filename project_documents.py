@@ -350,8 +350,16 @@ def budget_reviews(shown):
 
 def search(rows,query):
     words=terms(query)
+    # 明确坐标只匹配已获准工作表的索引位置，不从文档正文猜测地址。
+    address = re.fullmatch(r"单元格:([a-z]{1,3}[1-9][0-9]{0,6})",key(query.strip()))
+    if not address and key(query.strip()).startswith("单元格:"):
+        raise ParseRefused("invalid_cell_address")
     matches=[];partial=[]
     for row in rows:
+        if address:
+            if row.get("locator")=="xlsx_cell" and row["cell"]==address[1].upper():
+                matches.append((1,row))
+            continue
         quote=key(row["quote"])
         content=key(row.get('ocr',{}).get('search_text',row["quote"]))
         # Preserve legacy compact OCR for single terms; explicit whitespace in a
@@ -389,6 +397,9 @@ def search(rows,query):
                      for name,refs in groups.items()]}
         if reviews := budget_reviews(found):
             result["comparison"]["amountReviews"] = reviews
+    if address:
+        result["cellAddress"]=address[1].upper()
+        return result
     if matches or len(words)<2:return result
 
     # No passage contains all terms. Show separately sourced term evidence only
