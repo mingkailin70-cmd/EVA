@@ -25,12 +25,13 @@ CONTEXT={
 
 # 只认明确选中的这几种完整列名，不扫描值列的自由文本或猜统计方法。
 STATISTICAL_VALUE_HEADERS={"月均","月末","monthly mean","month-end"}
+STATION_FIELDS={"site","station","site_name","station_name","site_id","station_id","site_code","station_code"}
 
 
 def table_context(p,column):
     context=[dict(kind=CONTEXT[label.casefold()],header=label,column=i,value=raw)
             for i,(label,raw) in enumerate(zip(p["headers"],p["values"]),1)
-            if label.casefold() in CONTEXT and (raw.strip() or CONTEXT[label.casefold()] in ("upstream","statistical_method"))]
+            if label.casefold() in CONTEXT and (raw.strip() or CONTEXT[label.casefold()] in STATION_FIELDS|{"upstream","statistical_method"})]
     label=p["headers"][column-1]
     if label.casefold() in STATISTICAL_VALUE_HEADERS:
         context.append(dict(kind="statistical_method",header=label,column=column,value=label,origin="column_header"))
@@ -91,6 +92,26 @@ def context_state(left,right,conditions):
             and a["quantity"]=={conditions["quantity"].strip()} and a["unit"]=={conditions["unit"].strip()}
             and all(v.strip() for v in conditions.values()))
     return ("metadata_labels_agree" if enough else "metadata_pending"),[],bool(shared)
+
+
+def one_sided_context_missing(left,right):
+    # 仅核对两份已选静态原表的明确字段，不猜其他列或异构文档的含义。
+    if not all(v is not None and "table" in v for v in (left,right)):return []
+    missing=[]
+    for kind,kinds in (("station",STATION_FIELDS),("statistical_method",{"statistical_method"})):
+        declared=[[i for i in v.get("context",[]) if i["kind"] in kinds] for v in (left,right)]
+        present=[any(i["value"].strip() for i in items) for items in declared]
+        if present[0]!=present[1]:
+            side=0 if not present[0] else 1
+            missing.append(dict(side="AB"[side],kind=kind,status="empty" if declared[side] else "absent"))
+        elif kind == "station" and all(present):
+            # 同名不代表同站。双方都有名称时，仍单列缺失的编号或代码。
+            for field in ("station_id", "site_id", "station_code", "site_code"):
+                values = [[i["value"].strip() for i in items if i["kind"] == field] for items in declared]
+                if any(values[0]) != any(values[1]):
+                    side = 0 if not any(values[0]) else 1
+                    missing.append(dict(side="AB"[side],kind=field,status="empty" if values[side] else "absent"))
+    return missing
 
 
 def enabled():
@@ -192,7 +213,8 @@ def compare(first,second,selection,conditions):
     same=(shared or bool(direct) or urlsplit(first["url"]).hostname==urlsplit(second["url"]).hostname or
           first["receipt"]["digest"]==second["receipt"]["digest"])
     return dict(state="compared",comparison=status,literal_relation=literal,context_status=metadata,
-                metadata_columns=metadata_columns,context_differences=differences,shared_upstream_observed=shared,direct_upstream_observed=direct,
+                metadata_columns=metadata_columns,context_differences=differences,context_missing=one_sided_context_missing(left,right),
+                shared_upstream_observed=shared,direct_upstream_observed=direct,
                 upstream_warnings=upstream_warnings(left,right),
                 observations=[left,right],conditions=conditions,
                 relation="possible_shared_source" if same else "unknown",

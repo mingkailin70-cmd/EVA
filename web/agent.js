@@ -1285,6 +1285,11 @@ function offerVerification(box,link,word){
           const labels=new Set(r.context_differences.map(k=>fields[k]||k));
           put(answer,'p','须核对字段：'+[...labels].join('、')+'。请对照下方原表及声明。');
         }
+        const fields={station:'站点',statistical_method:'统计方法',station_id:'Station ID',site_id:'Site ID',station_code:'Station Code',site_code:'Site Code'};
+        for(const missing of r.context_missing||[]){
+          const field=fields[missing.kind];
+          put(answer,'p','来源 '+missing.side+' 缺少'+field+'：'+(missing.status==='empty'?'明确说明列为空。':'本次选定表行或值列标题未见明确说明。')+'待核，不判定同口径。');
+        }
         if(r.metadata_columns?.length){
           put(answer,'p','来源 '+r.metadata_columns.join('、')+' 选中了说明列，请改选观测值列。当前只展示原文，不比较观测值。');
         }else{
