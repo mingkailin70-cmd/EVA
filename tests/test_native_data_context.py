@@ -120,3 +120,21 @@ class ContextData(TestCase):
         for change in ("Report?year=2025","report?year=2024","Report/?year=2024"):
             b[5]="https://example.org/"+change
             self.assertEqual(self.pair(table(a),table(b))["relation"],"unknown")
+
+    def test_empty_station_ids_cannot_establish_matching_labels(self):
+        a=L.copy()
+        a[3]=""
+        r=self.pair(table(a),table(a))
+        self.assertEqual(r["context_status"],"metadata_pending")
+        self.assertEqual(r["context_missing"],[dict(side=s,kind="station_id",status="empty") for s in "AB"])
+
+    def test_missing_unit_and_time_keep_location_and_side(self):
+        a,b=L.copy(),L.copy()
+        a[4]=""
+        b[1]=""
+        r=self.pair(table(a),table(b))
+        self.assertEqual(r["context_status"],"metadata_pending")
+        self.assertCountEqual(r["context_missing"],[dict(side="A",kind="unit",status="empty"),
+                                                    dict(side="B",kind="period",status="empty")])
+        for row,column in zip(r["observations"],(5,2)):
+            self.assertTrue(any(i["column"]==column and i["value"]=="" for i in row["context"]))

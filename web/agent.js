@@ -1279,15 +1279,15 @@ function offerVerification(box,link,word){
         const contextLabels={explicit_metadata_difference:'原文明确口径的文字不同，不能作为同口径数据；待核。',metadata_labels_agree:'已定位的明确口径标签字面一致；实际时期、地点、方法仍需核实。',metadata_pending:'缺少足够原文口径证据；即使用户声明相同，仍待核。'};
         put(answer,'p',contextLabels[r.context_status]||contextLabels.metadata_pending);
         // 先列出不一致的字段，避免把相同数值误读为同口径。
-        if(r.context_differences?.length){
-          const fields={unit:'单位',quantity:'观测量',metric:'指标',statistical_method:'统计方法',period:'时期',year:'年份',month:'月份',date:'日期',
+        const fields={unit:'单位',quantity:'观测量',metric:'指标',statistical_method:'统计方法',period:'时期',year:'年份',month:'月份',date:'日期',
             station:'站点',site:'站点',station_id:'站点编号',site_id:'站点编号',station_name:'站点名称',site_name:'站点名称',station_code:'站点代码',site_code:'站点代码'};
+        if(r.context_differences?.length){
           const labels=new Set(r.context_differences.map(k=>fields[k]||k));
           put(answer,'p','须核对字段：'+[...labels].join('、')+'。请对照下方原表及声明。');
         }
-        const fields={station:'站点',statistical_method:'统计方法',station_id:'Station ID',site_id:'Site ID',station_code:'Station Code',site_code:'Site Code'};
+        const idLabels={station_id:'Station ID',site_id:'Site ID',station_code:'Station Code',site_code:'Site Code'};
         for(const missing of r.context_missing||[]){
-          const field=fields[missing.kind];
+          const field=idLabels[missing.kind]||fields[missing.kind]||missing.kind;
           put(answer,'p','来源 '+missing.side+' 缺少'+field+'：'+(missing.status==='empty'?'明确说明列为空。':'本次选定表行或值列标题未见明确说明。')+'待核，不判定同口径。');
         }
         if(r.metadata_columns?.length){

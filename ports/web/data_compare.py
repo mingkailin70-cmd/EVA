@@ -31,7 +31,7 @@ STATION_FIELDS={"site","station","site_name","station_name","site_id","station_i
 def table_context(p,column):
     context=[dict(kind=CONTEXT[label.casefold()],header=label,column=i,value=raw)
             for i,(label,raw) in enumerate(zip(p["headers"],p["values"]),1)
-            if label.casefold() in CONTEXT and (raw.strip() or CONTEXT[label.casefold()] in STATION_FIELDS|{"upstream","statistical_method"})]
+            if label.casefold() in CONTEXT]
     label=p["headers"][column-1]
     if label.casefold() in STATISTICAL_VALUE_HEADERS:
         context.append(dict(kind="statistical_method",header=label,column=column,value=label,origin="column_header"))
@@ -91,9 +91,9 @@ def context_state(left,right,conditions):
     # 只有两侧原文都明确提供量、单位和时期，才能说这些标签字面一致。
     # 其他未证口径、采集方法及独立性仍待核。
     required={"quantity","unit"}
-    unknown_method=any(i["kind"]=="statistical_method" and not i["value"].strip()
+    incomplete=any(i["kind"]!="upstream" and not i["value"].strip()
                        for side in (left,right) for i in (side or {}).get("context",[]))
-    enough=(not unknown_method and a==b and required<=a.keys() and same_period
+    enough=(not incomplete and a==b and required<=a.keys() and same_period
             and a["quantity"]=={conditions["quantity"].strip()} and a["unit"]=={conditions["unit"].strip()}
             and all(v.strip() for v in conditions.values()))
     return ("metadata_labels_agree" if enough else "metadata_pending"),[],bool(shared)
@@ -103,19 +103,21 @@ def one_sided_context_missing(left,right):
     # 仅核对两份已选静态原表的明确字段，不猜其他列或异构文档的含义。
     if not all(v is not None and "table" in v for v in (left,right)):return []
     missing=[]
-    for kind,kinds in (("station",STATION_FIELDS),("statistical_method",{"statistical_method"})):
-        declared=[[i for i in v.get("context",[]) if i["kind"] in kinds] for v in (left,right)]
-        present=[any(i["value"].strip() for i in items) for items in declared]
-        if present[0]!=present[1]:
-            side=0 if not present[0] else 1
-            missing.append(dict(side="AB"[side],kind=kind,status="empty" if declared[side] else "absent"))
-        elif kind == "station" and all(present):
-            # 同名不代表同站。双方都有名称时，仍单列缺失的编号或代码。
-            for field in ("station_id", "site_id", "station_code", "site_code"):
-                values = [[i["value"].strip() for i in items if i["kind"] == field] for items in declared]
-                if any(values[0]) != any(values[1]):
-                    side = 0 if not any(values[0]) else 1
-                    missing.append(dict(side="AB"[side],kind=field,status="empty" if values[side] else "absent"))
+    rows=[row.get("context",[]) for row in (left,right)]
+    def check(label,kinds):
+        fields=[[i for i in row if i["kind"] in kinds] for row in rows]
+        if not any(fields):return
+        for side,items in zip("AB",fields):
+            if not any(i["value"].strip() for i in items):
+                missing.append(dict(side=side,kind=label,status="empty" if items else "absent"))
+
+    # 一侧无站点信息时只提示一次。已列站名的两侧仍需分别检查编号。
+    check("station",STATION_FIELDS)
+    if not missing:
+        for field in ("station_id","site_id","station_code","site_code"):
+            check(field,{field})
+    for field in ("statistical_method","quantity","metric","unit","period","date","year","month"):
+        check(field,{field})
     return missing
 
 
