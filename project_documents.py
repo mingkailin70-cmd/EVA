@@ -412,10 +412,10 @@ def word_coordinates(query):
     return tuple(map(int,match.groups()))
 
 
-def split_word_budget_difference(pairs):
+def word_budget_status(pairs):
     """只比较宿主已逐格核准的两组原文，不生成新引用，不跨单位换算。"""
     if len(pairs)!=2 or len({label["content_sha256"] for label,_ in pairs})!=2:
-        return False
+        return "insufficient"
     concepts, amounts = set(), set()
     for label, amount in pairs:
         metric = label["quote"].strip(" \t")
@@ -424,10 +424,12 @@ def split_word_budget_difference(pairs):
         if (not match or match["metric"]!=metric
                 or not re.fullmatch(re.escape(match["amount"])+r"[ \t]*"+match["unit"],literal)
                 or len(match["amount"].split(".")[0].replace(",",""))>16):
-            return False
+            return "insufficient"
         concepts.add((metric,match["unit"]))
         amounts.add(Decimal(match["amount"].replace(",","")))
-    return len(concepts)==1 and len(amounts)==2
+    if len(concepts) != 1:
+        return "insufficient"
+    return "equal" if len(amounts) == 1 else "different"
 
 
 def search(rows,query):

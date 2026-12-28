@@ -1,5 +1,5 @@
 import unittest
-from project_documents import ParseRefused, split_word_budget_difference, word_coordinates
+from project_documents import ParseRefused, word_budget_status, word_coordinates
 
 
 class WordPair(unittest.TestCase):
@@ -14,7 +14,8 @@ class WordPair(unittest.TestCase):
         def pair(amount, metric="采购预算", sha="B"):
             return {"quote":metric,"content_sha256":sha},{"quote":amount}
         first=pair("1,000元",sha="A")
-        self.assertTrue(split_word_budget_difference([first,pair("1100元")]))
-        for other in (pair("1000.00元"),pair("1100万元"),pair("1100"),pair("1100元","年度预算"),
+        self.assertEqual(word_budget_status([first,pair("1100元")]), "different")
+        self.assertEqual(word_budget_status([first,pair("1000.00元")]), "equal")
+        for other in (pair("0.10万元"),pair("1100万元"),pair("1100"),pair("1100元","年度预算"),
                       pair("1100元",sha="A"),pair("约1100元"),pair("1100元（合同草案）")):
-            self.assertFalse(split_word_budget_difference([first,other]))
+            self.assertEqual(word_budget_status([first,other]), "insufficient")

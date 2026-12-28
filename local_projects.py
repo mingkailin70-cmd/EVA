@@ -288,8 +288,9 @@ class RegisteredProject:
      raise Refused("word_cell_incomplete")
     pair.append(item)
    pairs.append(pair)
+  status=docs.word_budget_status(pairs)
   return dict(items=pairs[0]+pairs[1],matchedPassages=4,matchedFiles=2,truncated=False,
-              method="word_pair",budgetDifference=docs.split_word_budget_difference(pairs))
+              method="word_pair",budgetStatus=status,budgetDifference=status=="different")
 
  def knowledge(self,t,query,source_scope=()):
   with self.lock:
