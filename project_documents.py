@@ -327,7 +327,34 @@ _BUDGET_LINE = re.compile(
 )
 
 
-def budget_reviews(shown):
+def _shown_row_budget_period(amount, shown):
+    # 仅本次已展示的同一原文件同表同行明确年度字段，不推断文件名及隐藏内容。
+    if amount.get("locator") == "docx_table_cell_paragraph":
+        def same(row):
+            return (row.get("locator") == amount["locator"] and row.get("table") == amount["table"]
+                    and row.get("row") == amount["row"] and row.get("cell") != amount["cell"])
+    elif amount.get("locator") == "xlsx_cell":
+        address = re.fullmatch(r"[A-Z]+([1-9][0-9]*)", amount["cell"])
+        if not address:
+            return None
+        def same(row):
+            other = re.fullmatch(r"[A-Z]+([1-9][0-9]*)", str(row.get("cell", "")))
+            return (row.get("locator") == amount["locator"] and row.get("sheet") == amount["sheet"]
+                    and row.get("cell") != amount["cell"] and other and other[1] == address[1]
+                    and row.get("valueType") == "text")
+    else:
+        return None
+    labels = [row for row in shown
+              if row["file_id"] == amount["file_id"] and row["content_sha256"] == amount["content_sha256"]
+              and same(row) and row.get("start") == 1 and row.get("end") == len(row["quote"])
+              and row["quote"].strip().startswith("预算期间")]
+    if len(labels) != 1:
+        return None
+    match = re.fullmatch(r"预算期间[：:][ \t]*([0-9]{4})年度", labels[0]["quote"].strip())
+    return {"year": match[1], "ref": labels[0]["ref"]} if match else None
+
+
+def budget_reviews(shown, *, period_mismatches=None):
     # 只比较已展示原文中的完整预算行，保留期间等前缀，不根据文件名推断归属。
     groups = {}
     cross_unit = {}
@@ -352,6 +379,12 @@ def budget_reviews(shown):
     for (metric, unit), entries in groups.items():
         if not any(kind == "word" for kind, _, _ in entries):
             continue
+        # 先核对原始两条，去重后再判断会丢失同金额的其他年度。
+        if period_mismatches is not None and len(entries) == 2 and {e[0] for e in entries} == {"word", "excel"}:
+            periods = [_shown_row_budget_period(row, shown) for _, row, _ in entries]
+            if all(periods) and periods[0]["year"] != periods[1]["year"]:
+                period_mismatches.append({"metric": metric, "periods": periods})
+                continue
         # 同一来源给出多个金额时只展示原文，不挑一条与另一文件比较。
         # 同字节副本和同值重复行不增加出处，原文列表保持完整。
         for field in ("file_id", "content_sha256"):
@@ -474,8 +507,11 @@ def search(rows,query):
         result["comparison"]={"state":"parallel_evidence_only","shownFiles":len(groups),
             "files":[{"file":name,"matchedPassages":len(by_file[name]),"refs":refs}
                      for name,refs in groups.items()]}
-        if reviews := budget_reviews(found):
+        mismatches = None if result["truncated"] else []
+        if reviews := budget_reviews(found, period_mismatches=mismatches):
             result["comparison"]["amountReviews"] = reviews
+        if mismatches:
+            result["comparison"]["periodMismatches"] = mismatches
     if address:
         result["cellAddress"]=address[1].upper()
         return result

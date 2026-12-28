@@ -205,6 +205,8 @@ class UnknownRead:
         hits=[]
         # 仅为摘录提取块编号，非HTML行列或字节偏移；重复块保留首次位置。
         bound=(digest(html.encode("utf8"))==r.get("digest") and len(html.encode("utf8"))==r.get("bytes"))
+        from .ordered_steps import observations as ordered_steps
+        steps=ordered_steps(html) if bound else {}
         positions={}
         for index,line in enumerate(parser.lines,1):positions.setdefault(line,index)
         for line,index in positions.items():
@@ -213,6 +215,7 @@ class UnknownRead:
             start=max(0,m.start()-180);piece=line[start:start+590]
             hit=dict(text=piece,sha256=digest(piece.encode()))
             if bound:hit.update(text_block=index,start=start+1,end=start+len(piece),block_sha256=digest(line.encode()))
+            if line in steps and parser.lines.count(line)==1:hit["ordered_step"]=steps[line]
             hits.append(hit)
             if len(hits)>=4:break
         if not hits and bound:

@@ -417,6 +417,10 @@ $('project-confirm').onclick=async()=>{
     const groups=put(box,'ul','');
     for(const file of d.comparison.files){const row=put(groups,'li',file.file+' · 匹配 '+file.matchedPassages+' 段 ');for(const ref of file.refs)kbSourceLink(row,by,ref)}
    }
+   for(const mismatch of d.comparison?.periodMismatches||[]){
+    const line=put(box,'p',mismatch.metric+'期间不同，未比较金额。');
+    for(const p of mismatch.periods){put(line,'span',' '+p.year+'年度 ');kbSourceLink(line,by,p.ref)}
+   }
    for(const review of d.comparison?.amountReviews||[]){
     const line=put(box,'p',review.metric+'金额不同，请核对期间和口径。');
     for(const entry of review.entries){

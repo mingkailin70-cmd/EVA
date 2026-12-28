@@ -829,6 +829,10 @@ for(const app of ['Word','Excel']){
           if(r.excerptOffer)offerExcerpt(row,job,r.excerptOffer,data.items,current,api,data.method,!data.selectedSources);
           if(data.comparison?.state==='parallel_evidence_only')put(row,'p','同主题跨文件证据：优先展示 '+data.comparison.shownFiles+' / '+data.matchedFiles+' 份文件；不推断一致、冲突或独立来源。');
           const lines=new Map();
+          for(const mismatch of data.comparison?.periodMismatches||[]){
+            put(row,'p',mismatch.metric+'期间不同，未比较金额。');
+            for(const p of mismatch.periods)sourceButton(row,lines,p.ref,p.year+'年度');
+          }
           for(const review of data.comparison?.amountReviews||[]){
             put(row,'p',review.metric+'金额不同，请核对期间和口径。点击金额定位原文。');
             for(const entry of review.entries){
@@ -1433,6 +1437,7 @@ function offerVerification(box,link,word){
               }
               continue;
             }
+            if(part.ordered_step)put(out,'small','HTML 有序列表第 '+part.ordered_step.number+' 项 · 源码位置 '+part.ordered_step.line+':'+part.ordered_step.column+'（按源码顺序）');
             if(Number.isInteger(part.text_block)&&part.block_sha256){
               put(out,'blockquote','\u63d0\u53d6\u6587\u672c\u5757 '+part.text_block+' / \u89c4\u8303\u5316\u5b57\u7b26 '+part.start+'-'+part.end+' / '+part.text+' / SHA-256 '+part.sha256);
               put(out,'small','\u6574\u63d0\u53d6\u5757 SHA-256 '+part.block_sha256+' / \u975eHTML\u884c\u5217\u6216\u5b57\u8282\u504f\u79fb');

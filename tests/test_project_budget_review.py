@@ -49,6 +49,29 @@ class BudgetReview(unittest.TestCase):
         review, = result["comparison"]["amountReviews"]
         self.assertEqual(len(review["entries"]), 2)
 
+    def test_periods_only_from_complete_displayed_rows(self):
+        word = dict(locator="docx_table_cell_paragraph", table=1, row=2, cell=1,
+                    file_id="a", content_sha256="a"*64)
+        excel = dict(locator="xlsx_cell", sheet="预算", cell="A2", valueType="text",
+                     file_id="b", content_sha256="b"*64)
+        def entry(base, text, ref, **extra):
+            return dict(base, quote=text, start=1, end=len(text), ref=ref, **extra)
+        amounts = [entry(word, "采购预算 100元", "w"), entry(excel, "采购预算 120元", "x")]
+        a = entry(word, "预算期间：2025年度", "a", cell=2)
+        b = entry(excel, "预算期间：2026年度", "b", cell="B2")
+        mismatches = []
+        self.assertEqual(docs.budget_reviews(amounts+[a,b], period_mismatches=mismatches), [])
+        self.assertEqual({p["ref"] for p in mismatches[0]["periods"]}, {"a","b"})
+        for extra in ([a], [a,dict(b,cell="B3")], [a,b,dict(a,ref="c")],
+                      [a,b,dict(amounts[0],row=3,ref="d"),dict(a,row=3,quote=b["quote"],ref="e")]):
+            with self.subTest(extra=extra):
+                reasons = []
+                review, = docs.budget_reviews(amounts+extra, period_mismatches=reasons)
+                self.assertEqual(reasons, [])
+                self.assertEqual({e["ref"] for e in review["entries"]}, {"w","x"})
+        # 未选期间不得参与预览，也不为缺少期间的金额自动背书。
+        self.assertEqual(len(docs.budget_reviews(amounts)), 1)
+
     def test_different_scope_currency_or_equal_amount(self):
         for other in ("采购预算100.00元", "2025年采购预算120元", "甲项目采购预算120元",
                       "采购预算120美元", "采购预算120万元", "采购预算120元（含税）",
