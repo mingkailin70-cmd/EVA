@@ -555,6 +555,13 @@ class Handler(BaseHTTPRequestHandler):
                                 return self.plan_review(owner,at=at)
                             except (Denied,PermissionError,ValueError):
                                 return self.output({"error":"无法核对复盘授权，请重新确认。"},409)
+                        if draft["tool"]=="plan.week_slots":
+                            return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],
+                                                    note="请在复习面板核对时段，尚未创建待办。",writes=0))
+                        if draft["tool"]=="tasks.suggest_move":
+                            plan=TASKS.review(owner,draft["query"],at=at)
+                            return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],
+                                                    note=plan["text"],plan=plan,writes=0))
                         note=task_loop.agenda_preview(db,draft["query"],at,
                                                       conflicts=draft["tool"]=="tasks.conflicts")
                     return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],note=note,writes=0))
@@ -1274,6 +1281,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError()
         session = session_key(payload.get("session", "default"))
         effort = route(user, payload.get("reasoning", "auto"))
+        carried = DRAFTS.take_turn(session,payload.get("draftToken"))
         if user.startswith(("临时记住：","助理：")) or user in ("清空临时记忆","查看临时记忆"):
             if self.headers.get("Origin")!="http://"+self.headers["Host"]:
                 return self.output({"error":"请从本机工作台操作。"},403)
@@ -1306,17 +1314,6 @@ class Handler(BaseHTTPRequestHandler):
             if self.memory_checked_bytes(session,raw,proof):return
             fallback=[{"text":"授权或记忆发生变化，未展示结果。请重新查询。"},{"done":True,"firstMs":data["ms"],"model":"本机助理","tools":[],"state":"incomplete"}]
             return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in fallback).encode(),kind="application/x-ndjson")
-        scope = task_loop.requested_scope(user)
-        if scope:
-            try:
-                plan = TASKS.review(session, scope)
-            except sqlite3.Error:
-                return self.output({"error":"读取本机待办失败。"}, 503)
-            # 建议仅供当前页面确认，不写进历史，不把一次性令牌传给模型。
-            events = [{"text":plan["text"], "taskPlan":plan},
-                      {"done":True,"firstMs":0,"model":"本机提醒检查"}]
-            return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
-                               kind="application/x-ndjson")
         intent=user.rstrip("？?。 ")
         if re.fullmatch(r"(?:帮我|请)?(?:查看|看看)?(?:我的|今天的)?目标进度(?:怎么样|如何)?",intent):
             with closing(connect()) as db:
@@ -1369,8 +1366,8 @@ class Handler(BaseHTTPRequestHandler):
                 current["messages"]=session_memory.history(db,session,now)
                 memories=life.recall(db,session,user)
                 snapshot[:]=session_memory.chat_snapshot(db,session,memories,note,current["messages"],now)
-                if payload.get("draftToken"):
-                    draft=DRAFTS.consume(session,payload["draftToken"],snapshot[0])
+                if carried is not None:
+                    draft=DRAFTS.validate(carried,snapshot[0],at=now)
                     if draft is not None:
                         snapshot[2]=True
                 used[:]=memories
@@ -1468,7 +1465,7 @@ class Handler(BaseHTTPRequestHandler):
                 lifetime=(datetime.fromisoformat(snapshot[1])-datetime.now(timezone.utc)).total_seconds() if snapshot[1] else 120
                 proposal["contract"]=chat_capabilities.CATALOG[proposal["tool"]].contract()
                 if proposal["tool"] in chat_capabilities.DATED:
-                    scope=proposal["query"] if proposal["tool"] in chat_capabilities.AGENDA else "今天"
+                    scope="今天" if proposal["tool"]=="plan.review" else proposal["query"]
                     proposal["dateLabel"]=chat_capabilities.date_label(reference_day,scope)
                 proposal["draftToken"]=DRAFTS.issue(session,proposal,snapshot[0],lifetime,day=reference_day)
             if not deliver({"done": True, "toolProposal":proposal or None, "proposalDiagnostics":diagnostics, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,

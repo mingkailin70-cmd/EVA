@@ -10,20 +10,6 @@ import time
 
 BJ = timezone(timedelta(hours=8))
 UTC = timezone.utc
-INTENT = re.compile(
-    r"(?:请)?(?:帮我)?(?:检查一下|检查|查看|看看|看下|查查|查一下|调整|错开)?"
-    r"(?P<when>今天|明天|未来七天|未来7天)?(?:的)?(?:待办|任务|提醒|日程|安排)?"
-    r"(?:有没有|有无|是否有|有|的)?(?:时间)?(?:冲突|撞车|重叠)(?:了)?(?:吗|嘛)?[？?。！!]*"
-)
-
-
-def requested_scope(text):
-    if re.fullmatch(r"(?:帮我)?看看我(今天|明天)两项待办是否撞时间[，,]?给个调整建议[。？?]?",text.strip()):
-        return "今天" if "今天" in text else "明天"
-    match = INTENT.fullmatch(text.strip())
-    if not match or len(text.strip("？?。！!")) <= 2:
-        return None
-    return match["when"] or "未来7天"
 
 
 @dataclass(frozen=True)
@@ -110,11 +96,11 @@ class TaskLoop:
         self.pending = {}
         self.lock = threading.Lock()
 
-    def review(self, session, scope):
+    def review(self, session, scope, *, at=None):
         if scope not in ("今天", "明天", "未来7天", "未来七天"):
             raise ValueError("scope")
         with closing(self.connect()) as db:
-            view, move = inspect(db, scope, self.now())
+            view, move = inspect(db, scope, at or self.now())
         if move:
             with self.lock:
                 t = self.clock()

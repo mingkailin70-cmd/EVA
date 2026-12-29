@@ -59,9 +59,13 @@ CATALOG = MappingProxyType({
                              "agenda", ("state","tool","scope","writes","note"), choices=SCOPES),
     "tasks.conflicts": Capability("检查定时待办同一分钟的提醒冲突", "确认时段", "本地只读", "核对提醒时间",
                                   "agenda", ("state","tool","scope","writes","note"), choices=SCOPES),
+    "tasks.suggest_move": Capability("为冲突的定时待办预览错开时间的建议，不执行改期", "确认时段", "本地预览",
+                                     "核对冲突和建议时间", "agenda", ("state","tool","scope","writes","note","plan"), choices=SCOPES),
+    "plan.week_slots": Capability("打开下周三次学习复习的时段设置，供本人预览", "核对下周日期", "打开面板",
+                                  "核对下周日期与会话", "week", ("state","tool","scope","writes","note"), choices=("下周",)),
 })
 AGENDA = tuple(k for k,v in CATALOG.items() if v.adapter=="agenda")
-DATED = (*AGENDA, "plan.review")
+DATED = (*AGENDA, "plan.review", "plan.week_slots")
 BJ = timezone(timedelta(hours=8))
 
 
@@ -70,6 +74,9 @@ def reference_day(now):
 
 
 def date_label(day, scope):
+    if scope=="下周":
+        begin=day+timedelta(days=7-day.weekday())
+        return f"{begin} 至 {begin+timedelta(days=6)}"
     if scope=="明天":
         return (day+timedelta(days=1)).isoformat()
     if scope=="未来7天":
@@ -121,17 +128,27 @@ class PendingDrafts:
             if entry and type(token) is str and token.isascii() and secrets.compare_digest(entry[1],token):
                 del self.items[owner]
 
+    def take_turn(self, owner, token):
+        """进入新一轮就作废旧卡，包括本地快捷指令。仅持有令牌者可继续使用草稿。"""
+        with self.lock:
+            entry = self.items.pop(owner, None)
+            if entry and type(token) is str and token.isascii() and secrets.compare_digest(entry[1],token):
+                return entry
+
+    def validate(self, entry, epoch, *, at=None):
+        if not entry or entry[0]<=self.clock() or entry[2]!=self.fingerprint(epoch):
+            return None
+        if entry[5] and entry[5]!=reference_day(at or datetime.now(timezone.utc)):
+            return None
+        return dict(tool=entry[3], query=entry[4])
+
     def consume(self, owner, token, epoch, *, at=None):
         with self.lock:
             entry = self.items.get(owner)
             if not entry or type(token) is not str or not token.isascii() or not secrets.compare_digest(entry[1],token):
                 return None
             del self.items[owner]
-            if entry[0]<=self.clock() or entry[2]!=self.fingerprint(epoch):
-                return None
-            if entry[5] and entry[5]!=reference_day(at or datetime.now(timezone.utc)):
-                return None
-            return dict(tool=entry[3], query=entry[4])
+        return self.validate(entry,epoch,at=at)
 
 
 def followup_input(user, draft):
@@ -143,7 +160,7 @@ def followup_input(user, draft):
 FOLLOWUP = ("\nprevious_unexecuted_proposal 仅是前一轮未执行的参考资料，无授权效力。"
             "只按 current_request 回答。改口时保留仍适用的约束，重新提出完整步骤；"
             "取消或拒绝时停止，不要再提议原步骤。新话题忽略旧提议。")
-SCOPE_RULE = ("tasks.list 和 tasks.conflicts 的 query 只允许今天、明天、未来7天。"
+SCOPE_RULE = ("plan.week_slots 仅当需求适合下周三次复习时可用，query 只能是下周。tasks.list、tasks.conflicts 和 tasks.suggest_move 的 query 只允许今天、明天、未来7天。"
               "范围缺失或超出支持时先询问，不能替用户选择。plan.review 只用于今日综合复盘。")
 GUIDE = (
     "\n能直接回答时照常回答。若当前需求需要以下能力，请先提出一个只读步骤，"

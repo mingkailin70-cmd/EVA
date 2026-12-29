@@ -16,7 +16,10 @@ class Scripted:
         return True
 
     def stream(self, *args, **kwargs):
-        if self.tool in ("tasks.list","tasks.conflicts"):
+        if self.tool=="plan.week_slots":
+            yield "@EVA:"+json.dumps(dict(tool=self.tool,query="下周"))
+            return
+        if self.tool in ("tasks.list","tasks.conflicts","tasks.suggest_move"):
             yield "@EVA:"+json.dumps(dict(tool=self.tool,query="明天"))
             return
         if self.tool=="revise":
@@ -178,6 +181,27 @@ def check(root):
                 assert result["scope"]=="明天" and result["tool"]==tool and not result["writes"]
                 expect(box.locator("p").first).to_have_text(result["note"])
                 assert "default" not in s.DRAFTS.items
+            propose("plan.week_slots")
+            expect(page.locator("#week-slots")).not_to_be_visible()
+            run.click()
+            expect(page.locator("#week-slots")).to_be_visible()
+            expect(page.locator("#week-confirm")).not_to_be_visible()
+            from datetime import datetime, timedelta, timezone
+            due=(datetime.now(timezone(timedelta(hours=8)))+timedelta(days=1)).replace(
+                hour=11,minute=0,second=0,microsecond=0).astimezone(timezone.utc).isoformat()
+            with closing(s.connect()) as db,db:
+                db.executemany("insert into entries(kind,content,due) values('task',?,?)",
+                               [("first",due),("second",due)])
+            propose("tasks.suggest_move")
+            with page.expect_response("**/api/chat/agenda") as preview:
+                run.click()
+            assert preview.value.json()["plan"]["proposal"]
+            expect(page.locator("#task-plan")).to_contain_text("确认改期")
+            page.locator("#task-plan").get_by_text("保持原样").click()
+            expect(page.locator("#task-plan")).to_be_hidden()
+            with closing(s.connect()) as db,db:
+                assert db.execute("select count(*) from entries where due=?",(due,)).fetchone()[0]==2
+                db.execute("delete from entries where due=?",(due,))
             s.engine.tool="revoke"
             page.fill("#query","检查中途授权变化")
             with page.expect_response("**/api/chat") as response:

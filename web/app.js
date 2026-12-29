@@ -482,8 +482,9 @@ window.addEventListener('storage',e=>{
 el('access').addEventListener('change',()=>clearToolCard())
 function showToolCard(p,owner,turn){
   const contract=p.contract
-  if(!contract||!['public','project','agenda','review'].includes(contract.adapter))return
+  if(!contract||!['public','project','agenda','review','week'].includes(contract.adapter))return
   const web=contract.adapter==='public', kb=contract.adapter==='project'
+  const week=contract.adapter==='week'
   const agenda=contract.adapter==='agenda', schema=contract.input_schema
   clearToolCard()
   const box=lifeNode(el('chat'),'section','')
@@ -522,13 +523,13 @@ function showToolCard(p,owner,turn){
     box.remove()
   }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
-    kb?'在已登记项目中检索。':agenda?'范围为'+p.dateLabel+'（北京时间）。只读尚未到期的单次定时待办，不含周期提醒。':'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
+    kb?'在已登记项目中检索。':week?'下周复习 · '+p.dateLabel+'，先核对三个时段，不创建待办。':agenda?'范围为'+p.dateLabel+'（北京时间）。只读尚未到期的单次定时待办，不含周期提醒。':'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
   input.maxLength=schema.maxLength*2
   input.value=p.query
-  const run=lifeNode(box,'button',web||kb?'核对范围':agenda?'同意读取'+p.query+'的待办':'同意只读复盘')
+  const run=lifeNode(box,'button',web||kb?'核对范围':week?'打开复习时段':agenda?'同意读取'+p.query+'的待办':'同意只读复盘')
   const edit=lifeNode(box,'button','修改范围')
   edit.hidden=true
   edit.type='button'
@@ -641,7 +642,12 @@ function showToolCard(p,owner,turn){
         msg.textContent=d.items.length?'以下仅为匹配片段，可能截断、分散或存在冲突，请核对原件。':'无完整匹配。'
         for(const item of d.items)lifeNode(box,'p',item.file+' · '+item.ref+' · '+item.quote)
       }else{
-        if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0||(agenda&&r.scope!==p.query))throw Error('未核实本次只读结果。')
+        if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0||((agenda||week)&&r.scope!==p.query))throw Error('未核实本次只读结果。')
+        if(week)openWeekSettings()
+        if(p.tool==='tasks.suggest_move'){
+          if(!r.plan||r.plan.text!==r.note)throw Error('改期建议与回执不符。')
+          showPlan(r.plan)
+        }
         msg.textContent=r.note||'未取得复盘结果。'
       }
     }catch(e){
@@ -661,12 +667,6 @@ el('ask').addEventListener('submit',async e=>{
   clearToolCard(!!draftToken)
   const requestEpoch=toolEpoch
   const turn=markTurn(session)
-  if(openWeeklyRequest(text))return
-  const range=text.match(/今天|明天|未来[七7]天/)
-  if(!text.startsWith('助理：') && range && /待办|提醒/.test(text) && /冲突|撞时间|重叠/.test(text) &&
-     !/删除|添加|新建|提醒我|调整|修改|移动|取消|(?<!不)改期/.test(text)){
-    return inspectAgenda(text,range[0].replace('七','7'))
-  }
   const metric=el('metric'),stop=el('stop'),controller=new AbortController()
   const current=session
   let done=false,cancelled=false,closed=false,effort='正在生成'
@@ -1313,40 +1313,6 @@ refreshProactive();setInterval(refreshProactive,5000);setInterval(refreshGoalWat
 refresh(true).catch(e=>notify(e.message));health();setInterval(health,15000)
 
 
-
-async function inspectAgenda(text,scope){
-  const requestId=crypto.randomUUID(),owner=session,stop=el('stop'),metric=el('metric')
-  resetSuggestions();clearPlan();taskBusy=true;sessionBusy(true)
-  bubble('user',text)
-  const target=bubble('assistant','正在核对待办与提醒冲突…')
-  metric.textContent='日程 Agent · 只读'
-  stop.hidden=false;stop.disabled=false;el('send').hidden=true
-  stop.onclick=async()=>{
-    stop.disabled=true
-    try{await post('/api/agent/cancel',{session:owner,requestId})}
-    catch(_){notify('停止请求未确认，请等待结果。')}
-  }
-  try{
-    const res=await post('/api/agent/run',{session:owner,requestId,question:text,scope,mode:'inspect',goal:'agenda-read'})
-    const r=await res.json()
-    if(!res.ok||r.completion!=='verified_agenda_goal'){
-      target.textContent=r.note||r.error||'日程检查未完成，请重试。'
-      return
-    }
-    const lines=[scope+' · 未到期的单次提醒（北京时间）']
-    for(const item of r.observations){
-      if(item.tool==='tasks.list')for(const x of item.data.items)lines.push(beijing(x.due).slice(5,16)+'  '+x.title)
-      if(item.tool==='tasks.conflicts')lines.push(item.data.text)
-    }
-    target.textContent=lines.join('\n')
-    if(el('query').value.trim()===text)el('query').value=''
-  }catch(_){target.textContent='日程读取失败，请检查本机服务。'}
-  finally{
-    metric.textContent='日程 Agent · 只读结果不写入对话历史'
-    stop.hidden=true;stop.onclick=null;el('send').hidden=false
-    taskBusy=false;sessionBusy(false)
-  }
-}
 
 function showContext(data,owner){
   const used=el('used-memory'), box=el('auto-memory')

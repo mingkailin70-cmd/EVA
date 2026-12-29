@@ -43,3 +43,21 @@ class Agenda(unittest.TestCase):
                 self.assertNotIn(key,result)
         with self.assertRaises(ValueError):
             agenda_preview(db,"unknown",now,conflicts=False)
+
+    def test_draft_expiry_while_queued_and_local_turn(self):
+        now = [0]
+        drafts = PendingDrafts(clock=lambda:now[0])
+        proposal = dict(tool="tasks.suggest_move",query="明天")
+        token = drafts.issue("owner",proposal,(),lifetime=10)
+        entry = drafts.take_turn("owner",token)
+        self.assertIsNone(drafts.consume("owner",token,()))
+        self.assertIsNone(drafts.validate(entry,("changed",)))
+        now[0] = 11
+        self.assertIsNone(drafts.validate(entry,()))
+        token = drafts.issue("owner",proposal,())
+        self.assertIsNone(drafts.take_turn("owner",None))
+        self.assertIsNone(drafts.consume("owner",token,()))
+
+    def test_week_spans_new_year(self):
+        self.assertEqual(date_label(datetime(2026,12,27).date(),"下周"),
+                         "2026-12-28 至 2027-01-03")

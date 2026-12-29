@@ -144,7 +144,10 @@ def guarded(args, timeout, cwd=TREE):
 
 @contextmanager
 def candidate():
-    archive = sp.check_output(["git","archive","--format=zip",FROZEN], cwd=TREE, timeout=20)
+    # Windows can drop empty values from the native environment after patch.dict.
+    # Preserve the caller's full Git configuration including explicitly empty values.
+    archive = sp.check_output(["git","archive","--format=zip",FROZEN], cwd=TREE,
+                              env=os.environ.copy(), timeout=20)
     with tempfile.TemporaryDirectory(dir=TREE.parent, prefix="eva-frozen-") as folder:
         with zipfile.ZipFile(io.BytesIO(archive)) as files:
             files.extractall(folder)
