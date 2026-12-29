@@ -89,3 +89,9 @@ class Intents(unittest.TestCase):
                      "设置提醒，明天九点，标题为读书，算了",
                      "我每天锻炼，添加提醒，半小时后，事项为出门"):
             self.assertIsNone(parse(text,self.now),text)
+
+    def test_punctuation_inside_title(self):
+        for title in ("拿包，关窗；锁门", "确认清单。带票！", "A,B"):
+            due, actual=parse(f"设个提醒，标题为「{title}」，明天六点",self.now)
+            self.assertEqual(actual,title)
+        self.assertIsNone(parse("设个提醒，标题为「关窗，锁门」，明天六点，取消",self.now))

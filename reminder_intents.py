@@ -16,15 +16,25 @@ AFTER_TIME = re.compile(r"\s*[,，]?\s*" + POLITE + r"提醒我\s*[,，:：]?\s*
 
 
 _FIELD = re.compile(r"(标题|内容|事项|备注|主题|时间|日期时间)\s*(?:[:：]|为|是|写成|设为|定在|填入|写为)\s*(.+)")
-_SEPARATOR = re.compile(r"[，,。；;！!\n]+")
+_CLAUSES = re.compile(r'「[^「」]*」|“[^“”]*”|"[^"]*"|『[^『』]*』|[，,。；;！!\n]+')
 _CONTEXT_RISK = re.compile(r"不|别|勿|禁止|如果|假如|假设|要是|取消|示例|例如|翻译|改写|解释|引用|模拟|测试|提醒|每天|每周|[？?：:]")
 _QUOTES = {"「":"」", "“":"”", '"':'"', "『":"』"}
 
 
-def field_command(text):
+def split_fields(text):
+    """Only punctuation outside quoted titles separates fields."""
+    start=0
+    for match in _CLAUSES.finditer(text):
+        if match[0][0] in _QUOTES:
+            continue
+        yield text[start:match.start()].strip()
+        start=match.end()
+    yield text[start:].strip()
+
+
+def field_command(fields):
     """明确创建请求、独立时间和命名事项各一项，顺序不限。"""
-    fields=[part.strip() for part in _SEPARATOR.split(text) if part.strip()]
-    if not 3<=len(fields)<=4 or any(c in text for c in "?？"):
+    if not 3<=len(fields)<=4 or any("?" in part or "？" in part for part in fields):
         return None
     when=title=None
     requested=False
@@ -104,8 +114,9 @@ def number(text):
 def parse(text, now=None):
     text = text.strip()
     now = (now or datetime.now(BEIJING)).astimezone(BEIJING)
-    named=any(_FIELD.fullmatch(part.strip()) for part in _SEPARATOR.split(text))
-    parts = field_command(text) if named else command(text)
+    fields=[part for part in split_fields(text) if part]
+    named=any(_FIELD.fullmatch(part) for part in fields)
+    parts = field_command(fields) if named else command(text)
     if parts is None:
         return None
     m, title = parts
