@@ -55,7 +55,7 @@ class Capability:
 CATALOG = MappingProxyType({
     reminder_preview.TOOL: Capability("预览一条本机提醒",
                                       "确认后新增一条本机待办","确认后写入","核对时间和事项",
-                                      "reminder",("state","writes","id"),maximum=420),
+                                      "reminder",("state","writes","id","when"),maximum=420),
     "web.search": Capability("检索公开网络资料与原始链接", "确认公开查询词", "外发查询", "核对搜索回执与命中链接",
                              "public", ("queries","search_receipts","hits"), minimum=2),
     "project.search_passages": Capability("在已登记项目中查找原文", "选择项目及范围", "本地只读", "核对版本与出处",

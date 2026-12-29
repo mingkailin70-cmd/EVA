@@ -30,14 +30,19 @@ def save(db, query, now):
         raise ValueError("提醒时间已过，请重新指定。")
     utc=due.astimezone(timezone.utc)
     start=utc.replace(second=0,microsecond=0)
-    existing=db.execute("""SELECT id FROM entries WHERE kind='task' AND done=0 AND content=?
-        AND julianday(due)>=julianday(?) AND julianday(due)<julianday(?) LIMIT 1""",
-        (title,start.isoformat(),(start+timedelta(minutes=1)).isoformat())).fetchone()
+    existing=db.execute("""SELECT id,due FROM entries WHERE kind='task' AND done=0 AND content=?
+        AND julianday(due)>=julianday(?) AND julianday(due)<julianday(?)
+        AND julianday(due)>julianday(?) ORDER BY julianday(due),id LIMIT 1""",
+        (title,start.isoformat(),(start+timedelta(minutes=1)).isoformat(),now.isoformat())).fetchone()
     if existing:
-        return dict(state="already_exists",writes=0,id=existing[0])
+        actual=datetime.fromisoformat(existing[1])
+        if actual.tzinfo is None or not (start<=actual<start+timedelta(minutes=1)) or actual<=now:
+            raise RuntimeError("cannot verify reminder time")
+        return dict(state="already_exists",writes=0,id=existing[0],
+                    when=actual.astimezone(BJ).strftime("%Y-%m-%d %H:%M:%S"))
     stamp=utc.isoformat()
     key=db.execute("INSERT INTO entries(kind,content,due) VALUES ('task',?,?)",(title,stamp)).lastrowid
     row=db.execute("SELECT kind,content,due,done FROM entries WHERE id=?",(key,)).fetchone()
     if not row or tuple(row)!=("task",title,stamp,0):
         raise RuntimeError("reminder verification failed")
-    return dict(state="created",writes=1,id=key)
+    return dict(state="created",writes=1,id=key,when=due.strftime("%Y-%m-%d %H:%M:%S"))

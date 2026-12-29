@@ -283,7 +283,7 @@ def check(root):
                 with page.expect_response("**/api/chat/reminder") as receipt:
                     box.get_by_text("确认添加提醒",exact=True).click()
                 assert receipt.value.json()["state"]==expected,receipt.value.text()
-                expect(box).to_contain_text("10:30")
+                expect(box).to_contain_text("实际时间 "+receipt.value.json()["when"])
             replay(revised)
             with closing(s.connect()) as db,db:
                 assert [r[0] for r in db.execute("select due from entries where content='合成演练'")]==[revised["reminder"]["utc"]]

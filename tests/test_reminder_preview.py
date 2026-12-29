@@ -38,3 +38,17 @@ class Reminders(unittest.TestCase):
             self.db.execute("begin immediate")
             save(self.db,"2027-01-01 09:00 合成",self.now)
         self.assertEqual(self.db.execute("select count(*) from entries").fetchone()[0],0)
+
+    def test_duplicate_returns_actual_time_and_skips_elapsed(self):
+        with self.db:
+            self.db.execute("begin immediate")
+            first=save(self.db,"2027-01-01 00:00:15 测量",self.now)
+            query="2027-01-01 00:00:55 测量"
+            duplicate=save(self.db,query,self.now)
+            self.assertEqual(duplicate["id"],first["id"])
+            self.assertEqual(duplicate["when"],"2027-01-01 00:00:15")
+            now=datetime(2026,12,31,16,0,20,tzinfo=timezone.utc)
+            new=save(self.db,query,now)
+            self.assertEqual(new["writes"],1)
+            self.assertEqual(new["when"],"2027-01-01 00:00:55")
+            self.assertEqual(save(self.db,query,now)["id"],new["id"])
