@@ -44,7 +44,10 @@ def brevity(turns):
         size=len(t["text"])
         return (check.get("targetChars")==120 and check.get("chars")==size
                 and check.get("withinTarget") is (size<=120))
-    return dict(requested=len(soft),within_target=sum(len(t["text"])<=120 for t in soft),
+    default=[t for t in turns if (t.get("length_check") or {}).get("style")=="default"]
+    return dict(default_applied=len(default),default_within_target=sum(len(t["text"])<=120 for t in default),
+                default_inconsistent=sum(not consistent(t) for t in default),
+                requested=len(soft),within_target=sum(len(t["text"])<=120 for t in soft),
                 missing_or_inconsistent=sum(not consistent(t) for t in soft),
                 performance=performance(soft))
 

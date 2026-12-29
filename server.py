@@ -1437,10 +1437,11 @@ class Handler(BaseHTTPRequestHandler):
         automatic = choice=="auto"
         cap=response_length.limit(user)
         brief=cap is None and response_length.prefers_brief(user)
+        style=None
         length_info={}
         prepared = None
         def load_input():
-            nonlocal draft,reference_day,prepared
+            nonlocal draft,reference_day,prepared,style
             # 获得模型使用权后再读取会话，以包含上一轮的完整回答。
             current = {}
             with closing(connect()) as db:
@@ -1465,20 +1466,24 @@ class Handler(BaseHTTPRequestHandler):
             guide=chat_capabilities.chat_guide(bool(draft),automatic)
             if cap is not None:
                 profile+=response_length.instruction(cap)
-            request_text=user
-            if brief and not draft:
-                request_text+="\n直答请用一段话，尽量在120字内完成，不加标题或延伸阅读。保留必要条件和风险提示。"
+            style=response_length.answer_style(user,automatic=automatic and not current["messages"],draft=draft,cap=cap,brief=brief)
+            request_text=response_length.styled_request(user,style)
             prepared=ModelInput.prepare(effort, profile + guide, current["messages"],
                                         chat_capabilities.followup_input(request_text,draft))
             return prepared
 
         def next_input(strength):
+            nonlocal style
             # Recheck the original authorization snapshot after obtaining the model lock.
             with closing(connect()) as db:
                 if not session_memory.chat_valid(db,session,snapshot,datetime.now(timezone.utc)):
                     raise PermissionError("context expired")
+            request_text=prepared.user
+            if style=="default":
+                style=None
+                request_text=user
             return ModelInput(strength,prepared.profile.removesuffix(chat_capabilities.DEEP),
-                              prepared.history,prepared.user)
+                              prepared.history,request_text)
 
         started = time.monotonic()
         first_ms = None
@@ -1516,8 +1521,10 @@ class Handler(BaseHTTPRequestHandler):
             checked=response_length.enforce(parts,cap,
                 lambda:not (proposal or diagnostics),length_info,stop)
             guarded=chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
-            if brief:
-                return response_length.track_brief(guarded,lambda:not (proposal or diagnostics or draft),length_info,stop)
+            if brief or (automatic and cap is None):
+                return response_length.track_brief(guarded,
+                    lambda:bool(style) and not (proposal or diagnostics or draft),length_info,stop,
+                    "requested" if brief else "default")
             return guarded
 
         withheld=False

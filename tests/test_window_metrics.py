@@ -88,5 +88,7 @@ class Acceptance(unittest.TestCase):
         rows=[dict(q="请简短回答，问题",text="长"*121,length_check=dict(targetChars=120,chars=3,withinTarget=True)),
               dict(q="介绍概念，简明回答",text="短文",length_check=dict(targetChars=120,chars=2,withinTarget=True)),
               dict(q="请简明回答，限五十字",text="短")]
+        rows.append(dict(q="为什么会下雨",text="答",length_check=dict(style="default",targetChars=120,chars=1,withinTarget=True)))
         result=brevity(rows)
+        self.assertEqual((result["default_applied"],result["default_within_target"],result["default_inconsistent"]),(1,1,0))
         self.assertEqual((result["requested"],result["within_target"],result["missing_or_inconsistent"]),(2,1,1))
