@@ -88,7 +88,10 @@ def check(root):
             def propose(tool):
                 s.engine.tool=tool
                 page.fill("#query","合成流程检查")
-                page.click("#send")
+                with page.expect_response("**/api/chat") as exchange:
+                    page.click("#send")
+                last=json.loads(exchange.value.text().splitlines()[-1])
+                assert last.get("done"),(tool,last.get("error"),errors)
                 expect(page.locator("#query")).to_have_value("")
                 expect(box).to_have_count(1)
 
@@ -157,7 +160,7 @@ def check(root):
             run.click()
             expect(box).to_contain_text("atlas catalogue 983")
             propose("plan.review")
-            with page.expect_response("**/api/plan-tools") as pending:
+            with page.expect_response("**/api/chat/agenda") as pending:
                 run.click()
             review=pending.value.json()
             assert review["state"]=="preview_only" and review["writes"]==0

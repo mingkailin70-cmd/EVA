@@ -75,7 +75,7 @@ class Fixtures:
                          for obs in result["observations"] if obs["tool"]==tool for item in obs["data"]["items"]))
             receipt="临时文件原文和SHA256"
         elif tool=="plan.review":
-            result=post("plan-tools",action="review")
+            result=post("chat/agenda",tool=tool,draftToken=proposal["draftToken"],scope=query)
             matched=(result.get("state")=="preview_only" and result["writes"]==0 and
                      result["tool"]==tool and "目标进度" in result["note"])
             receipt="合成日程只读复盘"

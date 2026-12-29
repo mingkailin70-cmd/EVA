@@ -3,6 +3,21 @@ from chat_capabilities import route_stream, PendingDrafts
 
 
 class ChatCapabilities(unittest.TestCase):
+    def test_protocol_after_prose_never_becomes_an_action(self):
+        text='先说明一下。\r\n\n  @EVA:{"tool":"web.search","query":"private"}'
+        for chunks in ([text],list(text),["先说明一下。\n"," @E","VA:","secret"]):
+            out,diagnostics={},{}
+            response="".join(route_stream(chunks,out,lambda:self.fail("unexpected retry"),diagnostics))
+            self.assertEqual(out,{})
+            self.assertEqual(diagnostics,{"failure":"mixed_output"})
+            self.assertNotIn("@EVA",response)
+            self.assertNotIn("private",response)
+            self.assertIn("未执行",response)
+
+    def test_plain_multiline_exact(self):
+        text="标题\n\n  @Eva 你好\r\n   正文\n@EV"
+        self.assertEqual("".join(route_stream(iter(text),{})),text)
+
     def test_short_lived_unexecuted_context(self):
         now = [100]
         drafts = PendingDrafts(lambda:now[0])

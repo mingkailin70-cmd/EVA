@@ -2,9 +2,26 @@ from datetime import datetime, timezone
 import sqlite3
 import unittest
 from task_loop import agenda_preview
+from chat_capabilities import PendingDrafts, reference_day, date_label
 
 
 class Agenda(unittest.TestCase):
+    def test_approval_across_midnight(self):
+        before=datetime(2026,12,31,15,59,59,tzinfo=timezone.utc)
+        after=datetime(2026,12,31,16,0,tzinfo=timezone.utc)
+        day=reference_day(before)
+        self.assertEqual(date_label(day,"明天"),"2027-01-01")
+        self.assertEqual(date_label(day,"未来7天"),"2026-12-31 至 2027-01-06")
+        drafts=PendingDrafts()
+        for tool in ("tasks.list","tasks.conflicts","plan.review"):
+            proposal=dict(tool=tool,query="明天")
+            key=drafts.issue("one",proposal,(),day=day)
+            self.assertIsNone(drafts.consume("other",key,(),at=before))
+            self.assertIsNone(drafts.consume("one",key,(),at=after))
+            self.assertIsNone(drafts.consume("one",key,(),at=before))
+            key=drafts.issue("one",proposal,(),day=day)
+            self.assertEqual(drafts.consume("one",key,(),at=before),proposal)
+
     def test_local_midnight_and_same_minute(self):
         db=sqlite3.connect(":memory:")
         self.addCleanup(db.close)

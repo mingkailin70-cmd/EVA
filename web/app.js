@@ -490,7 +490,7 @@ function showToolCard(p,owner,turn){
   const epoch=toolEpoch
   const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching&&sameTurn(owner,turn)
   pendingDraft=()=>current()?p.draftToken:undefined
-  const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':agenda?'/api/chat/agenda':'/api/plan-tools'
+  const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':'/api/chat/agenda'
   const call=data=>req(api,{...data,session:owner})
   let ticket=null, approvedQuery=null
   function release(){
@@ -509,7 +509,7 @@ function showToolCard(p,owner,turn){
     box.remove()
   }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
-    kb?'在已登记项目中检索。':agenda?'范围为'+p.query+'（北京时间）。只读尚未到期的单次定时待办，不含周期提醒。':'只读复盘当前日程与目标，不修改安排。')
+    kb?'在已登记项目中检索。':agenda?'范围为'+p.dateLabel+'（北京时间）。只读尚未到期的单次定时待办，不含周期提醒。':'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
@@ -577,7 +577,7 @@ function showToolCard(p,owner,turn){
       msg.textContent='正在读取，关闭卡片无法撤回已发出的请求。'
       cancel.textContent='关闭'
       const r=await call(web?{action:'search',id,query}:kb?{action:'confirm',requestId:id}:
-        agenda?{tool:p.tool,draftToken:p.draftToken,scope:p.query}:{action:'review'})
+        {tool:p.tool,draftToken:p.draftToken,scope:p.query})
       if(kb&&r.excerptOffer)call({action:'excerpt_cancel',offer:r.excerptOffer}).catch(()=>{})
       if(!current())return
       if(web){

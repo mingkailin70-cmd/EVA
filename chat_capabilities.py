@@ -6,6 +6,7 @@ import hashlib
 import secrets
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from agent_loop import strict_object
 
 
@@ -29,6 +30,20 @@ CATALOG = MappingProxyType({
 })
 AGENDA = ("tasks.list", "tasks.conflicts")
 SCOPES = ("今天", "明天", "未来7天")
+DATED = (*AGENDA, "plan.review")
+BJ = timezone(timedelta(hours=8))
+
+
+def reference_day(now):
+    return now.astimezone(BJ).date()
+
+
+def date_label(day, scope):
+    if scope=="明天":
+        return (day+timedelta(days=1)).isoformat()
+    if scope=="未来7天":
+        return f"{day} 至 {day+timedelta(days=6)}"
+    return day.isoformat()
 
 
 def checked_proposal(data):
@@ -59,14 +74,17 @@ class PendingDrafts:
     def fingerprint(epoch):
         return hashlib.sha256(json.dumps(epoch).encode()).digest()
 
-    def issue(self, owner, proposal, epoch, lifetime=120):
+    def issue(self, owner, proposal, epoch, lifetime=120, *, day=None):
         token = secrets.token_urlsafe(24)
         with self.lock:
             now = self.clock()
             self.items = {k:v for k,v in self.items.items() if v[0]>now and k!=owner}
             if len(self.items)>=64:
                 self.items.pop(next(iter(self.items)))
-            self.items[owner] = (now+min(120,lifetime), token, self.fingerprint(epoch), proposal["tool"], proposal["query"])
+            anchor = None
+            if proposal["tool"] in DATED:
+                anchor=day or reference_day(datetime.now(timezone.utc))
+            self.items[owner] = (now+min(120,lifetime), token, self.fingerprint(epoch), proposal["tool"], proposal["query"],anchor)
         return token
 
     def discard(self, owner, token):
@@ -75,13 +93,15 @@ class PendingDrafts:
             if entry and type(token) is str and token.isascii() and secrets.compare_digest(entry[1],token):
                 del self.items[owner]
 
-    def consume(self, owner, token, epoch):
+    def consume(self, owner, token, epoch, *, at=None):
         with self.lock:
             entry = self.items.get(owner)
             if not entry or type(token) is not str or not token.isascii() or not secrets.compare_digest(entry[1],token):
                 return None
             del self.items[owner]
             if entry[0]<=self.clock() or entry[2]!=self.fingerprint(epoch):
+                return None
+            if entry[5] and entry[5]!=reference_day(at or datetime.now(timezone.utc)):
                 return None
             return dict(tool=entry[3], query=entry[4])
 
@@ -100,7 +120,8 @@ SCOPE_RULE = ("tasks.list 和 tasks.conflicts 的 query 只允许今天、明天
 GUIDE = (
     "\n能直接回答时照常回答。若当前需求需要以下能力，请先提出一个只读步骤，"
     "只输出一行 " + PREFIX + '{"tool":"能力名","query":"精简检索词或复盘主题"}'
-    "。使用英文双引号，tool 必须逐字复制下列标识符，右花括号后立即结束。"
+    "。工具提议的首个字符必须是 @，禁止在它前面添加答复、解释或确认语。"
+    "使用英文双引号，tool 必须逐字复制下列标识符，右花括号后立即结束。"
     "不要代码块。结合上下文消解指代，禁止把隐私、记忆原文或凭据放入公开查询词。"
     "需要最新事实或原始链接时提议检索，用户拒绝联网则不得提议联网。"
     "无法确定必要信息时直接提问。提议不代表执行成功。可用能力："
@@ -121,7 +142,7 @@ def parse_proposal(raw):
     return checked_proposal(json.loads(raw,object_pairs_hook=strict_object))
 
 
-def route_stream(chunks, proposal, retry=None, diagnostics=None):
+def _framed_stream(chunks, proposal, retry, diagnostics):
     """只缓冲可能的控制前缀，普通回答继续流式传输。异常提议也要读完引擎。"""
     buf = ""
     plain = False
@@ -159,3 +180,30 @@ def route_stream(chunks, proposal, retry=None, diagnostics=None):
             yield "未能核对工具请求，未执行操作。请明确查询范围。"
             return
         yield "建议" + CATALOG[proposal["tool"]].description + "。请核对范围，尚未执行。"
+
+
+def route_stream(chunks, proposal, retry=None, diagnostics=None):
+    """只有首行的独立协议消息可形成提议。正文之后的控制行不得执行或进入历史。"""
+    line_start = False
+    pending = ""
+    hidden = False
+    for chunk in _framed_stream(chunks, proposal, retry, diagnostics):
+        if hidden:
+            continue
+        for part in chunk.splitlines(keepends=True):
+            if line_start:
+                pending += part
+                prefix = pending.lstrip(" \t")
+                if prefix.startswith(PREFIX):
+                    hidden = True
+                    if diagnostics is not None:
+                        diagnostics["failure"] = "mixed_output"
+                    yield "本次未生成有效的确认卡，未执行任何操作。"
+                    break
+                if PREFIX.startswith(prefix) and len(pending)<=64:
+                    continue
+                part,pending = pending,""
+            yield part
+            line_start = part.endswith(("\r","\n"))
+    if pending and not hidden:
+        yield pending
