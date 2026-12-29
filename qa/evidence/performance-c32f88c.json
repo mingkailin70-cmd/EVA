@@ -1,0 +1,172 @@
+{
+  "revision": "c32f88cbff7cb32fddc6fda58690aab50c14e307ab96d8d2d8cbf3d8da06b5bf",
+  "scope": "synthetic-development-followups",
+  "routing": {
+    "planned": 18,
+    "missing": 0,
+    "blocked": 0,
+    "attempted": 18,
+    "done": 18,
+    "error": 0,
+    "route_trials": 18,
+    "route_matches": 12,
+    "executed": 0,
+    "verified": 0,
+    "first_ms": {
+      "n": 18,
+      "p50": 1541.0,
+      "p95": 3777,
+      "max": 3777
+    },
+    "elapsed_ms": {
+      "n": 18,
+      "p50": 1904.5,
+      "p95": 5238,
+      "max": 5238
+    }
+  },
+  "metrics": {
+    "failed_checks": 5,
+    "nonzero_entry_deltas": 0,
+    "expected_direct": {
+      "n": 5,
+      "effort_observed": 5,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 5,
+        "p50": 1488,
+        "p95": 1603,
+        "max": 1603
+      },
+      "host_first_ms": {
+        "n": 5,
+        "p50": 1460,
+        "p95": 1583,
+        "max": 1583
+      },
+      "elapsed_ms": {
+        "n": 5,
+        "p50": 2094,
+        "p95": 3374,
+        "max": 3374
+      },
+      "chars": {
+        "n": 5,
+        "p50": 36,
+        "p95": 146,
+        "max": 146
+      },
+      "protocol_first_ms": {
+        "n": 5,
+        "p50": 1485,
+        "p95": 1600,
+        "max": 1600
+      },
+      "decode_tokens_s": {
+        "n": 5,
+        "p50": 32.5,
+        "p95": 58.17,
+        "max": 58.17
+      },
+      "process_cpu_s": {
+        "n": 5,
+        "p50": 10.609,
+        "p95": 18.953,
+        "max": 18.953
+      },
+      "rss_mib": {
+        "n": 5,
+        "p50": 10807,
+        "p95": 10966,
+        "max": 10966
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 5,
+            "p50": 64,
+            "p95": 94,
+            "max": 94
+          },
+          "used_mib": {
+            "n": 5,
+            "p50": 6928,
+            "p95": 7060,
+            "max": 7060
+          }
+        }
+      }
+    },
+    "expected_tool": {
+      "n": 13,
+      "effort_observed": 13,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 13,
+        "p50": 1698,
+        "p95": 3778,
+        "max": 3778
+      },
+      "host_first_ms": {
+        "n": 13,
+        "p50": 1674,
+        "p95": 3777,
+        "max": 3777
+      },
+      "elapsed_ms": {
+        "n": 13,
+        "p50": 1820,
+        "p95": 5238,
+        "max": 5238
+      },
+      "chars": {
+        "n": 13,
+        "p50": 29,
+        "p95": 73,
+        "max": 73
+      },
+      "protocol_first_ms": {
+        "n": 13,
+        "p50": 1327,
+        "p95": 3416,
+        "max": 3416
+      },
+      "decode_tokens_s": {
+        "n": 13,
+        "p50": 51.87,
+        "p95": 69.58,
+        "max": 69.58
+      },
+      "process_cpu_s": {
+        "n": 13,
+        "p50": 10.469,
+        "p95": 21.078,
+        "max": 21.078
+      },
+      "rss_mib": {
+        "n": 13,
+        "p50": 10634,
+        "p95": 10916,
+        "max": 10916
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 13,
+            "p50": 67,
+            "p95": 94,
+            "max": 94
+          },
+          "used_mib": {
+            "n": 13,
+            "p50": 6928,
+            "p95": 7060,
+            "max": 7060
+          }
+        }
+      }
+    },
+    "unexpected_proposals": 0,
+    "wrong_or_missing_tool": 5
+  }
+}
