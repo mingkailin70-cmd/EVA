@@ -1466,6 +1466,7 @@ class Handler(BaseHTTPRequestHandler):
                 logging.warning("Memory suggestion skipped")
             if proposal:
                 lifetime=(datetime.fromisoformat(snapshot[1])-datetime.now(timezone.utc)).total_seconds() if snapshot[1] else 120
+                proposal["contract"]=chat_capabilities.CATALOG[proposal["tool"]].contract()
                 if proposal["tool"] in chat_capabilities.DATED:
                     scope=proposal["query"] if proposal["tool"] in chat_capabilities.AGENDA else "今天"
                     proposal["dateLabel"]=chat_capabilities.date_label(reference_day,scope)

@@ -89,3 +89,20 @@ class ChatCapabilities(unittest.TestCase):
         out={}
         self.assertEqual("".join(route_stream(iter(text),out)),text)
         self.assertFalse(out)
+
+    def test_host_contract_boundaries(self):
+        from chat_capabilities import CATALOG, checked_proposal
+        for tool, spec in CATALOG.items():
+            contract = spec.contract()
+            self.assertEqual(contract["retry_policy"]["retries"], 0)
+            self.assertTrue(contract["output_schema"]["required"])
+            with self.assertRaises(ValueError):
+                checked_proposal(dict(tool=tool,query="今天",contract=contract))
+        for tool, query in (("web.search","x"),("web.search","https://example.org"),
+                            ("web.search","a"*101),("project.search_passages","项"*81),
+                            ("tasks.list","本月"),("tasks.conflicts","")):
+            with self.subTest(tool=tool,query=query), self.assertRaises(ValueError):
+                checked_proposal(dict(tool=tool,query=query))
+        for tool, query in (("web.search","a"*100),("project.search_passages","项"*80),
+                            ("tasks.list","明天"),("tasks.conflicts","未来7天")):
+            self.assertEqual(checked_proposal(dict(tool=tool,query=query))["query"],query)

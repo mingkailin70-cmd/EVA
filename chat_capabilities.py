@@ -10,26 +10,57 @@ from datetime import datetime, timedelta, timezone
 from agent_loop import strict_object
 
 
+SCOPES = ("今天", "明天", "未来7天")
+
+
 @dataclass(frozen=True)
 class Capability:
     description: str
     permission: str
     effect: str
     verify: str
-    input_field: str = "query"
+    adapter: str
+    output_fields: tuple[str, ...]
+    minimum: int = 1
+    maximum: int = 100
+    choices: tuple[str, ...] = ()
     timeout_seconds: int = 60
     retries: int = 0
 
+    def normalize(self, query):
+        if type(query) is not str or not query.isprintable():
+            raise ValueError("请明确查询内容")
+        query = query.strip()
+        if self.adapter == "public":
+            if "://" in query:
+                raise ValueError("请使用公开检索词")
+            query = " ".join(query.split())
+        if not self.minimum <= len(query) <= self.maximum or self.choices and query not in self.choices:
+            raise ValueError("查询范围不支持")
+        return query
+
+    def contract(self):
+        # Host-only metadata. The model cannot supply an endpoint or permission.
+        return dict(adapter=self.adapter, input_schema=dict(field="query", type="string",
+                    minLength=self.minimum, maxLength=self.maximum, choices=self.choices),
+                    output_schema=dict(required=self.output_fields), side_effect=self.effect,
+                    timeout=self.timeout_seconds, retry_policy=dict(retries=self.retries),
+                    verification=self.verify)
+
 
 CATALOG = MappingProxyType({
-    "web.search": Capability("检索公开网络资料与原始链接", "确认公开查询词", "外发查询", "核对搜索回执与命中链接"),
-    "project.search_passages": Capability("在已登记项目中查找原文", "选择项目及范围", "本地只读", "核对版本与出处"),
-    "plan.review": Capability("查询日程和目标进展", "确认复盘范围", "本地只读", "核对有效时间范围"),
-    "tasks.list": Capability("列出指定时段尚未到期的定时待办", "确认时段", "本地只读", "核对日期与待办"),
-    "tasks.conflicts": Capability("检查定时待办同一分钟的提醒冲突", "确认时段", "本地只读", "核对提醒时间"),
+    "web.search": Capability("检索公开网络资料与原始链接", "确认公开查询词", "外发查询", "核对搜索回执与命中链接",
+                             "public", ("queries","search_receipts","hits"), minimum=2),
+    "project.search_passages": Capability("在已登记项目中查找原文", "选择项目及范围", "本地只读", "核对版本与出处",
+                                          "project", ("completion","observations"), maximum=80),
+    "plan.review": Capability("查询日程和目标进展", "确认复盘范围", "本地只读", "核对有效时间范围",
+                              "review", ("state","tool","writes","note")),
+    "tasks.list": Capability("列出指定时段尚未到期的定时待办", "确认时段", "本地只读", "核对日期与待办",
+                             "agenda", ("state","tool","scope","writes","note"), choices=SCOPES),
+    "tasks.conflicts": Capability("检查定时待办同一分钟的提醒冲突", "确认时段", "本地只读", "核对提醒时间",
+                                  "agenda", ("state","tool","scope","writes","note"), choices=SCOPES),
 })
-AGENDA = ("tasks.list", "tasks.conflicts")
-SCOPES = ("今天", "明天", "未来7天")
+AGENDA = tuple(k for k,v in CATALOG.items() if v.adapter=="agenda")
 DATED = (*AGENDA, "plan.review")
 BJ = timezone(timedelta(hours=8))
 
@@ -53,11 +84,8 @@ def checked_proposal(data):
     name, query = data["tool"], data["query"]
     if type(name) is not str or name not in CATALOG:
         raise ValueError("未知能力")
-    if type(query) is not str or not 1 <= len(query.strip()) <= 100 or not query.isprintable():
-        raise ValueError("请明确查询内容")
-    if name in AGENDA and query.strip() not in SCOPES:
-        raise ValueError("待办时间范围不支持")
-    return {"tool": name, "query": query.strip(), "permission": CATALOG[name].permission}
+    capability = CATALOG[name]
+    return {"tool": name, "query": capability.normalize(query), "permission": capability.permission}
 
 
 PREFIX = "@EVA:"

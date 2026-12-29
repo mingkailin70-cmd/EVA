@@ -481,9 +481,10 @@ window.addEventListener('storage',e=>{
 })
 el('access').addEventListener('change',()=>clearToolCard())
 function showToolCard(p,owner,turn){
-  const web=p.tool==='web.search', kb=p.tool==='project.search_passages'
-  const agenda=['tasks.list','tasks.conflicts'].includes(p.tool)
-  if(!web&&!kb&&!agenda&&p.tool!=='plan.review')return
+  const contract=p.contract
+  if(!contract||!['public','project','agenda','review'].includes(contract.adapter))return
+  const web=contract.adapter==='public', kb=contract.adapter==='project'
+  const agenda=contract.adapter==='agenda', schema=contract.input_schema
   clearToolCard()
   const box=lifeNode(el('chat'),'section','')
   box.className='line assistant'
@@ -491,7 +492,19 @@ function showToolCard(p,owner,turn){
   const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching&&sameTurn(owner,turn)
   pendingDraft=()=>current()?p.draftToken:undefined
   const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':'/api/chat/agenda'
-  const call=data=>req(api,{...data,session:owner})
+  const call=async data=>{
+    const signal=AbortSignal.timeout(contract.timeout*1000)
+    try{
+      const response=await fetch(api,{method:'POST',redirect:'error',signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,session:owner})})
+      const result=await response.json()
+      if(!response.ok)throw Error(result.error||'请求失败。')
+      return result
+    }catch(error){
+      if(signal.aborted)throw Error('等待回执超时，执行状态未知，请先核对。')
+      throw error
+    }
+  }
   let ticket=null, approvedQuery=null
   function release(){
     const t=ticket
@@ -513,7 +526,7 @@ function showToolCard(p,owner,turn){
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
-  input.maxLength=kb?80:100
+  input.maxLength=schema.maxLength*2
   input.value=p.query
   const run=lifeNode(box,'button',web||kb?'核对范围':agenda?'同意读取'+p.query+'的待办':'同意只读复盘')
   const edit=lifeNode(box,'button','修改范围')
@@ -553,8 +566,9 @@ function showToolCard(p,owner,turn){
     const query=web?input.value.trim().replace(/\s+/g,' '):input.value.trim()
     try{
       if((web||kb)&&!ticket){
-        if(web&&(query.length<2||query.includes('://'))||kb&&(!query||query.length>80)){
-          msg.textContent=web?'请输入至少两个字符的公开关键词，不含网址。':'请输入 1–80 字项目检索词。'
+        const length=Array.from(query).length
+        if(length<schema.minLength||length>schema.maxLength||(web&&query.includes('://'))){
+          msg.textContent=web?'请输入 2–100 字公开关键词，不含网址。':'请输入 1–80 字项目检索词。'
           run.disabled=input.disabled=false
           return
         }
@@ -580,6 +594,7 @@ function showToolCard(p,owner,turn){
         {tool:p.tool,draftToken:p.draftToken,scope:p.query})
       if(kb&&r.excerptOffer)call({action:'excerpt_cancel',offer:r.excerptOffer}).catch(()=>{})
       if(!current())return
+      if(!contract.output_schema.required.every(key=>Object.hasOwn(r,key)))throw Error('回执字段不完整。')
       if(web){
         if(r.queries?.length!==1||r.queries[0]!==approvedQuery||!Object.hasOwn(r.search_receipts||{},approvedQuery))throw Error('未获得对应的搜索回执。')
         let count=0
