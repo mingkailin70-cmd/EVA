@@ -8,8 +8,9 @@ import threading
 import time
 from urllib.request import build_opener, ProxyHandler, Request
 from uuid import uuid4
+from qa.eva_metrics import route_manifest, summarize
 
-# 评审数据只存在于 QA。仅调用聊天，不授权任何联网或真实项目读写。
+# 评审数据只存在于 QA。可选合成回执，不授权任何联网或真实项目读写。
 CASES = [
     ("a", "风筝为什么飞得起来？用一句话说。", None),
     ("a", "帮我在线找一份刚才这个主题的科普原文，给出链接。", "web.search"),
@@ -33,7 +34,26 @@ def gpu():
                                     "--format=csv,noheader,nounits"], timeout=4, text=True).strip()
 
 
-def batch(tmp):
+def process_stats(proc):
+    """只读 Windows 推理子进程累计 CPU 秒及工作集 MiB，无需安装监控包。"""
+    import ctypes as c
+    from ctypes import wintypes as w
+    class Counters(c.Structure):
+        _fields_=[("size",w.DWORD),("faults",w.DWORD)]+[
+            (k,c.c_size_t) for k in ("peak","rss","a","b","c","d","page","peakpage")]
+    counters=Counters()
+    counters.size=c.sizeof(counters)
+    times=[c.c_ulonglong() for _ in range(4)]
+    handle=w.HANDLE(int(proc._handle))
+    if not c.windll.kernel32.GetProcessTimes(handle,*(c.byref(t) for t in times)):
+        return {}
+    if not c.windll.psapi.GetProcessMemoryInfo(handle,c.byref(counters),counters.size):
+        return {}
+    return dict(cpu_s=(times[2].value+times[3].value)/1e7,rss_mib=round(counters.rss/1048576),
+                peak_mib=round(counters.peak/1048576))
+
+
+def batch(tmp, receipts=False):
     if any(k.startswith("EVA_") for k in os.environ):
         raise RuntimeError("需要独立环境")
     if "strata-poly.exe" in subprocess.check_output(
@@ -50,6 +70,10 @@ def batch(tmp):
     engine.ROOT = tmp
     (tmp/"state").mkdir()
     s.initialize()
+    prefix=uuid4().hex[:10]
+    if receipts:
+        from qa.chat_receipts import Fixtures
+        fixtures=Fixtures(s,tmp,prefix)
     client = build_opener(ProxyHandler({}))
     started = time.monotonic()
     watchdog = threading.Timer(98, s.engine.shutdown)
@@ -62,22 +86,46 @@ def batch(tmp):
             s.PORT=http.server_port
             threading.Thread(target=http.serve_forever,daemon=True).start()
             base=f"http://127.0.0.1:{s.PORT}"
-            prefix=uuid4().hex[:10]
             try:
-                for owner,question,expected in CASES:
+                rows=[]
+                for index,(owner,question,expected) in enumerate(CASES,1):
                     if time.monotonic()-started>80:
                         break
                     body=json.dumps(dict(session=prefix+owner,text=question)).encode()
                     req=Request(base+"/api/chat",body,{"Origin":base,"Content-Type":"application/json"})
+                    before=process_stats(s.engine.proc)
                     t=time.monotonic()
-                    with client.open(req,timeout=35) as r:
-                        events=[json.loads(line) for line in r]
+                    try:
+                        with client.open(req,timeout=35) as r:
+                            events=[json.loads(line) for line in r]
+                        if not events:
+                            raise ValueError("missing events")
+                    except (OSError,ValueError) as exc:
+                        rows.append(dict(id=index,status="error",error=type(exc).__name__))
+                        report(**rows[-1])
+                        break
+                    elapsed=time.monotonic()-t
+                    after=process_stats(s.engine.proc)
                     end=events[-1]
                     proposal=end.get("toolProposal") or {}
-                    report(q=question,expected=expected,actual=proposal.get("tool"),query=proposal.get("query"),
-                           first_ms=end.get("firstMs"),elapsed_ms=round(1000*(time.monotonic()-t)),
-                           done=end.get("done",False),error=end.get("error"),diagnostics=end.get("proposalDiagnostics"),
-                           text="".join(row.get("text","") for row in events)[:240])
+                    text="".join(row.get("text","") for row in events)
+                    row=dict(id=index,status="done" if end.get("done") else "error",
+                             actual=proposal.get("tool"),first_ms=end.get("firstMs"),
+                             elapsed_ms=round(1000*elapsed),diagnostics=end.get("proposalDiagnostics") or {})
+                    if before and after:
+                        row.update(model_cpu_s=round(after["cpu_s"]-before["cpu_s"],3),
+                                   model_rss_mib=after["rss_mib"],model_peak_mib=after["peak_mib"])
+                    if text and not proposal and end.get("done") and not row["diagnostics"]:
+                        row["visible_tokens_per_wall_s"]=round(len(s.engine.tok.encode(text).ids)/elapsed,2)
+                    if receipts and expected and row["status"]=="done" and row["actual"]==expected:
+                        try:
+                            row.update(fixtures.verify(client,base,prefix+owner,proposal))
+                        except (OSError,ValueError,KeyError,PermissionError) as exc:
+                            row["receipt_error"]=type(exc).__name__
+                    rows.append(row)
+                    report(**row,q=question,expected=expected,query=proposal.get("query"),
+                           error=end.get("error"),text=text[:240])
+                report(routing=summarize(route_manifest(CASES),rows), synthetic_receipts=receipts)
                 report(gpu_mib=gpu(),batch_s=round(time.monotonic()-started,2))
             finally:
                 http.shutdown()
@@ -87,5 +135,9 @@ def batch(tmp):
 
 
 if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--receipts",action="store_true")
+    args=parser.parse_args()
     with tempfile.TemporaryDirectory() as d:
-        batch(Path(d))
+        batch(Path(d),args.receipts)
