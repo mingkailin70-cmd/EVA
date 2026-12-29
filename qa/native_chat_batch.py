@@ -102,7 +102,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None):
             threading.Thread(target=http.serve_forever,daemon=True).start()
             base=f"http://127.0.0.1:{s.PORT}"
             try:
-                if matrix is not None:
+                if matrix is not None and not followups:
                     matrix.run(client, base, started+80, engine.NAME)
                     report(**matrix.summary(), gpu_mib=gpu(), batch_s=round(time.monotonic()-started,2))
                     return
@@ -153,6 +153,9 @@ def batch(tmp, receipts=False, followups=False, matrix=None):
                     report(**row,q=question,expected=expected,query=proposal.get("query"),
                            error=end.get("error"),text=text[:240])
                 report(routing=summarize(route_manifest(suite),rows), synthetic_receipts=receipts)
+                if matrix is not None and time.monotonic()-started < 72:
+                    matrix.run(client, base, started+80, engine.NAME)
+                    report(**matrix.summary())
                 report(gpu_mib=gpu(),batch_s=round(time.monotonic()-started,2))
             finally:
                 http.shutdown()
@@ -167,13 +170,15 @@ if __name__=="__main__":
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--receipts",action="store_true")
     mode.add_argument("--followups",action="store_true")
-    mode.add_argument("--matrix",type=Path,help="问答与多轮的独立 JSON 续测记录")
+    parser.add_argument("--matrix",type=Path,help="问答与多轮续测记录，可在改口测试后复用剩余时间")
     args=parser.parse_args()
     matrix=None
     if args.matrix:
+        if args.receipts:
+            parser.error("对话开发集禁止与回执夹具共用数据库")
         from qa.dialogue_matrix import Matrix
         matrix=Matrix(args.matrix)
-        if len(matrix.done)==len(matrix.selected):
+        if len(matrix.done)==len(matrix.selected) and not args.followups:
             report(**matrix.summary())
             raise SystemExit
     with tempfile.TemporaryDirectory() as d:
