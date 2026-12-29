@@ -277,23 +277,38 @@ def check(root):
             replay(cancelled)
             replay(first)
             replay(old)
-            for expected in ("created","already_exists"):
-                if expected=="already_exists":
+            def check_invalid_receipt(data,owner="default"):
+                invalid=page.request.post(f"http://127.0.0.1:{s.PORT}/api/chat",
+                    headers={"Origin":f"http://127.0.0.1:{s.PORT}"},
+                    data=dict(session=owner,text="刚才那条提醒是几点？",receiptToken=data["receiptToken"]))
+                assert invalid.status==200 and "失效" in invalid.text() and data["when"] not in invalid.text()
+            for step in ("close","intervening","follow"):
+                if step!="close":
                     send_reminder("明天上午十点半提醒我合成演练")
                 with page.expect_response("**/api/chat/reminder") as receipt:
                     box.get_by_text("确认添加提醒",exact=True).click()
-                assert receipt.value.json()["state"]==expected,receipt.value.text()
-                expect(box).to_contain_text("实际时间 "+receipt.value.json()["when"])
-            receipt_data=receipt.value.json()
+                receipt_data=receipt.value.json()
+                assert receipt_data["state"]==("created" if step=="close" else "already_exists")
+                expect(box).to_contain_text("实际时间 "+receipt_data["when"])
+                if step=="close":
+                    with page.expect_response("**/api/chat/discard") as closed:
+                        box.get_by_text("关闭",exact=True).click()
+                    assert closed.value.request.post_data_json["receiptToken"]==receipt_data["receiptToken"]
+                    check_invalid_receipt(receipt_data)
+                elif step=="intervening":
+                    other=page.request.post(f"http://127.0.0.1:{s.PORT}/api/chat",
+                        headers={"Origin":f"http://127.0.0.1:{s.PORT}"},
+                        data=dict(session="default",text="明天上午十点提醒我新事项"))
+                    assert other.status==200
+                    check_invalid_receipt(receipt_data)
+                else:
+                    check_invalid_receipt(receipt_data,"other")
             page.fill("#query","刚才那条提醒是几点？")
             with page.expect_response("**/api/chat") as follow:
                 page.click("#send")
             events=[json.loads(line) for line in follow.value.text().splitlines()]
             assert events[-1]["model"]=="本机提醒回执" and receipt_data["when"] in events[0]["text"]
-            replayed=page.request.post(f"http://127.0.0.1:{s.PORT}/api/chat",
-                headers={"Origin":f"http://127.0.0.1:{s.PORT}"},
-                data=dict(session="default",text="刚才那条提醒是几点？",receiptToken=receipt_data["receiptToken"]))
-            assert "失效" in replayed.text() and receipt_data["when"] not in replayed.text()
+            check_invalid_receipt(receipt_data)
             replay(revised)
             with closing(s.connect()) as db,db:
                 assert [r[0] for r in db.execute("select due from entries where content='合成演练'")]==[revised["reminder"]["utc"]]

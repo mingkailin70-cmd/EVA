@@ -516,10 +516,15 @@ function showToolCard(p,owner,turn){
       body:JSON.stringify(web?{session:owner,action:'cancel',id:t}:{session:owner,action:'revoke',requestId:t})
     }).catch(()=>{})
   }
+  let confirmedReceipt
+  const discardCard=data=>fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,...data})
+  }).catch(()=>{})
   disposeToolCard=keep=>{
-    if(!keep&&p.draftToken)fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,draftToken:p.draftToken})
-    }).catch(()=>{})
+    if(!keep){
+      if(confirmedReceipt)discardCard({receiptToken:confirmedReceipt})
+      else if(p.draftToken)discardCard({draftToken:p.draftToken})
+    }
     release()
     box.remove()
   }
@@ -594,7 +599,11 @@ function showToolCard(p,owner,turn){
       if(reminder){
         cancel.textContent='关闭'
         const r=await call({action:'confirm',query:p.query,draftToken:p.draftToken})
-        if(!current())return
+        confirmedReceipt=r.receiptToken
+        if(!current()){
+          if(confirmedReceipt)discardCard({receiptToken:confirmedReceipt})
+          return
+        }
         if(!Number.isSafeInteger(r.id)||!((r.state==='created'&&r.writes===1)||(r.state==='already_exists'&&r.writes===0)))
           throw Error('未核对写入状态，请刷新待办。')
         if(typeof r.when!=='string'||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r.when)||
@@ -737,7 +746,7 @@ el('ask').addEventListener('submit',async e=>{
   if(askFromCard?.(text))return
   const receiptToken=pendingReceipt?.()
   const draftToken=pendingDraft?.()
-  clearToolCard(!!draftToken)
+  clearToolCard(!!draftToken||!!receiptToken)
   const requestEpoch=toolEpoch
   const turn=markTurn(session)
   const metric=el('metric'),stop=el('stop'),controller=new AbortController()

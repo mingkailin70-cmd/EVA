@@ -534,9 +534,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/chat/discard":
                 if self.headers.get("Origin")!="http://"+self.headers["Host"]:
                     return self.output({"error":"请从本机工作台操作。"},403)
-                if set(payload)!={"session","draftToken"}:
+                if set(payload)=={"session","draftToken"}:
+                    DRAFTS.discard(session_key(payload["session"]),payload["draftToken"])
+                elif set(payload)=={"session","receiptToken"}:
+                    REMINDER_RECEIPTS.discard(session_key(payload["session"]),payload["receiptToken"])
+                else:
                     raise ValueError()
-                DRAFTS.discard(session_key(payload["session"]),payload["draftToken"])
                 return self.output({"state":"closed"})
             if self.path == "/api/chat/reminder":
                 if self.headers.get("Origin")!="http://"+self.headers["Host"]:
@@ -1304,7 +1307,8 @@ class Handler(BaseHTTPRequestHandler):
         session = session_key(payload.get("session", "default"))
         choice = payload.get("reasoning","auto")
         effort = route(user, choice)
-        receipt=REMINDER_RECEIPTS.take_turn(session,payload.get("receiptToken"),matching_only=True)
+        receipt=REMINDER_RECEIPTS.take_turn(session,payload.get("receiptToken"),
+                                            matching_only="receiptToken" in payload)
         if "receiptToken" in payload and reminder_preview.TIME_QUERY.fullmatch(user):
             with closing(connect()) as db:
                 db.execute("BEGIN")
