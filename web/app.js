@@ -467,11 +467,11 @@ function sameTurn(owner,id){
   try{return !!id&&localStorage.getItem(turnKey(owner))===id}
   catch(_){return false}
 }
-function clearToolCard(){
+function clearToolCard(keepDraft=false){
   ++toolEpoch
   askFromCard=null
   pendingDraft=null
-  disposeToolCard()
+  disposeToolCard(keepDraft===true)
   disposeToolCard=()=>{}
 }
 window.addEventListener('pagehide',()=>clearToolCard())
@@ -482,14 +482,15 @@ window.addEventListener('storage',e=>{
 el('access').addEventListener('change',()=>clearToolCard())
 function showToolCard(p,owner,turn){
   const web=p.tool==='web.search', kb=p.tool==='project.search_passages'
-  if(!web&&!kb&&p.tool!=='plan.review')return
+  const agenda=['tasks.list','tasks.conflicts'].includes(p.tool)
+  if(!web&&!kb&&!agenda&&p.tool!=='plan.review')return
   clearToolCard()
   const box=lifeNode(el('chat'),'section','')
   box.className='line assistant'
   const epoch=toolEpoch
   const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching&&sameTurn(owner,turn)
   pendingDraft=()=>current()?p.draftToken:undefined
-  const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':'/api/plan-tools'
+  const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':agenda?'/api/chat/agenda':'/api/plan-tools'
   const call=data=>req(api,{...data,session:owner})
   let ticket=null, approvedQuery=null
   function release(){
@@ -500,15 +501,21 @@ function showToolCard(p,owner,turn){
       body:JSON.stringify(web?{session:owner,action:'cancel',id:t}:{session:owner,action:'revoke',requestId:t})
     }).catch(()=>{})
   }
-  disposeToolCard=()=>{release();box.remove()}
+  disposeToolCard=keep=>{
+    if(!keep&&p.draftToken)fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,draftToken:p.draftToken})
+    }).catch(()=>{})
+    release()
+    box.remove()
+  }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
-    kb?'在已登记项目中检索。':'只读复盘当前日程与目标，不修改安排。')
+    kb?'在已登记项目中检索。':agenda?'范围为'+p.query+'（北京时间）。只读尚未到期的单次定时待办，不含周期提醒。':'只读复盘当前日程与目标，不修改安排。')
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
   input.maxLength=kb?80:100
   input.value=p.query
-  const run=lifeNode(box,'button',web||kb?'核对范围':'同意只读复盘')
+  const run=lifeNode(box,'button',web||kb?'核对范围':agenda?'同意读取'+p.query+'的待办':'同意只读复盘')
   const edit=lifeNode(box,'button','修改范围')
   edit.hidden=true
   edit.type='button'
@@ -569,7 +576,8 @@ function showToolCard(p,owner,turn){
       if(id&&approvedQuery!==query)throw Error('查询内容已变化，请重新发起。')
       msg.textContent='正在读取，关闭卡片无法撤回已发出的请求。'
       cancel.textContent='关闭'
-      const r=await call(web?{action:'search',id,query}:kb?{action:'confirm',requestId:id}:{action:'review'})
+      const r=await call(web?{action:'search',id,query}:kb?{action:'confirm',requestId:id}:
+        agenda?{tool:p.tool,draftToken:p.draftToken,scope:p.query}:{action:'review'})
       if(kb&&r.excerptOffer)call({action:'excerpt_cancel',offer:r.excerptOffer}).catch(()=>{})
       if(!current())return
       if(web){
@@ -618,7 +626,7 @@ function showToolCard(p,owner,turn){
         msg.textContent=d.items.length?'以下仅为匹配片段，可能截断、分散或存在冲突，请核对原件。':'无完整匹配。'
         for(const item of d.items)lifeNode(box,'p',item.file+' · '+item.ref+' · '+item.quote)
       }else{
-        if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0)throw Error('未核实只读复盘。')
+        if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0||(agenda&&r.scope!==p.query))throw Error('未核实本次只读结果。')
         msg.textContent=r.note||'未取得复盘结果。'
       }
     }catch(e){
@@ -635,7 +643,7 @@ el('ask').addEventListener('submit',async e=>{
   if(!text||streaming||switching||taskBusy)return
   if(askFromCard?.(text))return
   const draftToken=pendingDraft?.()
-  clearToolCard()
+  clearToolCard(!!draftToken)
   const requestEpoch=toolEpoch
   const turn=markTurn(session)
   if(openWeeklyRequest(text))return

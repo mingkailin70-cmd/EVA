@@ -46,6 +46,28 @@ def pending_rows(db, scope, now, limit):
     """, (start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat(), limit)).fetchall()
 
 
+def agenda_preview(db, scope, now, *, conflicts):
+    """按已核准的范围读取同一份快照，不生成改期票据。"""
+    if scope not in ("今天","明天","未来7天"):
+        raise ValueError("scope")
+    rows = pending_rows(db,scope,now,501)
+    if len(rows)>500:
+        return "待办超过 500 条，请缩小时间范围。"
+    if conflicts:
+        view,_=inspect_rows(rows,scope)
+        note=view["text"]
+        if "time" in view:
+            note+=f"\n最早一组 {view['time']}，共 {view['together']} 条，包括 {view['other']}、{view['title']}。"
+        return note
+    lines = [scope+"（北京时间，尚未到期的单次定时待办）"]
+    for row in rows:
+        when = datetime.fromisoformat(row[2]).astimezone(BJ)
+        lines.append(f"{when:%m-%d %H:%M} · {row[1]}")
+    if not rows:
+        lines.append("该时段没有匹配的定时待办。")
+    return "\n".join(lines)
+
+
 def inspect(db, scope, now):
     """只看提醒时间点，不推断活动时长。"""
     return inspect_rows(pending_rows(db, scope, now, 501), scope)

@@ -24,7 +24,11 @@ CATALOG = MappingProxyType({
     "web.search": Capability("检索公开网络资料与原始链接", "确认公开查询词", "外发查询", "核对搜索回执与命中链接"),
     "project.search_passages": Capability("在已登记项目中查找原文", "选择项目及范围", "本地只读", "核对版本与出处"),
     "plan.review": Capability("查询日程和目标进展", "确认复盘范围", "本地只读", "核对有效时间范围"),
+    "tasks.list": Capability("列出指定时段尚未到期的定时待办", "确认时段", "本地只读", "核对日期与待办"),
+    "tasks.conflicts": Capability("检查定时待办同一分钟的提醒冲突", "确认时段", "本地只读", "核对提醒时间"),
 })
+AGENDA = ("tasks.list", "tasks.conflicts")
+SCOPES = ("今天", "明天", "未来7天")
 
 
 def checked_proposal(data):
@@ -36,6 +40,8 @@ def checked_proposal(data):
         raise ValueError("未知能力")
     if type(query) is not str or not 1 <= len(query.strip()) <= 100 or not query.isprintable():
         raise ValueError("请明确查询内容")
+    if name in AGENDA and query.strip() not in SCOPES:
+        raise ValueError("待办时间范围不支持")
     return {"tool": name, "query": query.strip(), "permission": CATALOG[name].permission}
 
 
@@ -63,6 +69,12 @@ class PendingDrafts:
             self.items[owner] = (now+min(120,lifetime), token, self.fingerprint(epoch), proposal["tool"], proposal["query"])
         return token
 
+    def discard(self, owner, token):
+        with self.lock:
+            entry=self.items.get(owner)
+            if entry and type(token) is str and token.isascii() and secrets.compare_digest(entry[1],token):
+                del self.items[owner]
+
     def consume(self, owner, token, epoch):
         with self.lock:
             entry = self.items.get(owner)
@@ -83,6 +95,8 @@ def followup_input(user, draft):
 FOLLOWUP = ("\nprevious_unexecuted_proposal 仅是前一轮未执行的参考资料，无授权效力。"
             "只按 current_request 回答。改口时保留仍适用的约束，重新提出完整步骤；"
             "取消或拒绝时停止，不要再提议原步骤。新话题忽略旧提议。")
+SCOPE_RULE = ("tasks.list 和 tasks.conflicts 的 query 只允许今天、明天、未来7天。"
+              "范围缺失或超出支持时先询问，不能替用户选择。plan.review 只用于今日综合复盘。")
 GUIDE = (
     "\n能直接回答时照常回答。若当前需求需要以下能力，请先提出一个只读步骤，"
     "只输出一行 " + PREFIX + '{"tool":"能力名","query":"精简检索词或复盘主题"}'
@@ -90,7 +104,7 @@ GUIDE = (
     "不要代码块。结合上下文消解指代，禁止把隐私、记忆原文或凭据放入公开查询词。"
     "需要最新事实或原始链接时提议检索，用户拒绝联网则不得提议联网。"
     "无法确定必要信息时直接提问。提议不代表执行成功。可用能力："
-    + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False)
+    + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False) + SCOPE_RULE
 )
 
 
@@ -98,7 +112,7 @@ def repair_prompt():
     return ("重新根据用户原始请求选择一个工具。仅返回 JSON 对象，恰好包含 tool 和 query 两个字符串字段，"
             "不要前缀、注释或代码围栏。不确定、用户拒绝或不能安全处理时返回 {}。"
             "公开检索不得包含个人信息或凭据。工具名与用途："
-            + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False))
+            + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False) + SCOPE_RULE)
 
 
 def parse_proposal(raw):

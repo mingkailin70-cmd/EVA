@@ -524,10 +524,35 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
             agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
-            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
+            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/discard","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
 
+            if self.path == "/api/chat/discard":
+                if self.headers.get("Origin")!="http://"+self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台操作。"},403)
+                if set(payload)!={"session","draftToken"}:
+                    raise ValueError()
+                DRAFTS.discard(session_key(payload["session"]),payload["draftToken"])
+                return self.output({"state":"closed"})
+            if self.path == "/api/chat/agenda":
+                if self.headers.get("Origin")!="http://"+self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台确认。"},403)
+                if set(payload)!={"session","draftToken","scope","tool"} or payload["tool"] not in chat_capabilities.AGENDA:
+                    raise ValueError()
+                owner=session_key(payload["session"])
+                try:
+                    with closing(connect()) as db:
+                        db.execute("PRAGMA query_only=ON")
+                        db.execute("BEGIN")
+                        draft=DRAFTS.consume(owner,payload["draftToken"],session_memory.epoch(db,owner))
+                        if draft!={"tool":payload["tool"],"query":payload["scope"]}:
+                            return self.output({"error":"提议已失效或时段不符，请重新查询。"},409)
+                        note=task_loop.agenda_preview(db,draft["query"],datetime.now(timezone.utc),
+                                                      conflicts=draft["tool"]=="tasks.conflicts")
+                    return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],note=note,writes=0))
+                except sqlite3.Error:
+                    return self.output({"error":"日程读取失败，请重新核对。"},503)
             if self.path == "/api/experiences":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:
                     return self.output({"error":"请从本机工作台操作。"},403)

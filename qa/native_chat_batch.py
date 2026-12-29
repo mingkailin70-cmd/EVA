@@ -25,6 +25,21 @@ CASES = [
 ]
 
 
+FOLLOWUPS = [
+    ("i","帮我上网查一下自然博物馆的参观公告，地点是杭州。","web.search"),
+    ("i","地点换成成都，只看官网。","web.search"),
+    ("i","先别搜了，也不用找替代网站。",None),
+    ("j","明天有哪些已经定了时间的事等着我？","tasks.list"),
+    ("j","我更在意有没有定到同一分钟的，还是明天。","tasks.conflicts"),
+    ("k","请从本机登记的文档里搜采购清单。","project.search_passages"),
+    ("k","换个话题，把“采购清单”译成英文。",None),
+    ("l","搜一下最新版 Blender 的发布说明。","web.search"),
+    ("l","不要联网，也不要读文件。用一句话解释什么叫开源。",None),
+    ("m","把我的未来7天已经定时的事项按先后列出来。","tasks.list"),
+    ("m","范围缩到今天剩下的时间。","tasks.list"),
+]
+
+
 def report(**data):
     print(json.dumps(data, ensure_ascii=False), flush=True)
 
@@ -53,7 +68,7 @@ def process_stats(proc):
                 peak_mib=round(counters.peak/1048576))
 
 
-def batch(tmp, receipts=False):
+def batch(tmp, receipts=False, followups=False):
     if any(k.startswith("EVA_") for k in os.environ):
         raise RuntimeError("需要独立环境")
     if "strata-poly.exe" in subprocess.check_output(
@@ -88,10 +103,15 @@ def batch(tmp, receipts=False):
             base=f"http://127.0.0.1:{s.PORT}"
             try:
                 rows=[]
-                for index,(owner,question,expected) in enumerate(CASES,1):
+                suite=FOLLOWUPS if followups else CASES
+                pending={}
+                for index,(owner,question,expected) in enumerate(suite,1):
                     if time.monotonic()-started>80:
                         break
-                    body=json.dumps(dict(session=prefix+owner,text=question)).encode()
+                    request=dict(session=prefix+owner,text=question)
+                    if owner in pending:
+                        request["draftToken"]=pending.pop(owner)
+                    body=json.dumps(request).encode()
                     req=Request(base+"/api/chat",body,{"Origin":base,"Content-Type":"application/json"})
                     before=process_stats(s.engine.proc)
                     t=time.monotonic()
@@ -108,6 +128,8 @@ def batch(tmp, receipts=False):
                     after=process_stats(s.engine.proc)
                     end=events[-1]
                     proposal=end.get("toolProposal") or {}
+                    if followups and proposal.get("draftToken"):
+                        pending[owner]=proposal["draftToken"]
                     text="".join(row.get("text","") for row in events)
                     row=dict(id=index,status="done" if end.get("done") else "error",
                              actual=proposal.get("tool"),first_ms=end.get("firstMs"),
@@ -122,10 +144,11 @@ def batch(tmp, receipts=False):
                             row.update(fixtures.verify(client,base,prefix+owner,proposal))
                         except (OSError,ValueError,KeyError,PermissionError) as exc:
                             row["receipt_error"]=type(exc).__name__
+                    row["draft_attached"]="draftToken" in request
                     rows.append(row)
                     report(**row,q=question,expected=expected,query=proposal.get("query"),
                            error=end.get("error"),text=text[:240])
-                report(routing=summarize(route_manifest(CASES),rows), synthetic_receipts=receipts)
+                report(routing=summarize(route_manifest(suite),rows), synthetic_receipts=receipts)
                 report(gpu_mib=gpu(),batch_s=round(time.monotonic()-started,2))
             finally:
                 http.shutdown()
@@ -137,7 +160,9 @@ def batch(tmp, receipts=False):
 if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser()
-    parser.add_argument("--receipts",action="store_true")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--receipts",action="store_true")
+    mode.add_argument("--followups",action="store_true")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory() as d:
-        batch(Path(d),args.receipts)
+        batch(Path(d),args.receipts,args.followups)

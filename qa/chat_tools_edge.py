@@ -16,6 +16,9 @@ class Scripted:
         return True
 
     def stream(self, *args, **kwargs):
+        if self.tool in ("tasks.list","tasks.conflicts"):
+            yield "@EVA:"+json.dumps(dict(tool=self.tool,query="明天"))
+            return
         if self.tool=="revise":
             body=json.loads(args[3])
             assert body=={"previous_unexecuted_proposal":{"tool":"web.search","query":"atlas"},
@@ -160,6 +163,18 @@ def check(root):
             assert review["state"]=="preview_only" and review["writes"]==0
             assert review["note"] and "目标进度" in review["note"]
             expect(box.locator("p").first).to_have_text(review["note"])
+            propose("tasks.list")
+            with page.expect_response("**/api/chat/discard"):
+                box.get_by_text("取消",exact=True).click()
+            assert "default" not in s.DRAFTS.items
+            for tool in ("tasks.list","tasks.conflicts"):
+                propose(tool)
+                with page.expect_response("**/api/chat/agenda") as pending:
+                    run.click()
+                result=pending.value.json()
+                assert result["scope"]=="明天" and result["tool"]==tool and not result["writes"]
+                expect(box.locator("p").first).to_have_text(result["note"])
+                assert "default" not in s.DRAFTS.items
             s.engine.tool="revoke"
             page.fill("#query","检查中途授权变化")
             with page.expect_response("**/api/chat") as response:
