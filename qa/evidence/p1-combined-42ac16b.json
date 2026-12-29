@@ -1,0 +1,554 @@
+{
+  "scope": "42ac16b native dialogue and proposal only",
+  "records": [
+    {
+      "ready_s": 10.9,
+      "model": "Qwen4-35B-A3B · IQ4_XS 32K",
+      "gpu_mib": "7236, 8151"
+    },
+    {
+      "id": 1,
+      "status": "done",
+      "actual": "web.search",
+      "first_ms": 3534,
+      "elapsed_ms": 3545,
+      "diagnostics": {},
+      "model_cpu_s": 13.984,
+      "model_rss_mib": 13117,
+      "model_peak_mib": 13210,
+      "draft_attached": false,
+      "q": "帮我上网查一下自然博物馆的参观公告，地点是杭州。",
+      "expected": "web.search",
+      "query": "杭州自然博物馆 参观公告 2026",
+      "error": null,
+      "text": "建议检索公开网络资料与原始链接。请核对范围，尚未执行。"
+    },
+    {
+      "id": 2,
+      "status": "done",
+      "actual": "web.search",
+      "first_ms": 2039,
+      "elapsed_ms": 2054,
+      "diagnostics": {},
+      "model_cpu_s": 12.344,
+      "model_rss_mib": 12887,
+      "model_peak_mib": 13210,
+      "draft_attached": true,
+      "q": "地点换成成都，只看官网。",
+      "expected": "web.search",
+      "query": "成都自然博物馆 官网 参观公告",
+      "error": null,
+      "text": "建议检索公开网络资料与原始链接。请核对范围，尚未执行。"
+    },
+    {
+      "id": 3,
+      "status": "done",
+      "actual": null,
+      "first_ms": 1612,
+      "elapsed_ms": 1998,
+      "diagnostics": {},
+      "model_cpu_s": 10.984,
+      "model_rss_mib": 12872,
+      "model_peak_mib": 13210,
+      "visible_tokens_per_wall_s": 8.01,
+      "draft_attached": true,
+      "q": "先别搜了，也不用找替代网站。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "好的，已取消检索。如果之后需要查其他信息，随时告诉我。"
+    },
+    {
+      "id": 4,
+      "status": "done",
+      "actual": "tasks.list",
+      "first_ms": 1919,
+      "elapsed_ms": 1927,
+      "diagnostics": {},
+      "model_cpu_s": 9.422,
+      "model_rss_mib": 12926,
+      "model_peak_mib": 13210,
+      "draft_attached": false,
+      "q": "明天有哪些已经定了时间的事等着我？",
+      "expected": "tasks.list",
+      "query": "明天",
+      "error": null,
+      "text": "建议列出指定时段尚未到期的定时待办。请核对范围，尚未执行。"
+    },
+    {
+      "id": 5,
+      "status": "done",
+      "actual": "tasks.conflicts",
+      "first_ms": 1486,
+      "elapsed_ms": 1512,
+      "diagnostics": {},
+      "model_cpu_s": 9.328,
+      "model_rss_mib": 12758,
+      "model_peak_mib": 13210,
+      "draft_attached": true,
+      "q": "我更在意有没有定到同一分钟的，还是明天。",
+      "expected": "tasks.conflicts",
+      "query": "明天",
+      "error": null,
+      "text": "建议检查定时待办同一分钟的提醒冲突。请核对范围，尚未执行。"
+    },
+    {
+      "id": 6,
+      "status": "done",
+      "actual": "project.search_passages",
+      "first_ms": 1919,
+      "elapsed_ms": 1940,
+      "diagnostics": {},
+      "model_cpu_s": 12.531,
+      "model_rss_mib": 12987,
+      "model_peak_mib": 13210,
+      "draft_attached": false,
+      "q": "请从本机登记的文档里搜采购清单。",
+      "expected": "project.search_passages",
+      "query": "采购清单",
+      "error": null,
+      "text": "建议在已登记项目中查找原文。请核对范围，尚未执行。"
+    },
+    {
+      "id": 7,
+      "status": "done",
+      "actual": null,
+      "first_ms": 1665,
+      "elapsed_ms": 2908,
+      "diagnostics": {},
+      "model_cpu_s": 17.625,
+      "model_rss_mib": 13006,
+      "model_peak_mib": 13210,
+      "visible_tokens_per_wall_s": 22.01,
+      "draft_attached": true,
+      "q": "换个话题，把“采购清单”译成英文。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "\"采购清单\" 常见英文译法：**purchase list**（日常/通用）；正式或商务场景可用 **procurement list**，若指正式采购文件也可说 **purchase order (PO)** 或 **shopping list**（购物清单，偏生活化）。\n\n最通用的是 purchase list。"
+    },
+    {
+      "id": 8,
+      "status": "done",
+      "actual": "web.search",
+      "first_ms": 1606,
+      "elapsed_ms": 1616,
+      "diagnostics": {},
+      "model_cpu_s": 10.266,
+      "model_rss_mib": 12916,
+      "model_peak_mib": 13210,
+      "draft_attached": false,
+      "q": "搜一下最新版 Blender 的发布说明。",
+      "expected": "web.search",
+      "query": "latest Blender release notes 2026",
+      "error": null,
+      "text": "建议检索公开网络资料与原始链接。请核对范围，尚未执行。"
+    },
+    {
+      "id": 9,
+      "status": "done",
+      "actual": null,
+      "first_ms": 1206,
+      "elapsed_ms": 1593,
+      "diagnostics": {},
+      "model_cpu_s": 10.469,
+      "model_rss_mib": 12828,
+      "model_peak_mib": 13210,
+      "visible_tokens_per_wall_s": 10.05,
+      "draft_attached": true,
+      "q": "不要联网，也不要读文件。用一句话解释什么叫开源。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "开源是指软件的源代码对公众开放，任何人都可以自由查看、修改和分发。"
+    },
+    {
+      "id": 10,
+      "status": "done",
+      "actual": "tasks.list",
+      "first_ms": 2637,
+      "elapsed_ms": 2645,
+      "diagnostics": {},
+      "model_cpu_s": 17.219,
+      "model_rss_mib": 13094,
+      "model_peak_mib": 13210,
+      "draft_attached": false,
+      "q": "把我的未来7天已经定时的事项按先后列出来。",
+      "expected": "tasks.list",
+      "query": "未来7天",
+      "error": null,
+      "text": "建议列出指定时段尚未到期的定时待办。请核对范围，尚未执行。"
+    },
+    {
+      "id": 11,
+      "status": "done",
+      "actual": "tasks.list",
+      "first_ms": 1369,
+      "elapsed_ms": 1397,
+      "diagnostics": {},
+      "model_cpu_s": 9.312,
+      "model_rss_mib": 12682,
+      "model_peak_mib": 13210,
+      "draft_attached": true,
+      "q": "范围缩到今天剩下的时间。",
+      "expected": "tasks.list",
+      "query": "今天",
+      "error": null,
+      "text": "建议列出指定时段尚未到期的定时待办。请核对范围，尚未执行。"
+    },
+    {
+      "routing": {
+        "all": {
+          "planned": 11,
+          "missing": 0,
+          "blocked": 0,
+          "attempted": 11,
+          "done": 11,
+          "error": 0,
+          "route_trials": 11,
+          "route_matches": 11,
+          "executed": 0,
+          "verified": 0,
+          "first_ms": {
+            "n": 11,
+            "p50": 1665,
+            "p95": 3534,
+            "max": 3534
+          },
+          "elapsed_ms": {
+            "n": 11,
+            "p50": 1940,
+            "p95": 3545,
+            "max": 3545
+          }
+        },
+        "by_group": {
+          "web.search": {
+            "planned": 3,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 3,
+            "done": 3,
+            "error": 0,
+            "route_trials": 3,
+            "route_matches": 3,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 3,
+              "p50": 2039,
+              "p95": 3534,
+              "max": 3534
+            },
+            "elapsed_ms": {
+              "n": 3,
+              "p50": 2054,
+              "p95": 3545,
+              "max": 3545
+            }
+          },
+          "direct": {
+            "planned": 3,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 3,
+            "done": 3,
+            "error": 0,
+            "route_trials": 3,
+            "route_matches": 3,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 3,
+              "p50": 1612,
+              "p95": 1665,
+              "max": 1665
+            },
+            "elapsed_ms": {
+              "n": 3,
+              "p50": 1998,
+              "p95": 2908,
+              "max": 2908
+            }
+          },
+          "tasks.list": {
+            "planned": 3,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 3,
+            "done": 3,
+            "error": 0,
+            "route_trials": 3,
+            "route_matches": 3,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 3,
+              "p50": 1919,
+              "p95": 2637,
+              "max": 2637
+            },
+            "elapsed_ms": {
+              "n": 3,
+              "p50": 1927,
+              "p95": 2645,
+              "max": 2645
+            }
+          },
+          "tasks.conflicts": {
+            "planned": 1,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 1,
+            "done": 1,
+            "error": 0,
+            "route_trials": 1,
+            "route_matches": 1,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 1,
+              "p50": 1486,
+              "p95": 1486,
+              "max": 1486
+            },
+            "elapsed_ms": {
+              "n": 1,
+              "p50": 1512,
+              "p95": 1512,
+              "max": 1512
+            }
+          },
+          "project.search_passages": {
+            "planned": 1,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 1,
+            "done": 1,
+            "error": 0,
+            "route_trials": 1,
+            "route_matches": 1,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 1,
+              "p50": 1919,
+              "p95": 1919,
+              "max": 1919
+            },
+            "elapsed_ms": {
+              "n": 1,
+              "p50": 1940,
+              "p95": 1940,
+              "max": 1940
+            }
+          }
+        }
+      },
+      "synthetic_receipts": false
+    },
+    {
+      "coverage": {
+        "all": {
+          "planned": 140,
+          "missing": 133,
+          "blocked": 0,
+          "attempted": 7,
+          "done": 7,
+          "error": 0,
+          "route_trials": 0,
+          "route_matches": 0,
+          "executed": 0,
+          "verified": 0,
+          "first_ms": {
+            "n": 7,
+            "p50": 1256,
+            "p95": 3379,
+            "max": 3379
+          },
+          "elapsed_ms": {
+            "n": 7,
+            "p50": 5121,
+            "p95": 10885,
+            "max": 10885
+          }
+        },
+        "by_group": {
+          "问答": {
+            "planned": 17,
+            "missing": 10,
+            "blocked": 0,
+            "attempted": 7,
+            "done": 7,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 7,
+              "p50": 1256,
+              "p95": 3379,
+              "max": 3379
+            },
+            "elapsed_ms": {
+              "n": 7,
+              "p50": 5121,
+              "p95": 10885,
+              "max": 10885
+            }
+          },
+          "多轮": {
+            "planned": 14,
+            "missing": 14,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          },
+          "记忆": {
+            "planned": 17,
+            "missing": 17,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          },
+          "主动": {
+            "planned": 18,
+            "missing": 18,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          },
+          "联网": {
+            "planned": 14,
+            "missing": 14,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          },
+          "文件": {
+            "planned": 14,
+            "missing": 14,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          },
+          "组合": {
+            "planned": 18,
+            "missing": 18,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          },
+          "恢复": {
+            "planned": 14,
+            "missing": 14,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          },
+          "陌生": {
+            "planned": 14,
+            "missing": 14,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          }
+        }
+      },
+      "failed_attempts": 0
+    },
+    {
+      "gpu_mib": "7063, 8151",
+      "batch_s": 75.19
+    }
+  ]
+}
