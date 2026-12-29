@@ -180,7 +180,7 @@ def snapshot_summary(folder, directory, revision):
                  "import json, sys; from pathlib import Path; from qa.dev_session import summary,plan; "
                  "result=summary(Path(sys.argv[1]),sys.argv[2]); "
                  "completed,matrix=plan(sys.argv[1],sys.argv[2]); "
-                 "result['batch']=dict(followup_turns=len(completed),selected=len(matrix.selected),"
+                 "result['batch']=dict(followup_turns=len(completed)-result.get('length_controls',{}).get('attempted',0),selected=len(matrix.selected),"
                  "done=len(matrix.done),remaining=len(matrix.selected)-len(matrix.done)); "
                  "Path(sys.argv[3]).write_text(json.dumps(result),encoding='utf8')",
                  str(directory),revision,str(report)],10,folder)

@@ -80,6 +80,33 @@ FOLLOWUPS = [
 ]
 
 
+# Independent development controls, excluded from the follow-up routing denominator.
+LIMIT_CASES = [
+    ("不超过20字，写一条通知，保留周四、北门和08:30三个信息，其他自拟。",20,("周四","北门","08:30")),
+    ("把这段话改成便签，保留所有数字和单位：面团先静置15分钟，再加入2克盐。限18字。",18,("15分钟","2克")),
+    ("请用16字以内回答，用一句话解释露水是怎样形成的。",16,()),
+]
+DEV_TURNS = FOLLOWUPS + [(f"cap{i}",q,None) for i,(q,_,_) in enumerate(LIMIT_CASES)]
+
+
+def length_summary(rows):
+    results=[]
+    for i,(_,cap,required) in enumerate(LIMIT_CASES,len(FOLLOWUPS)+1):
+        row=rows.get(i)
+        if not row or row["status"]!="done":
+            continue
+        text=row.get("text","")
+        check=row.get("length_check") or {}
+        valid=bool(text.strip() and not row.get("actual") and not row.get("diagnostics"))
+        within=0<len(text)<=cap
+        results.append(dict(id=i,chars=len(text),cap=cap,within=within,direct=valid,
+                            missing_terms=sum(term not in text for term in required),
+                            consistent=check.get("maxChars")==cap and check.get("chars")==len(text)
+                                and check.get("withinLimit") is within,
+                            revised=check.get("revised") is True,client_first_ms=row.get("client_first_ms")))
+    return dict(planned=len(LIMIT_CASES),attempted=len(results),checks=results,content_verified=0)
+
+
 def report(**data):
     print(json.dumps(data, ensure_ascii=False), flush=True)
 
@@ -154,7 +181,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     report(**matrix.summary(), gpu_mib=gpu(), batch_s=round(time.monotonic()-started,2))
                     return
                 rows=[]
-                suite=FOLLOWUPS if followups else CASES
+                suite=DEV_TURNS if followups else CASES
                 pending={}
                 reminder_turn=0
                 for index,(owner,question,expected) in enumerate(suite,1):
@@ -190,7 +217,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     row=dict(id=index,status="done" if end.get("done") else "error",
                              actual=proposal.get("tool"),first_ms=end.get("firstMs"),
                              elapsed_ms=round(1000*elapsed),diagnostics=end.get("proposalDiagnostics") or {})
-                    row.update(client_first_ms=first,metrics=metrics,chars=len(text),
+                    row.update(client_first_ms=first,metrics=metrics,chars=len(text),length_check=end.get("lengthCheck"),
                                effort=[e["reasoning"] for e in events if "reasoning" in e])
                     if "cpu_s" in metrics:
                         row.update(model_cpu_s=metrics["cpu_s"],model_rss_mib=metrics["rss_mib"],
@@ -215,7 +242,9 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     rows.append(row)
                     report(**row,q=question,expected=expected,query=proposal.get("query"),
                            error=end.get("error"),text=text)
-                report(routing=summarize(route_manifest(suite),rows), synthetic_receipts=receipts)
+                routing_cases=FOLLOWUPS if followups else CASES
+                report(routing=summarize(route_manifest(routing_cases),[r for r in rows if r["id"]<=len(routing_cases)]),
+                       synthetic_receipts=receipts)
                 if matrix is not None and time.monotonic()-started < 72:
                     matrix.run(client, base, started+80, engine.NAME, lambda: measure(s.engine,process_stats))
                     report(**matrix.summary())

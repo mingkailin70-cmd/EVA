@@ -63,3 +63,22 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(reminder_audit(2,day,p,True,0),"proposal_after_cancel")
         self.assertEqual(reminder_audit(2,day,{},True,1),"unexpected_write")
         self.assertIsNone(reminder_audit(2,day,{},True,0))
+
+    def test_length_controls_independent_from_model_receipt(self):
+        from qa.native_chat_batch import length_summary, LIMIT_CASES, FOLLOWUPS
+        from response_length import limit
+        for q,cap,_ in LIMIT_CASES:
+            self.assertEqual(limit(q),cap)
+        first=len(FOLLOWUPS)+1
+        rows={first:dict(status="done",text="private"*4,
+                         length_check=dict(withinLimit=True,chars=28,maxChars=20)),
+              first+1:dict(status="done",text="15分钟2克",actual="tasks.list")}
+        result=length_summary(rows)
+        self.assertEqual(result["attempted"],2)
+        a,b=result["checks"]
+        self.assertFalse(a["within"] or a["consistent"])
+        self.assertEqual(a["missing_terms"],3)
+        self.assertTrue(b["within"])
+        self.assertFalse(b["direct"])
+        self.assertEqual(result["content_verified"],0)
+        self.assertNotIn("private",json.dumps(result))

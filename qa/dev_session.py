@@ -7,7 +7,7 @@ from uuid import uuid4
 from qa.dialogue_matrix import Matrix
 from qa import window_metrics
 from qa.eva_metrics import route_manifest, summarize
-from qa.native_chat_batch import FOLLOWUPS
+from qa.native_chat_batch import FOLLOWUPS, DEV_TURNS, length_summary
 from qa.passage_checks import PassageChecks
 
 SCOPE = "synthetic-development"
@@ -47,7 +47,7 @@ def completed(suite, revision, paths):
 
 def plan(directory, revision):
     directory = Path(directory)
-    selected = completed(FOLLOWUPS,revision,directory.glob("*.jsonl"))
+    selected = completed(DEV_TURNS,revision,directory.glob("*.jsonl"))
     matrix = Matrix(directory/"dialogue.json")
     return selected,matrix
 
@@ -55,11 +55,12 @@ def plan(directory, revision):
 def summary(directory,revision):
     selected,matrix = plan(directory,revision)
     checks=PassageChecks(directory,revision).summary()
-    return dict(revision=revision, passage_checks=checks,
-                followup_stats=window_metrics.routing(selected.values()),
+    routes=[row for i,row in selected.items() if i<=len(FOLLOWUPS)]
+    return dict(revision=revision, passage_checks=checks,length_controls=length_summary(selected),
+                followup_stats=window_metrics.routing(routes),
                 dialogue_stats=window_metrics.dialogue(matrix),
-                complete_groups_only=summarize(route_manifest(FOLLOWUPS),selected.values()),
-                dialogue=matrix.summary(), finished=not checks["missing"] and len(selected)==len(FOLLOWUPS) and
+                complete_groups_only=summarize(route_manifest(FOLLOWUPS),routes),
+                dialogue=matrix.summary(), finished=not checks["missing"] and len(selected)==len(DEV_TURNS) and
                 len(matrix.done)==len(matrix.selected))
 
 
@@ -70,10 +71,10 @@ def run(directory,revision):
     directory = Path(directory)
     selected,matrix = plan(directory,revision)
     checks=PassageChecks(directory,revision)
-    if not checks.summary()["missing"] and len(selected)==len(FOLLOWUPS) and len(matrix.done)==len(matrix.selected):
+    if not checks.summary()["missing"] and len(selected)==len(DEV_TURNS) and len(matrix.done)==len(matrix.selected):
         return
     directory.mkdir(parents=True,exist_ok=True)
     with (directory/(uuid4().hex+".jsonl")).open("x",encoding="utf8") as log, \
          redirect_stdout(log), tempfile.TemporaryDirectory() as tmp:
         print(json.dumps(dict(revision=revision,scope=SCOPE)),flush=True)
-        batch(Path(tmp),followups=len(selected)<len(FOLLOWUPS),matrix=matrix,skip=frozenset(selected),passages=checks)
+        batch(Path(tmp),followups=len(selected)<len(DEV_TURNS),matrix=matrix,skip=frozenset(selected),passages=checks)
