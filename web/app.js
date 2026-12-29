@@ -904,11 +904,17 @@ let moveTabs
 try{moveTabs=new BroadcastChannel('eva-plan-move')}catch{} // 不支持时仍由服务端复核。
 if(moveTabs)moveTabs.onmessage=({data})=>{
   if(data?.owner!==session)return
+  // 下周复习和改期共用同一会话的预览名额，已提交的操作不受影响。
+  if(weekToken){
+    weekToken=null
+    el('week-confirm').hidden=true
+    el('week-status').textContent='另一标签页已申请新的排期预览，请重新预览。'
+  }
   const panel=document.querySelector('.move-preview[data-reschedule]')
   if(!panel)return
   moveTicket=null
   panel.remove()
-  goalStatus.textContent='另一标签页已申请新的改期预览，请重新预览。'
+  goalStatus.textContent='另一标签页已申请新的排期预览，请重新预览。'
 }
 // 离开工作台或废弃预览时，尽力撤销未提交票据，不改时间。
 function cancelMove(ticket){

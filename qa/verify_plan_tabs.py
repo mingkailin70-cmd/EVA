@@ -17,6 +17,7 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
     def state(db):return {n:[tuple(r) for r in db.execute('SELECT * FROM '+n+' ORDER BY rowid')] for n in tables}
     with closing(s.connect()) as db,db:
         db.execute("INSERT INTO memory_access(session) VALUES('default')")
+        db.execute("INSERT INTO entries(kind,content) VALUES('memory','我的学习目标是英语')")
         for gid in (1,2):
             db.execute("INSERT INTO goals(id,title,total) VALUES(?,'SYNTHETIC_GOAL',1)",(gid,))
             eid=db.execute("INSERT INTO entries(kind,content,due,done) VALUES('task',?,?,0)",('SYNTHETIC_TASK',due.astimezone(life.UTC).isoformat())).lastrowid
@@ -58,6 +59,19 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
         # 重新申请必须产生不同的票据，并可正常撤销。
         z,pz=preview(a)
         assert z not in (x,y) and z in weekly_review._pending
+        # 复习与改期共用同会话的预览名额，跨类型也应同步失效。
+        b.locator("#week-panel summary").click()
+        with b.expect_response(lambda r:r.url.endswith("/api/goals") and r.request.post_data_json["action"]=="review_week") as ev:
+            b.locator("#week-preview").click()
+        assert ev.value.status==200,ev.value.text()
+        week=ev.value.json()["token"]
+        assert z not in weekly_review._pending and week in weekly_review._pending
+        expect(b.locator("#week-confirm")).to_be_visible()
+        expect(pz).to_have_count(0,timeout=2000)
+        z,pz=preview(a)
+        assert week not in weekly_review._pending and z in weekly_review._pending
+        expect(b.locator("#week-confirm")).to_be_hidden(timeout=2000)
+        print("move -> week -> move: superseded confirmations hidden")
         with a.expect_response(lambda r:r.url.endswith('/api/goals') and r.request.post_data_json['action']=='cancel_move') as ev:
             pz.get_by_role('button',name='关闭预览').click()
         assert ev.value.json()['cancelled'] is True

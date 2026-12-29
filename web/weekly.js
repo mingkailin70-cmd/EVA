@@ -32,6 +32,7 @@ async function weekly(confirm){
   try{
     const data=await req('/api/goals',confirm?{action:'confirm_week',token,session:owner}:
       {action:'review_week',slots:weekFields.map(read=>read()),session:owner})
+    if(!confirm)moveTabs?.postMessage({owner})
     if(revision!==weekRevision||owner!==session)return
     if(confirm){
       status.textContent='已添加三条复习待办。'
