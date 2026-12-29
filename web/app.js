@@ -641,6 +641,62 @@ function showToolCard(p,owner,turn){
         const d=r.observations.find(o=>o.tool===p.tool).data
         msg.textContent=d.items.length?'以下仅为匹配片段，可能截断、分散或存在冲突，请核对原件。':'无完整匹配。'
         for(const item of d.items)lifeNode(box,'p',item.file+' · '+item.ref+' · '+item.quote)
+        ticket=null // one-shot read already consumed
+        if(d.items.length&&!d.conflicts?.length&&!d.conflictsTruncated){
+          const items=d.items.slice(0,6)
+          const label=lifeNode(box,'label','')
+          const check=lifeNode(label,'input','')
+          check.type='checkbox'
+          label.append('用前 '+items.length+' 条片段追问一次（需再次确认，仅本机，不保存）')
+          askFromCard=text=>{
+            if(!current()||!check.checked)return false
+            askFromCard=null
+            check.disabled=true
+            el('query').value=''
+            lifeNode(box,'p','追问 · '+text)
+            const status=lifeNode(box,'p','正在核对项目与可用范围…')
+            const followup={question:text,refs:items.map(item=>item.ref)}
+            call({action:'prepare_kb_followup',question:approvedQuery,followup}).then(r=>{
+              ticket=r.requestId
+              if(!current()){release();return}
+              if(!ticket||r.state!=='await_consent')throw Error(r.note||'未获得本次读取范围。')
+              status.textContent=r.note
+              const confirm=lifeNode(box,'button','确认重新读取并回答')
+              confirm.type='button'
+              confirm.onclick=async()=>{
+                if(!current()||!ticket||confirm.disabled)return
+                confirm.disabled=true
+                status.textContent='正在本机核对原文并回答…'
+                try{
+                  const result=await call({action:'confirm',requestId:ticket})
+                  if(!current())return
+                  const reply=result.reply
+                  if(result.completion!=='project_passage_answer'||result.writes!==0||
+                     result.state!=='read_only'||!reply?.text||!Array.isArray(reply.sources))
+                    throw Error('未获得有效回执。')
+                  if(reply.state==='insufficient'){status.textContent=reply.text;return}
+                  if(reply.state!=='cited'||!reply.sources.length||reply.sources.some(src=>{
+                    const item=items[src.number-1]
+                    return !item||item.ref!==src.ref||item.file!==src.file||!src.quote||!item.quote.startsWith(src.quote)
+                  }))throw Error('出处与原片段不一致。')
+                  status.textContent='本机模型解读，请对照原文 · '+reply.text
+                  for(const src of reply.sources)lifeNode(box,'p','['+src.number+'] '+src.file+' · '+src.quote)
+                }catch(e){
+                  if(current())status.textContent='追问未完成。'+e.message
+                }finally{
+                  release()
+                  confirm.remove()
+                  if(current())el('chat').scrollTop=el('chat').scrollHeight
+                }
+              }
+              el('chat').scrollTop=el('chat').scrollHeight
+            }).catch(e=>{
+              release()
+              if(current())status.textContent='未完成范围核对。'+e.message
+            })
+            return true
+          }
+        }
       }else{
         if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0||((agenda||week)&&r.scope!==p.query))throw Error('未核实本次只读结果。')
         if(week)openWeekSettings()

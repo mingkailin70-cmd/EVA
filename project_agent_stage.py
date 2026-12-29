@@ -55,7 +55,7 @@ class KnowledgeStage:
             return deepcopy(self._display)
 
 
-def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export=None):
+def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export=None, infer=None):
     """Reuse one-shot GoalHost consent, first-byte guard and file cleanup.
 
     dispatch(stage) is the trusted unified planner/dispatcher adapter. Register
@@ -73,6 +73,13 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
             stage = KnowledgeStage(host.grant(owner, request_id), owner, question, scope)
             dispatch(stage)
             review = stage.host_review()
+            followup=getattr(stage._binding,"followup",())
+            if followup:
+                if infer is None or export is not None:raise Denied()
+                from project_followup import answer
+                reply=answer(followup,review,infer,stage.guard)
+                return dict(state="read_only",completion="project_passage_answer",
+                            writes=0,observations=[],reply=reply),200
             nonlocal attached
             offer={}
             eligible = (review["method"] != "word_pair" and not review.get("conflicts") and not review.get("conflictsTruncated")

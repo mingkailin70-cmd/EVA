@@ -781,7 +781,8 @@ class Handler(BaseHTTPRequestHandler):
                     is_project=action=="prepare_project" and set(payload)=={"session","action"}
                     is_report=action=="prepare_report" and set(payload)=={"session","action"}
                     kb_keys={"session","action","question"}
-                    is_kb=action=="prepare_kb" and set(payload) in (kb_keys,kb_keys|{"sourceSelection"})
+                    asking=action=="prepare_kb_followup" and set(payload)==kb_keys|{"followup"} and type(payload["followup"]) is dict
+                    is_kb=asking or (action=="prepare_kb" and set(payload) in (kb_keys,kb_keys|{"sourceSelection"}))
                     base_keys={"session","action","question","scope"}
                     use_experience=set(payload)==base_keys|{"useExperience"} and payload.get("useExperience") is True
                     review_keys=set(payload)==base_keys or use_experience
@@ -809,7 +810,7 @@ class Handler(BaseHTTPRequestHandler):
                             if project is None:raise Denied()
                             GOAL_HOST.bind_project(owner,project)
                         try:
-                            if is_kb:return self.output(GOAL_HOST.prepare(owner,goal=pp.KB_GOAL,question=question,scope=pp.SCOPE,source_selection=payload.get("sourceSelection")))
+                            if is_kb:return self.output(GOAL_HOST.prepare(owner,goal=pp.KB_GOAL,question=question,scope=pp.SCOPE,source_selection=payload.get("sourceSelection"),followup=payload.get("followup")))
                             if is_report:return self.output(GOAL_HOST.prepare(owner,goal=pp.REPORT_GOAL,question=pp.REPORT_QUESTION,scope="未来7天"))
                             return self.output(GOAL_HOST.prepare(owner,goal=pp.PERSONAL_REVIEW_GOAL if is_personal else pp.REVIEW_GOAL,question=question,scope=scope,use_experience=use_experience) if is_review else GOAL_HOST.prepare(owner))
                         except Denied:
@@ -831,6 +832,14 @@ class Handler(BaseHTTPRequestHandler):
                         kb=binding.goal==pp.KB_GOAL and getattr(binding.project,"managed",False)
                     if kb:
                         try:
+                            if binding.followup:
+                                def infer_passages(prompt,raw):
+                                    return model_port().complete_idle(GENERATION,ModelInput("off",prompt,(),raw,512))
+                                try:
+                                    return confirm_knowledge(GOAL_HOST,owner,rid,BUDGET_SECONDS,run_readonly,
+                                                             self.output_goal,infer=infer_passages)
+                                except (Busy,TimeoutError,RuntimeError):
+                                    return self.output({"error":"本机模型忙或追问未完成，请重新核对范围。"},503)
                             return confirm_knowledge(GOAL_HOST,owner,rid,BUDGET_SECONDS,run_readonly,self.output_goal,
                                                      export=EXCERPTS.reserve(owner) if EXCERPTS else None)
                         except PermissionError as exc:

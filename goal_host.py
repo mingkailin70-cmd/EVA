@@ -109,12 +109,17 @@ class GoalHost:
             raise Denied()
         return r,rev
 
-    def prepare(self,owner,*,goal=pp.GOAL,question=pp.QUESTION,scope=pp.SCOPE,use_experience=False,source_selection=None):
+    def prepare(self,owner,*,goal=pp.GOAL,question=pp.QUESTION,scope=pp.SCOPE,use_experience=False,source_selection=None,followup=None):
         personal=goal==pp.PERSONAL_REVIEW_GOAL
         kb=goal==pp.KB_GOAL
         review=goal in pp.REVIEW_GOALS
         report=goal==pp.REPORT_GOAL
         if source_selection is not None and not kb:raise Denied()
+        extra=()
+        if followup is not None:
+            if not kb or source_selection is not None or not self.fence_connect:raise Denied()
+            from project_followup import bind
+            extra=bind(followup)
         if report and (question!=pp.REPORT_QUESTION or scope!="未来7天" or use_experience):raise Denied()
         if type(use_experience) is not bool or (use_experience and not review):raise Denied()
         if review:
@@ -145,7 +150,7 @@ class GoalHost:
             if kb and coords and (len(selected)!=2 or any(not name.lower().endswith(".docx") for _,name,_ in selected)):
                 raise Denied()
             rid=secrets.token_urlsafe(24)
-            bound=replace(b,goal=goal,question=question,scope=scope,use_experience=use_experience,source_scope=selected)
+            bound=replace(b,goal=goal,question=question,scope=scope,use_experience=use_experience,source_scope=selected,followup=extra)
             version=self.version(owner,review,personal,use_experience)
             if version is None:raise Denied()
             scope_version=version[-1] if use_experience else None
@@ -158,6 +163,8 @@ class GoalHost:
                   else pp.QUESTION+" 仅本次，范围："+pp.SCOPE+" "+b.project.name)
             if kb:note=("关键词「"+question+"」；仅本次只读检索已登记项目 "+b.project.name+
                 " 的有界本地索引原文（含明确获准工作表的字面单元格）。非联网、非语义/向量检索、不修改文件。")
+            if extra:
+                note+=f" 重新核对前{len(extra[1])}条片段，仅将每条前600字符和本次追问交给本机模型，不带聊天或记忆，不保存。"
             if kb and coords:
                 table,row,label,value=coords
                 note=f"只读对照两份 Word 的 XML 表 {table} 行 {row}，科目格 {label} 和金额格 {value}。仅展示这四格，不生成副本。"

@@ -24,6 +24,7 @@ class Binding:
     scope: str=SCOPE
     use_experience: bool=False
     source_scope: tuple=()
+    followup: tuple=()
     def check(self):
         p=self.project
         if (p.closed or p.files is None or p.generation!=self.generation or p.ticket is not self.ticket

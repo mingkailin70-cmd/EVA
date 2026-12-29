@@ -50,6 +50,10 @@ class Scripted:
         if kwargs.get("max_tokens")==512:
             assert not args[2]
             data=json.loads(args[3])
+            if "passages" in data:
+                assert data=={"question":"资料里的编号是多少？","passages":[{"number":1,"quote":"atlas catalogue 983"}]},data
+                yield '{"answer":"片段给出的编号为983。","sources":[1]}'
+                return
             assert data=={"titles":[{"number":1,"title":"Atlas handbook"}],"question":"哪个条目看起来像手册？"}
             yield "第 1 条的标题包含 handbook。"
             return
@@ -172,6 +176,19 @@ def check(root):
             expect(run).to_have_text("同意本次读取")
             run.click()
             expect(box).to_contain_text("atlas catalogue 983")
+            box.locator("input[type=checkbox]").check()
+            page.fill("#query","资料里的编号是多少？")
+            page.click("#send")
+            confirm=box.get_by_text("确认重新读取并回答",exact=True)
+            expect(confirm).to_be_visible()
+            expect(box).not_to_contain_text("片段给出的编号为983")
+            with page.expect_response("**/api/agent/project-preview") as result:
+                confirm.click()
+            assert result.value.json()["completion"]=="project_passage_answer",result.value.text()
+            expect(box).to_contain_text("片段给出的编号为983")
+            expect(box).to_contain_text("[1] demo.txt")
+            with closing(s.connect()) as db:
+                assert not db.execute("select 1 from messages where content like '%编号%' or content like '%catalogue%'").fetchone()
             propose("plan.review")
             with page.expect_response("**/api/chat/agenda") as pending:
                 run.click()
