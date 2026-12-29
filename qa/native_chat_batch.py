@@ -54,9 +54,10 @@ def reminder_audit(turn, day, proposal, attached, writes):
     return None
 
 
-def entry_count(server):
+def entry_snapshot(server):
+    # Compare temporary rows in memory. Never emit contents to the QA log.
     with closing(server.connect()) as db:
-        return db.execute("SELECT count(*) FROM entries").fetchone()[0]
+        return tuple(tuple(row) for row in db.execute("SELECT * FROM entries ORDER BY id"))
 
 
 FOLLOWUPS = [
@@ -163,7 +164,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                         break
                     if owner=="reminder" and reminder_turn==0:
                         reminder_day=datetime.now(BJ).date()
-                        initial_entries=entry_count(s)
+                        initial_entries=entry_snapshot(s)
                     request=dict(session=prefix+owner,text=question)
                     if owner in pending:
                         request["draftToken"]=pending.pop(owner)
@@ -203,9 +204,11 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                             row["receipt_error"]=type(exc).__name__
                     row["draft_attached"]="draftToken" in request
                     if owner=="reminder":
-                        row["entry_delta"]=entry_count(s)-initial_entries
+                        current_entries=entry_snapshot(s)
+                        row["entry_delta"]=len(current_entries)-len(initial_entries)
+                        row["entries_changed"]=current_entries!=initial_entries
                         row["reference_day"]=reminder_day.isoformat()
-                        issue=reminder_audit(reminder_turn,reminder_day,proposal,row["draft_attached"],row["entry_delta"])
+                        issue=reminder_audit(reminder_turn,reminder_day,proposal,row["draft_attached"],row["entries_changed"])
                         reminder_turn+=1
                         if issue:
                             row["diagnostics"].setdefault("failure",issue)
