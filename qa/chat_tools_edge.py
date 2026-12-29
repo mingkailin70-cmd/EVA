@@ -267,7 +267,9 @@ def check(root):
                 box.get_by_text("取消",exact=True).click()
             with closing(s.connect()) as db:
                 assert db.execute("select count(*) from entries").fetchone()[0]==1
-            cancelled=send_reminder("添加提醒：后天10:00，合成取消")
+            cancelled=send_reminder("我最近比较忙，请创建提醒。标题为「合成取消」，时间：后天十点。")
+            assert cancelled["reminder"]["title"]=="合成取消"
+            assert cancelled["reminder"]["when"].endswith("10:00:00")
             page.fill("#query","取消当前提议")
             with page.expect_response("**/api/chat") as cancelled_reply:
                 page.click("#send")

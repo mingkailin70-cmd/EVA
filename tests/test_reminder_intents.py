@@ -71,3 +71,21 @@ class Intents(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 0)
             self.assertIsNone(server.DRAFTS.consume(owner, first["draftToken"], epoch))
             self.assertEqual(server.DRAFTS.consume(owner, second["draftToken"], epoch)["query"], second["query"])
+
+    def test_named_fields_in_any_order(self):
+        from itertools import permutations
+        for order in permutations(("请创建一个提醒","时间：后天早上七点半","标题为“带水壶”")):
+            due,title=parse("；".join(order),self.now)
+            self.assertEqual((due.strftime("%d %H:%M"),title),("16 07:30","带水壶"))
+        due,title=parse("我最近事情多，帮我添加提醒吧。半小时后，内容写成「收衣服」。",self.now)
+        self.assertEqual((due.strftime("%H:%M"),title),("17:35","收衣服"))
+
+    def test_incomplete_or_ambiguous_fields(self):
+        for text in ("设置提醒，明天九点，标题为甲，内容为乙",
+                     "设置提醒，明天九点，后天九点，事项为读书",
+                     "我不需要，设置提醒，明天九点，内容为收件",
+                     "翻译，设置提醒，明天九点，标题为收件",
+                     "设置提醒，明天九点，标题为「收件",
+                     "设置提醒，明天九点，标题为读书，算了",
+                     "我每天锻炼，添加提醒，半小时后，事项为出门"):
+            self.assertIsNone(parse(text,self.now),text)

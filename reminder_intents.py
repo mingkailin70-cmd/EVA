@@ -15,6 +15,50 @@ REQUEST = re.compile(POLITE + r"(?:提醒我|(?:设|设置|添加|创建)(?:一?
 AFTER_TIME = re.compile(r"\s*[,，]?\s*" + POLITE + r"提醒我\s*[,，:：]?\s*")
 
 
+_FIELD = re.compile(r"(标题|内容|事项|备注|主题|时间|日期时间)\s*(?:[:：]|为|是|写成|设为|定在|填入|写为)\s*(.+)")
+_SEPARATOR = re.compile(r"[，,。；;！!\n]+")
+_CONTEXT_RISK = re.compile(r"不|别|勿|禁止|如果|假如|假设|要是|取消|示例|例如|翻译|改写|解释|引用|模拟|测试|提醒|每天|每周|[？?：:]")
+_QUOTES = {"「":"」", "“":"”", '"':'"', "『":"』"}
+
+
+def field_command(text):
+    """明确创建请求、独立时间和命名事项各一项，顺序不限。"""
+    fields=[part.strip() for part in _SEPARATOR.split(text) if part.strip()]
+    if not 3<=len(fields)<=4 or any(c in text for c in "?？"):
+        return None
+    when=title=None
+    requested=False
+    for index,part in enumerate(fields):
+        if REQUEST.fullmatch(part.removesuffix("吧")):
+            if requested:
+                return None
+            requested=True
+            continue
+        label=_FIELD.fullmatch(part)
+        value=label[2].strip() if label else part
+        if label and label[1] not in ("时间","日期时间"):
+            if title is not None:
+                return None
+            if value[:1] in _QUOTES and value.endswith(_QUOTES[value[0]]):
+                value=value[1:-1].strip()
+            if not value or any(c in value for c in '「」“”"『』') or "提醒我" in value:
+                return None
+            title=value
+            continue
+        match=RELATIVE.fullmatch(value) or CALENDAR.fullmatch(value)
+        if match:
+            if when is not None:
+                return None
+            when=match
+            continue
+        # A short introductory clause cannot supply dates, instructions or quoted material.
+        if (index or label or not part.startswith("我") or len(part)>32
+                or _CONTEXT_RISK.search(part) or any(c in part for c in '「」“”"『』')
+                or CALENDAR.search(part) or RELATIVE.search(part)):
+            return None
+    return (when,title) if requested and when and title else None
+
+
 def command(text):
     """只从句首解析请求和单个时间，剩余事项不做改写。"""
     request = REQUEST.match(text)
@@ -60,7 +104,8 @@ def number(text):
 def parse(text, now=None):
     text = text.strip()
     now = (now or datetime.now(BEIJING)).astimezone(BEIJING)
-    parts = command(text)
+    named=any(_FIELD.fullmatch(part.strip()) for part in _SEPARATOR.split(text))
+    parts = field_command(text) if named else command(text)
     if parts is None:
         return None
     m, title = parts
