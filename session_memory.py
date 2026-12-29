@@ -114,6 +114,28 @@ def expires(db, memories):
     ).fetchone()[0]
 
 
+def chat_snapshot(db, owner, memories, note, history, now):
+    """把本轮实际引用的有效期和授权版本固定在同一个读取事务内。"""
+    before = epoch(db, owner)
+    deadlines = [expires(db, memories)]
+    if note:
+        deadlines.append(before[2])
+    if history:
+        row = db.execute("SELECT expires FROM context_expiry WHERE session=?", (owner,)).fetchone()
+        if row:
+            deadlines.append(row[0])
+    end = min((v for v in deadlines if v), default=None)
+    guarded = bool(note or memories or (history and (before[1] or end)))
+    return before, end, guarded
+
+
+def chat_valid(db, owner, snapshot, now):
+    before, end, guarded = snapshot
+    if not guarded:
+        return True
+    return (not end or now.isoformat() < end) and epoch(db, owner) == before
+
+
 def protect(db, owner, before, end, now):
     if epoch(db, owner) != before or (end and end <= now.isoformat()):
         reset(db, owner)

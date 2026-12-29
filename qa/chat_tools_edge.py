@@ -16,6 +16,15 @@ class Scripted:
         return True
 
     def stream(self, *args, **kwargs):
+        if self.tool=="revoke":
+            import server as s
+            yield "撤销前的片段"
+            with closing(s.connect()) as db,db:
+                db.execute("delete from memory_access where session='default'")
+                db.execute("insert into memory_access values('default')")
+            yield "不可展示的后续片段"
+            self.drained=True
+            return
         if kwargs.get("max_tokens")==512:
             assert not args[2]
             data=json.loads(args[3])
@@ -59,7 +68,7 @@ def check(root):
         threading.Thread(target=http.serve_forever,daemon=True).start()
         browser = pw.chromium.launch(channel="msedge",chromium_sandbox=True)
         try:
-            page=browser.new_page()
+            page=browser.new_context().new_page()
             page.set_default_timeout(6500)
             errors=[]
             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -80,6 +89,20 @@ def check(root):
             with page.expect_response("**/api/agent/research-desk"):
                 page.evaluate("window.dispatchEvent(new StorageEvent('storage',{key:'eva.accessChanged'}))")
             expect(box).to_have_count(0)
+            assert not calls
+            other=page.context.new_page()
+            other.goto(page.url)
+            propose("web.search")
+            run.click()
+            expect(run).to_have_text("确认搜索")
+            other.evaluate("localStorage.setItem('eva.chatTurn.other','independent')")
+            expect(run).to_have_text("确认搜索")
+            with page.expect_response("**/api/agent/research-desk"):
+                other.fill("#query","换个方向")
+                other.click("#send")
+            expect(box).to_have_count(0)
+            expect(other.locator("#query")).to_have_value("")
+            other.close()
             assert not calls
             propose("web.search")
             run.click()
@@ -112,11 +135,23 @@ def check(root):
             assert review["state"]=="preview_only" and review["writes"]==0
             assert review["note"] and "目标进度" in review["note"]
             expect(box.locator("p").first).to_have_text(review["note"])
+            s.engine.tool="revoke"
+            page.fill("#query","检查中途授权变化")
+            with page.expect_response("**/api/chat") as response:
+                page.click("#send")
+            events=[json.loads(line) for line in response.value.text().splitlines()]
+            assert events[-1]["discard"] and s.engine.drained
+            assert any(e.get("text")=="撤销前的片段" for e in events)
+            assert not any("不可展示" in str(e) for e in events)
+            expect(page.locator("#chat")).not_to_contain_text("撤销前的片段")
+            expect(page.locator("#query")).to_have_value("检查中途授权变化")
+            expect(box).to_have_count(0)
             assert not errors and len(calls)==1
             with closing(s.connect()) as db:
+                assert not db.execute("select 1 from messages where content like '%授权变化%' or content like '%片段%'").fetchone()
                 assert [tuple(r) for r in db.execute("select content,done from entries")]==[("synthetic review",0)]
             assert file.read_text(encoding="utf8")=="atlas catalogue 983"
-            print("PASS: scope invalidation, search receipt, project source, plan, original data")
+            print("PASS: scope invalidation, cross-tab turn, search receipt, project source, plan, midstream ACL change, original data")
         finally:
             browser.close()
             http.shutdown()

@@ -303,7 +303,7 @@ def project_recovery_note(reason):
 class Handler(BaseHTTPRequestHandler):
     server_version = "EVA-local"
 
-    def memory_checked_bytes(self,owner,raw,proof):
+    def memory_checked_bytes(self,owner,raw,proof,*,chat=False):
         # A short, nonwaiting SQLite reservation guards the first private byte.
         # It writes no rows, never holds a DB lock over model or remaining socket I/O.
         with GOAL_HOST.lock:
@@ -312,7 +312,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 try:db.execute("BEGIN IMMEDIATE")
                 except sqlite3.OperationalError:return False
-                if not wl.delivery_valid(db,owner,proof):return False
+                if chat:
+                    if not session_memory.chat_valid(db,owner,proof,datetime.now(timezone.utc)):return False
+                elif not wl.delivery_valid(db,owner,proof):return False
                 sock=self.connection;timeout=sock.gettimeout()
                 try:
                     sock.setblocking(False)
@@ -1329,7 +1331,7 @@ class Handler(BaseHTTPRequestHandler):
                 note=session_memory.working(db,session,now)
                 current["messages"]=session_memory.history(db,session,now)
                 memories=life.recall(db,session,user)
-                snapshot[:]=[session_memory.epoch(db,session),session_memory.expires(db,memories)]
+                snapshot[:]=session_memory.chat_snapshot(db,session,memories,note,current["messages"],now)
                 used[:]=memories
             profile = "你是 EVA，本地个人助手。用自然中文，先说结论，给出可操作建议。默认用三条以内、120字内说明；用户要求细节才展开。未调用外部资料，不声称已联网或完成现实操作。普通回答不写入长期记忆；不要说“已记住”“已保存偏好”或暗示以后一定会记得。"
             if note:
@@ -1367,17 +1369,38 @@ class Handler(BaseHTTPRequestHandler):
                 return "".join(port.stream(stop,lambda: request))
             return chat_capabilities.route_stream(port.stream(stop, load_input), proposal, retry, diagnostics)
 
+        withheld=False
+        def deliver(event):
+            if not snapshot[2]:
+                send(event)
+                return True
+            raw=(json.dumps(event,ensure_ascii=False)+"\n").encode()
+            try:
+                return self.memory_checked_bytes(session,raw,snapshot,chat=True)
+            except sqlite3.Error:
+                return False
+
         def emit(piece):
-            nonlocal first_ms
+            nonlocal first_ms,withheld
+            if withheld:
+                return
             if first_ms is None:
                 first_ms = round((time.monotonic() - started) * 1000)
-            send({"text": piece})
+            # 失效后仍排空生成器，避免影响下一轮的单模型协议。
+            withheld=not deliver({"text": piece})
 
         def persist(answer):
+            nonlocal withheld
+            if withheld:
+                return
             with closing(connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                if not session_memory.chat_valid(db,session,snapshot,datetime.now(timezone.utc)):
+                    withheld=True
+                    return
                 db.executemany("INSERT INTO messages(role,content,session) VALUES (?,?,?)",
                                [("user", user, session), ("assistant", answer, session)])
-                session_memory.protect(db,session,*snapshot,datetime.now(timezone.utc))
+                session_memory.protect(db,session,*snapshot[:2],datetime.now(timezone.utc))
 
         try:
             try:
@@ -1391,13 +1414,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error": "等待人数已满，请稍后再试。"}, 429)
             if status == "cancelled":
                 return send({"cancelled": True})
+            if withheld:
+                return send({"discard":True,"error":"上下文已变化或无法核对授权，本轮未保存。"})
             suggestion=None
             try:
                 suggestion=SUGGEST.automatic(session,user)
             except sqlite3.Error:
                 logging.warning("Memory suggestion skipped")
-            send({"done": True, "toolProposal":proposal or None, "proposalDiagnostics":diagnostics, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
-                  "durationMs": round((time.monotonic() - started) * 1000)})
+            if not deliver({"done": True, "toolProposal":proposal or None, "proposalDiagnostics":diagnostics, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
+                  "durationMs": round((time.monotonic() - started) * 1000)}):
+                send({"discard":True,"error":"授权状态已变化，已隐藏本轮结果，请刷新核对记录。"})
         except OSError:
             # 最后一包断开时 SQLite 可能已提交，不自动重发。
             return

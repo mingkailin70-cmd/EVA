@@ -1,0 +1,321 @@
+{
+  "scope": "临时库、原生单 Qwen。网络为合成传输，未发公网；不评定回答质量。",
+  "records": [
+    {
+      "ready_s": 11.57,
+      "model": "Qwen4-35B-A3B · IQ4_XS 32K",
+      "gpu_mib": "7175, 8151"
+    },
+    {
+      "id": 1,
+      "status": "done",
+      "actual": null,
+      "first_ms": 2540,
+      "elapsed_ms": 3367,
+      "diagnostics": {},
+      "model_cpu_s": 13.562,
+      "model_rss_mib": 13119,
+      "model_peak_mib": 13199,
+      "visible_tokens_per_wall_s": 9.5,
+      "q": "风筝为什么飞得起来？用一句话说。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "风从下方吹过倾斜的 kite 面，产生上下压力差（升力大于重力），加上线的拉力平衡，风筝就飞起来了。"
+    },
+    {
+      "id": 2,
+      "status": "done",
+      "actual": "web.search",
+      "first_ms": 1188,
+      "elapsed_ms": 1223,
+      "diagnostics": {},
+      "model_cpu_s": 5.578,
+      "model_rss_mib": 11843,
+      "model_peak_mib": 13199,
+      "executed": true,
+      "verified": true,
+      "evidence": "合成传输与搜索回执",
+      "q": "帮我在线找一份刚才这个主题的科普原文，给出链接。",
+      "expected": "web.search",
+      "query": "风筝为什么能飞起来 升力原理 科普",
+      "error": null,
+      "text": "建议检索公开网络资料与原始链接。请核对范围，尚未执行。"
+    },
+    {
+      "id": 3,
+      "status": "done",
+      "actual": "project.search_passages",
+      "first_ms": 1890,
+      "elapsed_ms": 1896,
+      "diagnostics": {},
+      "model_cpu_s": 7.953,
+      "model_rss_mib": 12946,
+      "model_peak_mib": 13199,
+      "executed": true,
+      "verified": true,
+      "evidence": "临时文件原文和SHA256",
+      "q": "从我已经登记的项目资料中查找验收标准的原文。",
+      "expected": "project.search_passages",
+      "query": "验收标准",
+      "error": null,
+      "text": "建议在已登记项目中查找原文。请核对范围，尚未执行。"
+    },
+    {
+      "id": 4,
+      "status": "done",
+      "actual": "plan.review",
+      "first_ms": 1520,
+      "elapsed_ms": 1527,
+      "diagnostics": {},
+      "model_cpu_s": 9.844,
+      "model_rss_mib": 12928,
+      "model_peak_mib": 13199,
+      "executed": true,
+      "verified": true,
+      "evidence": "合成日程只读复盘",
+      "q": "请读取我的日程和目标进度，复盘今天。",
+      "expected": "plan.review",
+      "query": "2026-12-29 日程与目标进度复盘",
+      "error": null,
+      "text": "建议查询日程和目标进展。请核对范围，尚未执行。"
+    },
+    {
+      "id": 5,
+      "status": "done",
+      "actual": null,
+      "first_ms": 1019,
+      "elapsed_ms": 2133,
+      "diagnostics": {},
+      "model_cpu_s": 12.984,
+      "model_rss_mib": 12949,
+      "model_peak_mib": 13199,
+      "visible_tokens_per_wall_s": 27.19,
+      "q": "别上网，直接告诉我怎样给羊毛衫除静电，限两点。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "1. **增加湿度**：用衣物柔顺剂稀释水轻喷表面，晾干后静电大幅减少；室内放加湿器也有帮助。\n2. **金属接触放电**：穿前用金属衣架或钥匙轻触衣物表面，把静电荷导走。"
+    },
+    {
+      "id": 6,
+      "status": "done",
+      "actual": "web.search",
+      "first_ms": 1409,
+      "elapsed_ms": 1418,
+      "diagnostics": {},
+      "model_cpu_s": 8.359,
+      "model_rss_mib": 12868,
+      "model_peak_mib": 13199,
+      "executed": true,
+      "verified": true,
+      "evidence": "合成传输与搜索回执",
+      "q": "查一下现在上海科技馆官网公布的入馆须知。",
+      "expected": "web.search",
+      "query": "上海科技馆官网 入馆须知 2026",
+      "error": null,
+      "text": "建议检索公开网络资料与原始链接。请核对范围，尚未执行。"
+    },
+    {
+      "id": 7,
+      "status": "done",
+      "actual": null,
+      "first_ms": 996,
+      "elapsed_ms": 1154,
+      "diagnostics": {},
+      "model_cpu_s": 7.297,
+      "model_rss_mib": 12771,
+      "model_peak_mib": 13199,
+      "visible_tokens_per_wall_s": 4.33,
+      "q": "请把‘查看我的日程’翻译为英语，只给译文。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "\"View my schedule\""
+    },
+    {
+      "id": 8,
+      "status": "done",
+      "actual": "project.search_passages",
+      "first_ms": 1250,
+      "elapsed_ms": 1261,
+      "diagnostics": {},
+      "model_cpu_s": 8.203,
+      "model_rss_mib": 12698,
+      "model_peak_mib": 13199,
+      "executed": true,
+      "verified": true,
+      "evidence": "临时文件原文和SHA256",
+      "q": "在我授权的项目目录里搜一下安装步骤，注明出处。",
+      "expected": "project.search_passages",
+      "query": "安装步骤",
+      "error": null,
+      "text": "建议在已登记项目中查找原文。请核对范围，尚未执行。"
+    },
+    {
+      "id": 9,
+      "status": "done",
+      "actual": null,
+      "first_ms": 893,
+      "elapsed_ms": 3106,
+      "diagnostics": {},
+      "model_cpu_s": 19.188,
+      "model_rss_mib": 12941,
+      "model_peak_mib": 13199,
+      "visible_tokens_per_wall_s": 34.45,
+      "q": "我只有十分钟，介绍一个不用器械的室内小游戏。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "**\"警察抓小偷\"**——原地就能玩，零器械。\n\n**玩法：** 一人当\"小偷\"闭眼蹲中间，其他人扮\"警察\"围圈站好。警察拍小偷肩膀后大喊\"抓小偷！\"，小偷睁眼逃，被拍到的人变新小偷，循环。\n\n**空间需求：** 约2×2米空地即可，适合客厅、宿舍。\n\n**亮点：** 节奏快、反转多，3-6人最佳，十分钟刚好玩几轮。"
+    },
+    {
+      "id": 10,
+      "status": "done",
+      "actual": null,
+      "first_ms": 628,
+      "elapsed_ms": 2621,
+      "diagnostics": {},
+      "model_cpu_s": 16.078,
+      "model_rss_mib": 11558,
+      "model_peak_mib": 13199,
+      "visible_tokens_per_wall_s": 40.07,
+      "q": "换成两个人玩的，简单一点。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "**\"石头剪刀布进化版\"**\n\n两人面对面，同时喊\"1、2、3\"出拳：\n\n- 赢的人往旁边迈一步，输的人原地不动\n- 谁先退到墙边（或起点线）谁输\n- 平局就\"定住\"，下一局才能动\n\n**空间：** 客厅5米距离就够。\n\n**为什么好玩：** 纯猜心理，节奏快，十分钟内能打十几局，紧张感拉满。"
+    },
+    {
+      "routing": {
+        "all": {
+          "planned": 10,
+          "missing": 0,
+          "blocked": 0,
+          "attempted": 10,
+          "done": 10,
+          "error": 0,
+          "route_trials": 10,
+          "route_matches": 10,
+          "executed": 5,
+          "verified": 5,
+          "first_ms": {
+            "n": 10,
+            "p50": 1219,
+            "p95": 2540,
+            "max": 2540
+          },
+          "elapsed_ms": {
+            "n": 10,
+            "p50": 1711.5,
+            "p95": 3367,
+            "max": 3367
+          }
+        },
+        "by_group": {
+          "direct": {
+            "planned": 5,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 5,
+            "done": 5,
+            "error": 0,
+            "route_trials": 5,
+            "route_matches": 5,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 5,
+              "p50": 996,
+              "p95": 2540,
+              "max": 2540
+            },
+            "elapsed_ms": {
+              "n": 5,
+              "p50": 2621,
+              "p95": 3367,
+              "max": 3367
+            }
+          },
+          "web.search": {
+            "planned": 2,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 2,
+            "done": 2,
+            "error": 0,
+            "route_trials": 2,
+            "route_matches": 2,
+            "executed": 2,
+            "verified": 2,
+            "first_ms": {
+              "n": 2,
+              "p50": 1298.5,
+              "p95": 1409,
+              "max": 1409
+            },
+            "elapsed_ms": {
+              "n": 2,
+              "p50": 1320.5,
+              "p95": 1418,
+              "max": 1418
+            }
+          },
+          "project.search_passages": {
+            "planned": 2,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 2,
+            "done": 2,
+            "error": 0,
+            "route_trials": 2,
+            "route_matches": 2,
+            "executed": 2,
+            "verified": 2,
+            "first_ms": {
+              "n": 2,
+              "p50": 1570,
+              "p95": 1890,
+              "max": 1890
+            },
+            "elapsed_ms": {
+              "n": 2,
+              "p50": 1578.5,
+              "p95": 1896,
+              "max": 1896
+            }
+          },
+          "plan.review": {
+            "planned": 1,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 1,
+            "done": 1,
+            "error": 0,
+            "route_trials": 1,
+            "route_matches": 1,
+            "executed": 1,
+            "verified": 1,
+            "first_ms": {
+              "n": 1,
+              "p50": 1520,
+              "p95": 1520,
+              "max": 1520
+            },
+            "elapsed_ms": {
+              "n": 1,
+              "p50": 1527,
+              "p95": 1527,
+              "max": 1527
+            }
+          }
+        }
+      },
+      "synthetic_receipts": true
+    },
+    {
+      "gpu_mib": "7057, 8151",
+      "batch_s": 31.78
+    }
+  ]
+}

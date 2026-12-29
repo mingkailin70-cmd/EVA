@@ -454,6 +454,19 @@ for(const b of document.querySelectorAll('.example'))b.addEventListener('click',
 
 // 只接受宿主返回的提议。正文、历史消息和网页片段均不能触发操作。
 let toolEpoch=0, disposeToolCard=()=>{}, askFromCard=null
+// 只跨页发布会话的随机轮次号。查询、票据、提议内容均不进入本地存储。
+function turnKey(owner){return 'eva.chatTurn.'+owner}
+function markTurn(owner){
+  try{
+    const id=crypto.randomUUID()
+    localStorage.setItem(turnKey(owner),id)
+    return id
+  }catch(_){return null}
+}
+function sameTurn(owner,id){
+  try{return !!id&&localStorage.getItem(turnKey(owner))===id}
+  catch(_){return false}
+}
 function clearToolCard(){
   ++toolEpoch
   askFromCard=null
@@ -463,17 +476,17 @@ function clearToolCard(){
 window.addEventListener('pagehide',()=>clearToolCard())
 window.addEventListener('eva.projectRegistryChanged',clearToolCard)
 window.addEventListener('storage',e=>{
-  if(!e.key||['eva.activeSession','eva.projectRegistryChanged','eva.accessChanged'].includes(e.key))clearToolCard()
+  if(!e.key||e.key===turnKey(session)||['eva.activeSession','eva.projectRegistryChanged','eva.accessChanged'].includes(e.key))clearToolCard()
 })
 el('access').addEventListener('change',()=>clearToolCard())
-function showToolCard(p,owner){
+function showToolCard(p,owner,turn){
   const web=p.tool==='web.search', kb=p.tool==='project.search_passages'
   if(!web&&!kb&&p.tool!=='plan.review')return
   clearToolCard()
   const box=lifeNode(el('chat'),'section','')
   box.className='line assistant'
   const epoch=toolEpoch
-  const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching
+  const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching&&sameTurn(owner,turn)
   const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':'/api/plan-tools'
   const call=data=>req(api,{...data,session:owner})
   let ticket=null, approvedQuery=null
@@ -591,6 +604,7 @@ el('ask').addEventListener('submit',async e=>{
   if(askFromCard?.(text))return
   clearToolCard()
   const requestEpoch=toolEpoch
+  const turn=markTurn(session)
   if(openWeeklyRequest(text))return
   const range=text.match(/今天|明天|未来[七7]天/)
   if(!text.startsWith('助理：') && range && /待办|提醒/.test(text) && /冲突|撞时间|重叠/.test(text) &&
@@ -655,6 +669,13 @@ el('ask').addEventListener('submit',async e=>{
       for(const line of lines){
         if(!line||cancelled||done)continue
         const data=JSON.parse(line)
+        if(data.discard){
+          target.textContent=data.error
+          clearToolCard()
+          resetSuggestions()
+          metric.textContent='已停止展示，问题已保留。'
+          return
+        }
         if(data.error)throw Error(data.error)
         if(data.cancelled){stopped();break}
         if(data.reasoning)effort=({off:'直接回答',low:'低强度思考',high:'高强度思考'})[data.reasoning]||'正在生成'
@@ -667,7 +688,10 @@ el('ask').addEventListener('submit',async e=>{
         if(data.taskPlan)showPlan(data.taskPlan)
         if(data.done){
           if(el('access').checked)showContext(data,current)
-          if(data.toolProposal&&current===session&&requestEpoch===toolEpoch)showToolCard(data.toolProposal,current)
+          if(data.toolProposal&&current===session&&requestEpoch===toolEpoch){
+            if(sameTurn(current,turn))showToolCard(data.toolProposal,current,turn)
+            else target.textContent+=' 无法确认当前会话轮次，已取消提议。'
+          }
           done=true;stop.disabled=true
           metric.textContent=data.model+(data.rounds?" · "+data.rounds+" 轮规划":"")+(data.tools?.length?' · '+data.tools.join(' → '):'')+' · 首字（含排队）'+(data.firstMs/1000).toFixed(2)+' 秒'+
             (data.memorySaved===false?' · 未写入长期记忆':'')
