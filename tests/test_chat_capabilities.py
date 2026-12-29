@@ -106,3 +106,24 @@ class ChatCapabilities(unittest.TestCase):
         for tool, query in (("web.search","a"*100),("project.search_passages","项"*80),
                             ("tasks.list","明天"),("tasks.conflicts","未来7天")):
             self.assertEqual(checked_proposal(dict(tool=tool,query=query))["query"],query)
+
+    def test_auto_reasoning_is_bounded(self):
+        from engine import route
+        from unittest.mock import Mock
+        for text in ("整理成表格", "分析权衡与冲突", "hello", "12+5"):
+            self.assertEqual(route(text), "off")
+            for choice in ("off","low","high"):
+                self.assertEqual(route(text,choice),choice)
+        flag='@EVA:{"reasoning":"high"}'
+        deeper=Mock(return_value=[flag])
+        proposal={}
+        reply="".join(route_stream(list(flag),proposal,deepen=deeper))
+        deeper.assert_called_once_with()
+        self.assertIn("未执行",reply)
+        self.assertFalse(proposal)
+        for text in (flag,flag+" extra",'@EVA:{"reasoning":"high","tool":"web.search"}'):
+            self.assertIn("未执行","".join(route_stream([text],{})))
+        deeper.reset_mock()
+        self.assertEqual("".join(route_stream(["直接答复"],{},deepen=deeper)),"直接答复")
+        deeper.assert_not_called()
+        self.assertEqual("".join(route_stream([flag],{},deepen=lambda:["完整","答案"])),"完整答案")

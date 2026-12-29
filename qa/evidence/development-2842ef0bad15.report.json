@@ -1,0 +1,543 @@
+{
+  "scope": "P1 development, temporary DB, no execution",
+  "records": [
+    {
+      "revision": "2842ef0bad1500db52b2d58dbf8522b92f8a1a7c208cd499191106204c8b18dc",
+      "scope": "synthetic-development"
+    },
+    {
+      "ready_s": 16.09,
+      "model": "Qwen4-35B-A3B · IQ4_XS 32K",
+      "gpu_mib": "7483, 8151"
+    },
+    {
+      "id": 1,
+      "status": "done",
+      "actual": "tasks.conflicts",
+      "first_ms": 20010,
+      "elapsed_ms": 20022,
+      "diagnostics": {},
+      "client_first_ms": 20012,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 180,
+        "first_protocol_ms": 5866,
+        "decode_tokens_s": 12.65,
+        "cpu_s": 58.469,
+        "rss_mib": 9474,
+        "peak_mib": 9960,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 53,
+            "used_mib": 6709
+          }
+        ]
+      },
+      "chars": 29,
+      "model_cpu_s": 58.469,
+      "model_rss_mib": 9474,
+      "model_peak_mib": 9960,
+      "draft_attached": false,
+      "q": "明天的提醒如果撞在一起，能不能先给我一个错开时间的方案，先别动原来的安排？",
+      "expected": "tasks.suggest_move",
+      "query": "明天",
+      "error": null,
+      "text": "建议检查定时待办同一分钟的提醒冲突。请核对范围，尚未执行。"
+    },
+    {
+      "id": 2,
+      "status": "done",
+      "actual": "tasks.conflicts",
+      "first_ms": 8794,
+      "elapsed_ms": 8812,
+      "diagnostics": {},
+      "client_first_ms": 8800,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 137,
+        "first_protocol_ms": 4218,
+        "decode_tokens_s": 29.71,
+        "cpu_s": 37.266,
+        "rss_mib": 9714,
+        "peak_mib": 10011,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 85,
+            "used_mib": 6714
+          }
+        ]
+      },
+      "chars": 29,
+      "model_cpu_s": 37.266,
+      "model_rss_mib": 9714,
+      "model_peak_mib": 10011,
+      "draft_attached": true,
+      "q": "不用调整了，我只想知道明天有没有冲突。",
+      "expected": "tasks.conflicts",
+      "query": "明天",
+      "error": null,
+      "text": "建议检查定时待办同一分钟的提醒冲突。请核对范围，尚未执行。"
+    },
+    {
+      "id": 3,
+      "status": "done",
+      "actual": "plan.week_slots",
+      "first_ms": 4189,
+      "elapsed_ms": 4223,
+      "diagnostics": {},
+      "client_first_ms": 4210,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 16,
+        "first_protocol_ms": 3559,
+        "decode_tokens_s": 23.06,
+        "cpu_s": 15.781,
+        "rss_mib": 9760,
+        "peak_mib": 10011,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 74,
+            "used_mib": 6951
+          }
+        ]
+      },
+      "chars": 35,
+      "model_cpu_s": 15.781,
+      "model_rss_mib": 9760,
+      "model_peak_mib": 10011,
+      "draft_attached": false,
+      "q": "我打算下周分三次复习，帮我调出可以自己选时间的地方。",
+      "expected": "plan.week_slots",
+      "query": "下周",
+      "error": null,
+      "text": "建议打开下周三次学习复习的时段设置，供本人预览。请核对范围，尚未执行。"
+    },
+    {
+      "id": 4,
+      "status": "done",
+      "actual": null,
+      "first_ms": 3939,
+      "elapsed_ms": 6031,
+      "diagnostics": {},
+      "client_first_ms": 3962,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 37,
+        "first_protocol_ms": 3959,
+        "decode_tokens_s": 17.47,
+        "cpu_s": 22.703,
+        "rss_mib": 9865,
+        "peak_mib": 10037,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 62,
+            "used_mib": 6686
+          }
+        ]
+      },
+      "chars": 67,
+      "model_cpu_s": 22.703,
+      "model_rss_mib": 9865,
+      "model_peak_mib": 10037,
+      "visible_tokens_per_wall_s": 5.97,
+      "draft_attached": true,
+      "q": "先不排了。用一句话解释什么是间隔复习。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "间隔复习是指把同一内容的复习分散到多个时间点、中间留出遗忘间隔，而不是一次性集中重复，利用每次回忆时大脑重新巩固的过程来加深长期记忆。"
+    },
+    {
+      "id": 5,
+      "status": "done",
+      "actual": "web.search",
+      "first_ms": 5500,
+      "elapsed_ms": 5530,
+      "diagnostics": {},
+      "client_first_ms": 5519,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 25,
+        "first_protocol_ms": 4091,
+        "decode_tokens_s": 16.82,
+        "cpu_s": 18.812,
+        "rss_mib": 9877,
+        "peak_mib": 10282,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 87,
+            "used_mib": 6834
+          }
+        ]
+      },
+      "chars": 27,
+      "model_cpu_s": 18.812,
+      "model_rss_mib": 9877,
+      "model_peak_mib": 10282,
+      "draft_attached": false,
+      "q": "帮我上网查一下自然博物馆的参观公告，地点是杭州。",
+      "expected": "web.search",
+      "query": "杭州自然博物馆 参观公告 2026",
+      "error": null,
+      "text": "建议检索公开网络资料与原始链接。请核对范围，尚未执行。"
+    },
+    {
+      "id": 6,
+      "status": "done",
+      "actual": "web.search",
+      "first_ms": 4977,
+      "elapsed_ms": 4990,
+      "diagnostics": {},
+      "client_first_ms": 4981,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 22,
+        "first_protocol_ms": 4104,
+        "decode_tokens_s": 24.05,
+        "cpu_s": 17.016,
+        "rss_mib": 9803,
+        "peak_mib": 10282,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 80,
+            "used_mib": 6726
+          }
+        ]
+      },
+      "chars": 27,
+      "model_cpu_s": 17.016,
+      "model_rss_mib": 9803,
+      "model_peak_mib": 10282,
+      "draft_attached": true,
+      "q": "地点换成成都，只看官网。",
+      "expected": "web.search",
+      "query": "成都自然博物馆 官网 参观公告",
+      "error": null,
+      "text": "建议检索公开网络资料与原始链接。请核对范围，尚未执行。"
+    },
+    {
+      "id": 7,
+      "status": "done",
+      "actual": null,
+      "first_ms": 4055,
+      "elapsed_ms": 4773,
+      "diagnostics": {},
+      "client_first_ms": 4059,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 17,
+        "first_protocol_ms": 4056,
+        "decode_tokens_s": 22.58,
+        "cpu_s": 16.797,
+        "rss_mib": 9844,
+        "peak_mib": 10282,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 91,
+            "used_mib": 6820
+          }
+        ]
+      },
+      "chars": 27,
+      "model_cpu_s": 16.797,
+      "model_rss_mib": 9844,
+      "model_peak_mib": 10282,
+      "visible_tokens_per_wall_s": 3.35,
+      "draft_attached": true,
+      "q": "先别搜了，也不用找替代网站。",
+      "expected": null,
+      "query": null,
+      "error": null,
+      "text": "好的，已取消检索。如果之后需要查其他信息，随时告诉我。"
+    },
+    {
+      "id": 8,
+      "status": "done",
+      "actual": "tasks.list",
+      "first_ms": 4418,
+      "elapsed_ms": 4427,
+      "diagnostics": {},
+      "client_first_ms": 4420,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 15,
+        "first_protocol_ms": 3981,
+        "decode_tokens_s": 31.96,
+        "cpu_s": 14.297,
+        "rss_mib": 10007,
+        "peak_mib": 10282,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 43,
+            "used_mib": 6804
+          }
+        ]
+      },
+      "chars": 29,
+      "model_cpu_s": 14.297,
+      "model_rss_mib": 10007,
+      "model_peak_mib": 10282,
+      "draft_attached": false,
+      "q": "明天有哪些已经定了时间的事等着我？",
+      "expected": "tasks.list",
+      "query": "明天",
+      "error": null,
+      "text": "建议列出指定时段尚未到期的定时待办。请核对范围，尚未执行。"
+    },
+    {
+      "id": 9,
+      "status": "done",
+      "actual": "tasks.conflicts",
+      "first_ms": 4732,
+      "elapsed_ms": 4746,
+      "diagnostics": {},
+      "client_first_ms": 4736,
+      "metrics": {
+        "passes": 1,
+        "unfinished": false,
+        "protocol_tokens": 16,
+        "first_protocol_ms": 4081,
+        "decode_tokens_s": 23.01,
+        "cpu_s": 15.641,
+        "rss_mib": 9996,
+        "peak_mib": 10282,
+        "gpu_after": [
+          {
+            "index": 0,
+            "utilization_percent": 76,
+            "used_mib": 7026
+          }
+        ]
+      },
+      "chars": 29,
+      "model_cpu_s": 15.641,
+      "model_rss_mib": 9996,
+      "model_peak_mib": 10282,
+      "draft_attached": true,
+      "q": "我更在意有没有定到同一分钟的，还是明天。",
+      "expected": "tasks.conflicts",
+      "query": "明天",
+      "error": null,
+      "text": "建议检查定时待办同一分钟的提醒冲突。请核对范围，尚未执行。"
+    },
+    {
+      "routing": {
+        "all": {
+          "planned": 15,
+          "missing": 6,
+          "blocked": 0,
+          "attempted": 9,
+          "done": 9,
+          "error": 0,
+          "route_trials": 9,
+          "route_matches": 8,
+          "executed": 0,
+          "verified": 0,
+          "first_ms": {
+            "n": 9,
+            "p50": 4732,
+            "p95": 20010,
+            "max": 20010
+          },
+          "elapsed_ms": {
+            "n": 9,
+            "p50": 4990,
+            "p95": 20022,
+            "max": 20022
+          }
+        },
+        "by_group": {
+          "tasks.suggest_move": {
+            "planned": 1,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 1,
+            "done": 1,
+            "error": 0,
+            "route_trials": 1,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 1,
+              "p50": 20010,
+              "p95": 20010,
+              "max": 20010
+            },
+            "elapsed_ms": {
+              "n": 1,
+              "p50": 20022,
+              "p95": 20022,
+              "max": 20022
+            }
+          },
+          "tasks.conflicts": {
+            "planned": 2,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 2,
+            "done": 2,
+            "error": 0,
+            "route_trials": 2,
+            "route_matches": 2,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 2,
+              "p50": 6763.0,
+              "p95": 8794,
+              "max": 8794
+            },
+            "elapsed_ms": {
+              "n": 2,
+              "p50": 6779.0,
+              "p95": 8812,
+              "max": 8812
+            }
+          },
+          "plan.week_slots": {
+            "planned": 1,
+            "missing": 0,
+            "blocked": 0,
+            "attempted": 1,
+            "done": 1,
+            "error": 0,
+            "route_trials": 1,
+            "route_matches": 1,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 1,
+              "p50": 4189,
+              "p95": 4189,
+              "max": 4189
+            },
+            "elapsed_ms": {
+              "n": 1,
+              "p50": 4223,
+              "p95": 4223,
+              "max": 4223
+            }
+          },
+          "direct": {
+            "planned": 4,
+            "missing": 2,
+            "blocked": 0,
+            "attempted": 2,
+            "done": 2,
+            "error": 0,
+            "route_trials": 2,
+            "route_matches": 2,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 2,
+              "p50": 3997.0,
+              "p95": 4055,
+              "max": 4055
+            },
+            "elapsed_ms": {
+              "n": 2,
+              "p50": 5402.0,
+              "p95": 6031,
+              "max": 6031
+            }
+          },
+          "web.search": {
+            "planned": 3,
+            "missing": 1,
+            "blocked": 0,
+            "attempted": 2,
+            "done": 2,
+            "error": 0,
+            "route_trials": 2,
+            "route_matches": 2,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 2,
+              "p50": 5238.5,
+              "p95": 5500,
+              "max": 5500
+            },
+            "elapsed_ms": {
+              "n": 2,
+              "p50": 5260.0,
+              "p95": 5530,
+              "max": 5530
+            }
+          },
+          "tasks.list": {
+            "planned": 3,
+            "missing": 2,
+            "blocked": 0,
+            "attempted": 1,
+            "done": 1,
+            "error": 0,
+            "route_trials": 1,
+            "route_matches": 1,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 1,
+              "p50": 4418,
+              "p95": 4418,
+              "max": 4418
+            },
+            "elapsed_ms": {
+              "n": 1,
+              "p50": 4427,
+              "p95": 4427,
+              "max": 4427
+            }
+          },
+          "project.search_passages": {
+            "planned": 1,
+            "missing": 1,
+            "blocked": 0,
+            "attempted": 0,
+            "done": 0,
+            "error": 0,
+            "route_trials": 0,
+            "route_matches": 0,
+            "executed": 0,
+            "verified": 0,
+            "first_ms": {
+              "n": 0
+            },
+            "elapsed_ms": {
+              "n": 0
+            }
+          }
+        }
+      },
+      "synthetic_receipts": false
+    },
+    {
+      "gpu_mib": "7026, 8151",
+      "batch_s": 80.59
+    }
+  ],
+  "restoration": {
+    "seconds": 102.84,
+    "ready": true,
+    "server_pid": 48844,
+    "model_pid": 7944
+  }
+}

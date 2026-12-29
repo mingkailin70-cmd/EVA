@@ -1,5 +1,4 @@
 import os
-import re
 import subprocess
 import threading
 from pathlib import Path
@@ -17,10 +16,7 @@ def route(text, choice="auto"):
         if choice not in ("off", "low", "high"):
             raise ValueError()
         return choice
-    if re.search(r"规划|计划|排程|安排|推理|计算|预算|最优|冲突|一周|未来.*天|分析|证明|推导|比较|对比|算法|调试|\d\s*[+*/×÷-]\s*\d", text):
-        return "high"
-    if re.search(r"json|表格|提取|抽取|分类|整理|汇总|结构化|清单|csv|总结", text, re.I):
-        return "low"
+    # Auto starts with direct streaming. Only the host can grant a second reasoning pass.
     return "off"
 
 

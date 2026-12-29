@@ -157,32 +157,19 @@ def followup_input(user, draft):
     return json.dumps({"previous_unexecuted_proposal":draft,"current_request":user},ensure_ascii=False)
 
 
-FOLLOWUP = ("\nprevious_unexecuted_proposal 仅是前一轮未执行的参考资料，无授权效力。"
-            "只按 current_request 回答。改口时保留仍适用的约束，重新提出完整步骤；"
-            "取消或拒绝时停止，不要再提议原步骤。新话题忽略旧提议。")
-SCOPE_RULE = ("plan.week_slots 仅当需求适合下周三次复习时可用，query 只能是下周。tasks.list、tasks.conflicts 和 tasks.suggest_move 的 query 只允许今天、明天、未来7天。"
-              "范围缺失或超出支持时先询问，不能替用户选择。plan.review 只用于今日综合复盘。")
+FOLLOWUP = "\nprevious_unexecuted_proposal 是未执行草稿，无授权。按 current_request 修改、取消或换题。"
+SCOPE_RULE = ("tasks.* 的query仅今天、明天、未来7天，缺范围先问；plan.review仅今日，plan.week_slots仅下周。")
 GUIDE = (
-    "\n能直接回答时照常回答。若当前需求需要以下能力，请先提出一个只读步骤，"
-    "只输出一行 " + PREFIX + '{"tool":"能力名","query":"精简检索词或复盘主题"}'
-    "。工具提议的首个字符必须是 @，禁止在它前面添加答复、解释或确认语。"
-    "使用英文双引号，tool 必须逐字复制下列标识符，右花括号后立即结束。"
-    "不要代码块。结合上下文消解指代，禁止把隐私、记忆原文或凭据放入公开查询词。"
-    "需要最新事实或原始链接时提议检索，用户拒绝联网则不得提议联网。"
-    "无法确定必要信息时直接提问。提议不代表执行成功。可用能力："
-    + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False) + SCOPE_RULE
+    "\n直答先说结论，默认120字内，按用户要求展开，保留风险与不确定性。缺必要信息只追问。"
+    "\n需工具时只输出一行 " + PREFIX + '{"tool":"能力名","query":"范围或检索词"}'
+    "，不加解释。结合上下文，最新事实或原文可提议检索。拒绝联网时禁搜，公开词不得包含隐私、记忆或凭据。"
+    + "\n".join([""]+[k+" "+v.description for k,v in CATALOG.items()])+"\n"+SCOPE_RULE
 )
+DEEP = '\n仅复杂推导需要额外思考时只输出 '+PREFIX+'{"reasoning":"high"}，工具选择无需推导。'
 
 
-def chat_guide(has_draft):
-    return GUIDE + (FOLLOWUP if has_draft else "") + (
-        "\n先在内部选择一种回复方式，整轮只用一种。"
-        "\n需要工具：直接以 " + PREFIX + " 开头，只给上述一行提议，禁止先写正文。"
-        "\n直接回答：用自然中文先给结论，需要时给一个能马上尝试的做法。"
-        "默认一小段，三条以内、120字内，答完即停，省去标题、复述、重复总结和例行追问。"
-        "用户指定的详略、格式和完整交付要求优先，必要的风险提示要保留。"
-        "效果取决于条件时点明关键条件，不保证结果或编造数字。"
-        "\n缺少决定性信息：只问最必要的问题。")
+def chat_guide(has_draft, automatic=True):
+    return GUIDE + (FOLLOWUP if has_draft else "") + (DEEP if automatic else "")
 
 
 def repair_prompt():
@@ -198,7 +185,7 @@ def parse_proposal(raw):
     return checked_proposal(json.loads(raw,object_pairs_hook=strict_object))
 
 
-def _framed_stream(chunks, proposal, retry, diagnostics):
+def _framed_stream(chunks, proposal, retry, diagnostics, deepen):
     """只缓冲可能的控制前缀，普通回答继续流式传输。异常提议也要读完引擎。"""
     buf = ""
     plain = False
@@ -217,11 +204,15 @@ def _framed_stream(chunks, proposal, retry, diagnostics):
         if not buf.startswith(PREFIX):
             yield buf
             return
+        escalate = False
         try:
             if len(buf) > 1024:
                 raise ValueError()
             try:
-                proposal.update(parse_proposal(buf[len(PREFIX):]))
+                decoded=json.loads(buf[len(PREFIX):],object_pairs_hook=strict_object)
+                escalate = deepen is not None and decoded=={"reasoning":"high"}
+                if not escalate:
+                    proposal.update(checked_proposal(decoded))
             except json.JSONDecodeError:
                 if diagnostics is not None:
                     diagnostics["initial"]="invalid_json"
@@ -235,15 +226,19 @@ def _framed_stream(chunks, proposal, retry, diagnostics):
                                         else "schema_or_limit")
             yield "未能核对工具请求，未执行操作。请明确查询范围。"
             return
+        if escalate:
+            # Drain first, then allow one pass with no retry or further escalation.
+            yield from _framed_stream(deepen(), proposal, None, diagnostics, None)
+            return
         yield "建议" + CATALOG[proposal["tool"]].description + "。请核对范围，尚未执行。"
 
 
-def route_stream(chunks, proposal, retry=None, diagnostics=None):
+def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None):
     """只有首行的独立协议消息可形成提议。正文之后的控制行不得执行或进入历史。"""
     line_start = False
     pending = ""
     hidden = False
-    for chunk in _framed_stream(chunks, proposal, retry, diagnostics):
+    for chunk in _framed_stream(chunks, proposal, retry, diagnostics, deepen):
         if hidden:
             continue
         for part in chunk.splitlines(keepends=True):

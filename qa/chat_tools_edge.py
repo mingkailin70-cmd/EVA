@@ -16,6 +16,16 @@ class Scripted:
         return True
 
     def stream(self, *args, **kwargs):
+        if self.tool=="adaptive":
+            self.passes.append(args[0])
+            if args[0]=="off":
+                self.first=args[2:]
+                yield '@EVA:{"reasoning":"high"}'
+            else:
+                assert args[0]=="high" and args[2:]==self.first
+                assert '{"reasoning":"high"}' not in args[1]
+                yield "推理完成的合成答复"
+            return
         if self.tool=="plan.week_slots":
             yield "@EVA:"+json.dumps(dict(tool=self.tool,query="下周"))
             return
@@ -202,6 +212,17 @@ def check(root):
             with closing(s.connect()) as db,db:
                 assert db.execute("select count(*) from entries where due=?",(due,)).fetchone()[0]==2
                 db.execute("delete from entries where due=?",(due,))
+            s.engine.tool="adaptive"
+            s.engine.passes=[]
+            page.fill("#query","比较多个约束对计划的影响")
+            with page.expect_response("**/api/chat") as response:
+                page.click("#send")
+            events=[json.loads(line) for line in response.value.text().splitlines()]
+            assert events[-1]["done"] and not events[-1].get("toolProposal")
+            assert [e["reasoning"] for e in events if "reasoning" in e]==["off","high"]
+            assert s.engine.passes==["off","high"]
+            expect(page.locator("#chat")).to_contain_text("推理完成的合成答复")
+            expect(box).to_have_count(0)
             s.engine.tool="revoke"
             page.fill("#query","检查中途授权变化")
             with page.expect_response("**/api/chat") as response:
