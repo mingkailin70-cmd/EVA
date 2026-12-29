@@ -68,7 +68,7 @@ def process_stats(proc):
                 peak_mib=round(counters.peak/1048576))
 
 
-def batch(tmp, receipts=False, followups=False):
+def batch(tmp, receipts=False, followups=False, matrix=None):
     if any(k.startswith("EVA_") for k in os.environ):
         raise RuntimeError("需要独立环境")
     if "strata-poly.exe" in subprocess.check_output(
@@ -102,6 +102,10 @@ def batch(tmp, receipts=False, followups=False):
             threading.Thread(target=http.serve_forever,daemon=True).start()
             base=f"http://127.0.0.1:{s.PORT}"
             try:
+                if matrix is not None:
+                    matrix.run(client, base, started+80, engine.NAME)
+                    report(**matrix.summary(), gpu_mib=gpu(), batch_s=round(time.monotonic()-started,2))
+                    return
                 rows=[]
                 suite=FOLLOWUPS if followups else CASES
                 pending={}
@@ -163,6 +167,14 @@ if __name__=="__main__":
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--receipts",action="store_true")
     mode.add_argument("--followups",action="store_true")
+    mode.add_argument("--matrix",type=Path,help="问答与多轮的独立 JSON 续测记录")
     args=parser.parse_args()
+    matrix=None
+    if args.matrix:
+        from qa.dialogue_matrix import Matrix
+        matrix=Matrix(args.matrix)
+        if len(matrix.done)==len(matrix.selected):
+            report(**matrix.summary())
+            raise SystemExit
     with tempfile.TemporaryDirectory() as d:
-        batch(Path(d),args.receipts,args.followups)
+        batch(Path(d),args.receipts,args.followups,matrix)
