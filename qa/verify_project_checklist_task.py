@@ -115,12 +115,31 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
                 return confirm_read(lambda:panel.get_by_role("button",name="同意仅本次读取").click())
 
             # 全项目检索同样要显示部分命中，但不能将其当作可导出的完整结果。
+            # 首步资料不足，后续重排只能看状态和数量。
+            original=s.infer_step
+            def suggest(prompt, raw):
+                data=json.loads(raw)
+                if not data["completed"]:
+                    return json.dumps(["project.search_passages","web.search","plan.review"])
+                assert data=={"available":["web.search","plan.review"],"completed":["project.search_passages partial 0"]}
+                return json.dumps(["plan.review","web.search"])
+            s.infer_step=suggest
             limited_body,limited=read_outline("采购预算 付款确认")
             assert not limited["items"] and "excerptOffer" not in limited_body
             expect(out).to_contain_text("未匹配词项：付款确认")
             expect(out).to_contain_text("不支持完整结论")
             for item in partial:expect(out).to_contain_text(item["quote"])
             expect(out.locator("fieldset input[type=checkbox]")).to_have_count(0)
+
+            with page.expect_response("**/api/agent/outline") as reply:
+                panel.get_by_role("button",name="让本地模型建议剩余顺序").click()
+            assert reply.value.request.post_data_json["results"]==[{"state":"partial","count":0}]
+            assert reply.value.status==200
+            expect(panel.locator("[data-next]").first).to_have_attribute("data-next","plan.review")
+            panel.locator("[data-next]").first.click()
+            expect(panel.get_by_role("button",name="同意只读今日计划和目标进度")).to_be_visible()
+            page.click("#outline-stop")
+            s.infer_step=original
 
             def open_checklist():
                 unified_body,unified=read_outline("采购预算")

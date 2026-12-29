@@ -870,7 +870,16 @@ for(const app of ['Word','Excel']){
               }
               if(data.conflictsTruncated)put(row,'p','冲突展示有界，未展示全部。');
             }
-            next((data.cellAddress?(data.items.length?'坐标字面索引已匹配。':'该坐标未命中字面索引；不代表单元格不存在、空白或为零。'):(data.items.length?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。'))+(data.conflicts?.length?' 另有已登记决策冲突，待核对。':''),data.items.length>0,data.items.length?'ok':'empty',data.items.length);
+          // 部分线索不能当成完整依据继续串行任务，重排只传状态和展示数量。
+          const count=data.items.length;
+          const partial=data.truncated||data.coverage?.partialEvidence?.items?.length||
+            data.coverage?.state==='terms_only_not_joined';
+          const note=data.cellAddress?
+            (count?'坐标字面索引已匹配。':'该坐标未命中字面索引；不代表单元格不存在、空白或为零。'):
+            partial?'检索结果不完整，不能据此作完整判断。':
+            count?'本地快照，跨文件匹配不代表同一结论。':'未找到匹配段落。';
+          next(note+(data.conflicts?.length?' 另有已登记决策冲突，待核对。':''),
+            count>0&&!partial,partial?'partial':count?'ok':'empty',count);
         }else if(r.tool===key && r.writes===0)next(r.note,true,'ok',r.cards||0);
         else next('未取得只读预览。');
       }catch{next('请求失败，未自动重试。');}
@@ -951,7 +960,7 @@ for(const app of ['Word','Excel']){
                     const box=put(label,'input','');
                     box.type='checkbox';label.append(text);return box;
                   });
-                  put(panel,'p','按上列顺序执行，未命中或失败即暂停。文件导出另行确认。');
+                  put(panel,'p','按上列顺序执行，项目检索不完整、未命中或失败即暂停。文件导出另行确认。');
                   const go=button('确认并连续执行三项只读任务',()=>{
                     if(!current()||!go.isConnected||checks.some(c=>!c.checked))return;
                     job.queue=new Map([

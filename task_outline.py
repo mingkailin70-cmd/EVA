@@ -20,9 +20,10 @@ def _remaining(data):
         if type(row) is not dict or set(row) != {"state", "count"}:
             raise ValueError()
         state, count = row["state"], row["count"]
-        if (state not in ("ok", "empty", "failed", "skipped")
+        if (state not in ("ok", "empty", "failed", "skipped", "partial")
+                or (state == "partial" and name != "project.search_passages")
                 or type(count) is not int or not 0 <= count <= 99
-                or (state != "ok" and count != 0)):
+                or (state not in ("ok", "partial") and count != 0)):
             raise ValueError()
         completed.append(f"{name} {state} {count}")
     return order[len(results):], completed
@@ -32,7 +33,7 @@ def outline(data, infer):
     if "results" in data:
         allowed, completed = _remaining(data)
         prompt = ("只对 available 的全部剩余工具排序。completed 表示已结束的工具、状态和结果数量。"
-                  "上游检索失败、为空或跳过时，先做不依赖资料的日程复盘 plan.review（若可用），"
+                  "partial 表示仅部分匹配或展示不全，不能视为完整依据。上游检索不完整、失败、为空或跳过时，先做不依赖资料的日程复盘 plan.review（若可用），"
                   "其余尽量保持原顺序。不得重试。只返回 JSON 字符串数组。")
     else:
         return _initial(data, infer)

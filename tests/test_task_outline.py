@@ -37,6 +37,15 @@ class OutlineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 outline(data, lambda *_, reply=reply:json.dumps(reply))
 
+    def test_partial_is_project_only_and_never_retried(self):
+        data=dict(order=[TOOLS[1],TOOLS[0],TOOLS[2]],results=[dict(state="partial",count=2)])
+        def infer(prompt,raw):
+            self.assertEqual(json.loads(raw)["completed"],["project.search_passages partial 2"])
+            return json.dumps([TOOLS[2],TOOLS[0]])
+        self.assertEqual(outline(data,infer)["steps"],[TOOLS[2],TOOLS[0]])
+        with self.assertRaises(ValueError):
+            outline(dict(data,order=list(TOOLS)),lambda *_:self.fail())
+
     def test_reject_result_payloads(self):
         for row in [dict(state="ok",count=3,text="private"),dict(state="failed",count=1),
                     dict(state="ok",count=True),dict(state="ok",count=100),dict(state="path",count=0)]:
