@@ -109,14 +109,21 @@ PREFIX = "@EVA:"
 
 
 _CANCEL = re.compile(
-    r"(?:请)?(?:先)?(?:取消(?:这次|这个|当前|刚才的)?(?:操作|提议|草稿|预览)?|"
-    r"算了|不用了|不要执行|别执行|停止执行|作废)(?:吧|了)?[。！!]?"
+    r"(?:请)?(?:这条|这次|这个|当前提议|刚才的草稿)?(?:先)?"
+    r"(?:取消(?:这次|这个|当前|刚才的)?(?:操作|提议|草稿|预览)?|"
+    r"算了|不用了|停止执行|作废|(?:不用|不要|别)(?:再)?执行)(?:吧|了)?"
+)
+_STOP_ACTION = re.compile(
+    r"(?:请)?(?:先)?(?:别|不要|不用)(?:再)?(?:添加|创建|保存|提交|发送|查询|搜索|联网|检索|修改|安排)(?:了|吧)?"
 )
 
 
 def cancels_preview(text):
-    """Only a complete stop request can consume a pending preview locally."""
-    return bool(_CANCEL.fullmatch(text.strip()))
+    """Consume only a complete cancellation, never a change of scope or topic."""
+    clauses=re.split(r"[，,。；;！!\n]+",text.strip().rstrip("。！!"))
+    clauses=[clause.strip() for clause in clauses]
+    return any(_CANCEL.fullmatch(c) for c in clauses) and all(
+        _CANCEL.fullmatch(c) or _STOP_ACTION.fullmatch(c) for c in clauses)
 
 
 class PendingDrafts:

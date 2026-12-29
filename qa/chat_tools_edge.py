@@ -270,7 +270,7 @@ def check(root):
             cancelled=send_reminder("我最近比较忙，请创建提醒。标题为「合成取消」，时间：后天十点。")
             assert cancelled["reminder"]["title"]=="合成取消"
             assert cancelled["reminder"]["when"].endswith("10:00:00")
-            page.fill("#query","取消当前提议")
+            page.fill("#query","取消当前提议，先不要保存了。")
             with page.expect_response("**/api/chat") as cancelled_reply:
                 page.click("#send")
             last=json.loads(cancelled_reply.value.text().splitlines()[-1])

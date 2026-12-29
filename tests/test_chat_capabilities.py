@@ -5,9 +5,9 @@ from chat_capabilities import route_stream, PendingDrafts
 class ChatCapabilities(unittest.TestCase):
     def test_cancel_only_whole_request_and_preserve_newer_card(self):
         from chat_capabilities import cancels_preview
-        for msg in ("取消", "请取消当前预览。", "先不用了", "算了吧"):
+        for msg in ("取消", "请取消当前预览。", "先不用了", "算了吧", "别再搜索，取消当前操作。", "这次先作废；不用保存了"):
             self.assertTrue(cancels_preview(msg))
-        for msg in ("取消是什么意思", "不要取消", "取消，换个方式", "取消明天的会议", "翻译「取消」"):
+        for msg in ("取消是什么意思", "不要取消", "取消，换个方式", "取消明天的会议", "翻译「取消」", "别联网，换成本地查询", "取消？", "取消，不要修改标题，继续写"):
             self.assertFalse(cancels_preview(msg))
         drafts=PendingDrafts()
         token=drafts.issue("owner",dict(tool="web.search",query="local"),1)
