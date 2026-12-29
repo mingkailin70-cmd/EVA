@@ -117,3 +117,17 @@ class EditorialTests(unittest.TestCase):
                 self.assertEqual(result["common_standards"], [])
                 self.assertFalse(result["factual_independence_verified"])
                 self.assertEqual(self.compare(fragment + "<p>RFC 8259</p>", "rfc8259")["common_standards"], ["RFC 8259"])
+
+    def test_relative_reference_uses_explicit_document_base(self):
+        def record(base):
+            html = f'<head>{base}</head><a href="report#part">read</a>'
+            return editorial_source(self.urls[0],html,sha256(html.encode()).hexdigest())
+        base = '<base href="https://example.org/data/">'
+        other = self.record(1,'<a href="https://example.org/data/report">read</a>')
+        def compare(left):
+            return compare_origins(self.urls,dict(zip(self.urls,[left,other])))
+        self.assertEqual(compare(record(base))["shared_link_count"],1)
+        for invalid in (base+base, '<base href="/relative/">', '<template>'+base+'</template>',
+                        '<base href="https://example.org/data/" href="/other/">'):
+            self.assertEqual(compare(record(invalid))["shared_link_count"],0)
+        self.assertFalse(compare(record(base))["factual_independence_verified"])

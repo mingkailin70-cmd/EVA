@@ -168,6 +168,7 @@ class _Links(HTMLParser):
         self.canonical, self.links = [], set()
         self.canonical_head, self.in_head, self.inert = [], False, []
         self.head_closed = False
+        self.base = None
         self.canonical_seen = 0
         self.standards = set()
 
@@ -190,6 +191,12 @@ class _Links(HTMLParser):
         if tag not in VOID and (self.inert or tag in ("template", "noscript", "script", "style")
                                 or hidden(tag, fields)):
             self.inert.append(tag)
+        # 仅用明确的静态基址计算指纹，不访问它。歧义时保留绝对链接，放弃编辑来源判断。
+        if tag == "base" and "href" in fields and not self.inert:
+            value = fields["href"] or ""
+            valid = (self.base is None and self.in_head and len(attrs) == len(fields)
+                     and value.isascii() and web.normalized(value) == value)
+            self.base = value if valid else ""
         url = fields.get("href") or ""
         if tag == "link" and any(k == "rel" and "canonical" in (v or "").lower().split() for k, v in attrs):
             self.canonical_seen += 1
@@ -266,7 +273,7 @@ def editorial_source(url, html, digest):
         return None
     source = None
     declaration = _canonical_declaration(links)
-    if pattern and declaration == provenance.digest(url.encode()):
+    if links.base != "" and pattern and declaration == provenance.digest(url.encode()):
         sources = [x for x in links.links if re.fullmatch(
             r"https://github\.com/" + pattern + r"(?:\?plain=1)?", x)]
         if len(sources) == 1:
@@ -277,7 +284,9 @@ def editorial_source(url, html, digest):
     refs = set()
     for link in links.links:
         try:
-            target = urlsplit(urljoin(url, link))
+            if links.base == "" and not urlsplit(link).scheme:
+                continue
+            target = urlsplit(urljoin(links.base or url, link))
         except ValueError:
             return None
         key = _document_key(target)

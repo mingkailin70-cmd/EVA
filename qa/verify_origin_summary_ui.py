@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     def read(url,network,guard):
         guard();calls.append(url);assert network==route[0]
         passage="public documentation describes export." if url.endswith("/a") else "examples explain how to read a file."
-        html=f'<title>Fixture</title><p>Python matching {passage}</p>'
+        html=f'<head><base href="https://example.org/data/"></head><a href="report#part">source</a><title>Fixture</title><p>Python matching {passage}</p>'
         # 两页都提到 ECMA 404，RFC 8259 在第一页只出现在脚本中。
         html += "<p>ECMA 404</p>" + ("<script>/* RFC 8259 */</script>" if url.endswith("/a") else "<p>RFC 8259</p>")
         e=web.provenance.event(url,html.encode(),'TLSv1.3',b'cert',1,'article')
@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
             readurl(b)
             r=click('#compare-review');assert r.ok
             data=r.json();assert data['candidate_pairs']==[[a,b]] and not data['claim_proven'] and not data['publisher_independence_verified']
+            assert data["origin_checks"][0]["shared_link_count"] == 1
             assert data["origin_checks"][0]["common_standards"] == ["ECMA 404"]
             expect(state).to_contain_text('候选来源对 1')
             expect(page.locator('#compare-output')).to_contain_text('SHA-256')
