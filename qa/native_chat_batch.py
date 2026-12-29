@@ -68,7 +68,7 @@ def process_stats(proc):
                 peak_mib=round(counters.peak/1048576))
 
 
-def batch(tmp, receipts=False, followups=False, matrix=None):
+def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None):
     if any(k.startswith("EVA_") for k in os.environ):
         raise RuntimeError("需要独立环境")
     if "strata-poly.exe" in subprocess.check_output(
@@ -97,6 +97,10 @@ def batch(tmp, receipts=False, followups=False, matrix=None):
     try:
         s.engine.start()
         report(ready_s=round(time.monotonic()-started,2),model=engine.NAME,gpu_mib=gpu())
+        if isolated is not None:
+            isolated.run_isolated(s, client, tmp, started+80)
+            report(**isolated.summary(), gpu_mib=gpu(), batch_s=round(time.monotonic()-started,2))
+            return
         with s.ThreadingHTTPServer(("127.0.0.1",0),s.Handler) as http:
             s.PORT=http.server_port
             threading.Thread(target=http.serve_forever,daemon=True).start()
