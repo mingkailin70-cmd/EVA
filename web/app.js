@@ -453,8 +453,14 @@ for(const [form,kind,input] of [['task','task','tasktext']]){
 for(const b of document.querySelectorAll('.example'))b.addEventListener('click',()=>{el('query').value=b.textContent;el('query').focus()})
 
 // 只接受宿主返回的提议。正文、历史消息和网页片段均不能触发操作。
-let clearToolCard=()=>{}
+let toolEpoch=0, disposeToolCard=()=>{}
+function clearToolCard(){
+  ++toolEpoch
+  disposeToolCard()
+  disposeToolCard=()=>{}
+}
 window.addEventListener('pagehide',()=>clearToolCard())
+window.addEventListener('eva.projectRegistryChanged',clearToolCard)
 window.addEventListener('storage',e=>{
   if(!e.key||['eva.activeSession','eva.projectRegistryChanged','eva.accessChanged'].includes(e.key))clearToolCard()
 })
@@ -465,65 +471,84 @@ function showToolCard(p,owner){
   clearToolCard()
   const box=lifeNode(el('chat'),'section','')
   box.className='line assistant'
-  const current=()=>box.isConnected&&session===owner&&!switching
+  const epoch=toolEpoch
+  const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching
   const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':'/api/plan-tools'
   const call=data=>req(api,{...data,session:owner})
-  let ticket=null
+  let ticket=null, approvedQuery=null
   function release(){
     const t=ticket
     ticket=null
-    if(t)call(web?{action:'cancel',id:t}:{action:'revoke',requestId:t}).catch(()=>{})
+    if(t)fetch(api,{method:'POST',keepalive:true,redirect:'error',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(web?{session:owner,action:'cancel',id:t}:{session:owner,action:'revoke',requestId:t})
+    }).catch(()=>{})
   }
-  clearToolCard=()=>{release();box.remove()}
+  disposeToolCard=()=>{release();box.remove()}
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
     kb?'在已登记项目中检索。':'只读复盘当前日程与目标，不修改安排。')
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
-  input.maxLength=100
+  input.maxLength=kb?80:100
   input.value=p.query
   const run=lifeNode(box,'button',web||kb?'核对范围':'同意只读复盘')
   const cancel=lifeNode(box,'button','取消')
   run.type=cancel.type='button'
-  cancel.onclick=clearToolCard
+  cancel.onclick=()=>{if(current())clearToolCard()}
   run.onclick=async()=>{
     if(!current()||run.disabled||streaming||switching)return
     run.disabled=true
     input.disabled=true
-    const query=input.value.trim()
+    const query=web?input.value.trim().replace(/\s+/g,' '):input.value.trim()
     try{
       if((web||kb)&&!ticket){
+        if(web&&(query.length<2||query.includes('://'))||kb&&(!query||query.length>80)){
+          msg.textContent=web?'请输入至少两个字符的公开关键词，不含网址。':'请输入 1–80 字项目检索词。'
+          run.disabled=input.disabled=false
+          return
+        }
+        input.value=query
         const r=await call(web?{action:'prepare',query}:{action:'prepare_kb',question:query})
         ticket=web?r.id:r.requestId
         if(!current()){release();return}
         if(!ticket||(web?r.query!==query:r.state!=='await_consent'))throw Error(r.note||'未取得匹配的读取范围。')
+        approvedQuery=query
         msg.textContent=web?'确认向 Bing 发送「'+query+'」？不会自动打开网页。':r.note+' · '+query
         run.textContent=web?'确认搜索':'同意本次读取'
         run.disabled=false
         return
       }
       const id=ticket
+      if(id&&approvedQuery!==query)throw Error('查询内容已变化，请重新发起。')
       msg.textContent='正在读取，关闭卡片无法撤回已发出的请求。'
       cancel.textContent='关闭'
       const r=await call(web?{action:'search',id,query}:kb?{action:'confirm',requestId:id}:{action:'review'})
+      if(kb&&r.excerptOffer)call({action:'excerpt_cancel',offer:r.excerptOffer}).catch(()=>{})
       if(!current())return
       if(web){
-        msg.textContent=r.hits?.length?'搜索命中，尚未核验原页。':'未找到可展示结果，未切换搜索引擎。'
+        if(r.queries?.length!==1||r.queries[0]!==approvedQuery||!Object.hasOwn(r.search_receipts||{},approvedQuery))throw Error('未获得对应的搜索回执。')
+        let count=0
         for(const hit of r.hits||[]){
           let url
           try{url=new URL(hit.url)}catch{continue}
-          if(url.protocol!=='https:'||url.username||url.password)continue
+          if(url.protocol!=='https:'||url.username||url.password||hit.query!==approvedQuery)continue
+          count++
           const row=lifeNode(box,'p','')
           const a=lifeNode(row,'a',hit.title||url.hostname)
           a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
           lifeNode(row,'small',' · '+url.hostname)
         }
+        msg.textContent=count?'Bing 返回 '+count+' 条可展示链接，尚未核验原页。':'未找到可展示结果，未切换搜索引擎。'
       }else if(kb){
         if(r.completion!=='registered_project_kb_search')throw Error(r.note||'未取得项目原文。')
         const d=r.observations.find(o=>o.tool===p.tool).data
         msg.textContent=d.items.length?'以下仅为匹配片段，可能截断、分散或存在冲突，请核对原件。':'无完整匹配。'
         for(const item of d.items)lifeNode(box,'p',item.file+' · '+item.ref+' · '+item.quote)
-      }else msg.textContent=r.note||'未取得复盘结果。'
+      }else{
+        if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0)throw Error('未核实只读复盘。')
+        msg.textContent=r.note||'未取得复盘结果。'
+      }
     }catch(e){
       if(current())msg.textContent=e.message+' 未自动重试。'
     }finally{
@@ -537,6 +562,7 @@ el('ask').addEventListener('submit',async e=>{
   const text=el('query').value.trim()
   if(!text||streaming||switching||taskBusy)return
   clearToolCard()
+  const requestEpoch=toolEpoch
   if(openWeeklyRequest(text))return
   const range=text.match(/今天|明天|未来[七7]天/)
   if(!text.startsWith('助理：') && range && /待办|提醒/.test(text) && /冲突|撞时间|重叠/.test(text) &&
@@ -613,7 +639,7 @@ el('ask').addEventListener('submit',async e=>{
         if(data.taskPlan)showPlan(data.taskPlan)
         if(data.done){
           if(el('access').checked)showContext(data,current)
-          if(data.toolProposal&&current===session)showToolCard(data.toolProposal,current)
+          if(data.toolProposal&&current===session&&requestEpoch===toolEpoch)showToolCard(data.toolProposal,current)
           done=true;stop.disabled=true
           metric.textContent=data.model+(data.rounds?" · "+data.rounds+" 轮规划":"")+(data.tools?.length?' · '+data.tools.join(' → '):'')+' · 首字（含排队）'+(data.firstMs/1000).toFixed(2)+' 秒'+
             (data.memorySaved===false?' · 未写入长期记忆':'')

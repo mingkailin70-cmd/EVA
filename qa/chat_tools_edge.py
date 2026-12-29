@@ -1,0 +1,108 @@
+"""Edge + 实际宿主和临时业务库。仅模型输出与公网响应使用合成数据。"""
+from contextlib import closing
+from pathlib import Path
+import json
+import os
+import tempfile
+import threading
+from urllib.parse import urlsplit, parse_qs
+from playwright.sync_api import sync_playwright, expect
+
+
+class Scripted:
+    status = "ready"
+
+    def ready(self):
+        return True
+
+    def stream(self, *args, **kwargs):
+        yield "@EV"
+        yield "A:" + json.dumps(dict(tool=self.tool, query="atlas"))
+
+
+def check(root):
+    os.environ.update(EVA_NO_MODEL="1", EVA_DB=str(root/"main.db"), EVA_PROJECT_DB=str(root/"projects.db"))
+    import server as s
+    import public_web as web
+    s.initialize()
+    s.engine = Scripted()
+    directory = root/"docs"
+    directory.mkdir()
+    file = directory/"demo.txt"
+    file.write_text("atlas catalogue 983", encoding="utf8")
+    project = s.PROJECTS.register("default", "sample", str(directory))
+    s.PROJECTS.select("default", project)
+    with closing(s.connect()) as db, db:
+        db.execute("insert into memory_access values('default')")
+        db.execute("insert into entries(kind,content) values('task','synthetic review')")
+    calls = []
+    web.network = lambda: 1
+
+    def fetch(url, route, guard, events):
+        guard()
+        calls.append(url)
+        assert urlsplit(url).hostname=="cn.bing.com"
+        assert parse_qs(urlsplit(url).query)["q"]==["atlas"]
+        html='<title>Fixture</title><h2><a href="https://docs.python.org/3/">Atlas handbook</a></h2>'
+        events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
+        return html
+
+    web.fetch = fetch
+    with s.ThreadingHTTPServer(("127.0.0.1",0),s.Handler) as http, sync_playwright() as pw:
+        s.PORT = http.server_port
+        threading.Thread(target=http.serve_forever,daemon=True).start()
+        browser = pw.chromium.launch(channel="msedge",chromium_sandbox=True)
+        try:
+            page=browser.new_page()
+            page.set_default_timeout(6500)
+            errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{s.PORT}/")
+            box=page.locator("#chat section")
+            run=box.locator("button").first
+
+            def propose(tool):
+                s.engine.tool=tool
+                page.fill("#query","合成流程检查")
+                page.click("#send")
+                expect(page.locator("#query")).to_have_value("")
+                expect(box).to_have_count(1)
+
+            propose("web.search")
+            run.click()
+            expect(run).to_have_text("确认搜索")
+            with page.expect_response("**/api/agent/research-desk"):
+                page.evaluate("window.dispatchEvent(new StorageEvent('storage',{key:'eva.accessChanged'}))")
+            expect(box).to_have_count(0)
+            assert not calls
+            propose("web.search")
+            run.click()
+            expect(run).to_have_text("确认搜索")
+            run.click()
+            expect(box).to_contain_text("Atlas handbook")
+            assert len(calls)==1
+            propose("project.search_passages")
+            run.click()
+            expect(run).to_have_text("同意本次读取")
+            run.click()
+            expect(box).to_contain_text("atlas catalogue 983")
+            propose("plan.review")
+            with page.expect_response("**/api/plan-tools") as pending:
+                run.click()
+            review=pending.value.json()
+            assert review["state"]=="preview_only" and review["writes"]==0
+            assert review["note"] and "目标进度" in review["note"]
+            expect(box.locator("p").first).to_have_text(review["note"])
+            assert not errors and len(calls)==1
+            with closing(s.connect()) as db:
+                assert [tuple(r) for r in db.execute("select content,done from entries")]==[("synthetic review",0)]
+            assert file.read_text(encoding="utf8")=="atlas catalogue 983"
+            print("PASS: scope invalidation, search receipt, project source, plan, original data")
+        finally:
+            browser.close()
+            http.shutdown()
+
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as d:
+        check(Path(d))
