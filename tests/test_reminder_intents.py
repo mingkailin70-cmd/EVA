@@ -26,3 +26,16 @@ class Intents(unittest.TestCase):
     def test_ignore_quotes_and_recurrence(self):
         for text in ("把「半小时后提醒我关火」翻译成英文", "每天晚上十点提醒我复盘", "提醒我吃饭"):
             self.assertIsNone(parse(text, self.now))
+
+    def test_shift_preview(self):
+        from reminder_intents import shift
+        due, title = parse("明天零点一刻提醒我记录温度", self.now)
+        earlier, kept = shift("提前半小时", due, title, self.now)
+        self.assertEqual((earlier.strftime("%d %H:%M"), kept), ("14 23:45", "记录温度"))
+        later, kept = shift("推迟两天，内容不变", due, title, self.now)
+        self.assertEqual((later.strftime("%d %H:%M"), kept), ("17 00:15", title))
+        for text in ("不要提前半小时", "延后一小时再发给同事", "推迟两天吗"):
+            self.assertIsNone(shift(text, due, title, self.now))
+        for text in ("提前一天", "延后零分钟", "推迟八天"):
+            with self.assertRaises(ValueError):
+                shift(text, due, title, self.now)

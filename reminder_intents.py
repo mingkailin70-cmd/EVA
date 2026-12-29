@@ -8,7 +8,7 @@ NUMBER = r"[0-9零〇一二两三四五六七八九十]{1,3}"
 RELATIVE = re.compile(rf"(半小时|({NUMBER})\s*(分钟|小时))\s*后\s*提醒我\s*([\s\S]+)")
 CALENDAR = re.compile(
     rf"(今天|明天|后天|今晚上?)\s*(上午|早上|中午|下午|晚上)?\s*"
-    rf"({NUMBER})\s*(?:[:：]\s*([0-9]{{2}})|点(?:\s*(半|{NUMBER}\s*分))?)"
+    rf"({NUMBER})\s*(?:[:：]\s*([0-9]{{2}})|点(?:\s*(半|[一三13]刻|{NUMBER}\s*分))?)"
     rf"\s*提醒我\s*([\s\S]+)"
 )
 
@@ -48,7 +48,12 @@ def parse(text, now=None):
     hour = number(digits)
     minute = int(numeric_minutes) if numeric_minutes else 0
     if word_minutes:
-        minute = 30 if word_minutes == "半" else number(word_minutes[:-1].strip())
+        if word_minutes == "半":
+            minute = 30
+        elif word_minutes.endswith("刻"):
+            minute = 15 * number(word_minutes[0])
+        else:
+            minute = number(word_minutes[:-1].strip())
     period = period or ("晚上" if day.startswith("今晚") else None)
     if period:
         if not 1 <= hour <= 12 or (period in ("晚上", "下午") and hour == 12):
@@ -62,3 +67,26 @@ def parse(text, now=None):
     if due <= now:
         raise ValueError("这个时间已经过去，请换一个未来时间。")
     return due, title.strip()
+
+SHIFT = re.compile(
+    rf"(?:请|帮我)?(?:把提醒)?(提前|推迟|延后|往前挪|往后挪|往后推)"
+    rf"\s*(半小时|({NUMBER})\s*(分钟|小时|天))"
+    r"(?:[，, ]+(?:其他|内容|事项|标题)(?:不变|别改|保持不变))?[。！!]?"
+)
+
+
+def shift(text, due, title, now):
+    """只调整已验证草稿的时间，保留事项原文。"""
+    match = SHIFT.fullmatch(text.strip())
+    if not match:
+        return None
+    direction, value, digits, unit = match.groups()
+    minutes = 30 if value == "半小时" else number(digits) * {"分钟": 1, "小时": 60, "天": 1440}[unit]
+    if not 1 <= minutes <= 7 * 24 * 60:
+        raise ValueError("请将调整幅度设在 1 分钟至 7 天内。")
+    if direction in ("提前", "往前挪"):
+        minutes = -minutes
+    adjusted = due + timedelta(minutes=minutes)
+    if due <= now or adjusted <= now:
+        raise ValueError("提醒时间已过，请重新指定。")
+    return adjusted, title

@@ -1301,6 +1301,13 @@ class Handler(BaseHTTPRequestHandler):
         explicit = re.fullmatch(r"提醒[：:]\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s+(.+)", user)
         at=datetime.now(timezone.utc)
         natural=None if explicit else reminder_intents.parse(user,at)
+        preview_epoch=None
+        if not explicit and not natural and carried and reminder_intents.SHIFT.fullmatch(user.strip()):
+            with closing(connect()) as db:
+                preview_epoch=session_memory.epoch(db,session)
+            previous=DRAFTS.validate(carried,preview_epoch,at=at)
+            if previous and previous["tool"]==reminder_preview.TOOL:
+                natural=reminder_intents.shift(user,*reminder_preview.fields(previous["query"]),at)
         if explicit or natural:
             if explicit:
                 query=" ".join(explicit.groups())
@@ -1312,6 +1319,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请指定未来的提醒时间。"},400)
             with closing(connect()) as db:
                 epoch=session_memory.epoch(db,session)
+            if preview_epoch is not None and epoch!=preview_epoch:
+                return self.output({"error":"会话已变化，请重新指定提醒。"},409)
             proposal["contract"]=chat_capabilities.CATALOG[reminder_preview.TOOL].contract()
             proposal["draftToken"]=DRAFTS.issue(session,proposal,epoch,day=chat_capabilities.reference_day(at))
             events=[dict(text="请核对提醒时间与事项，尚未添加。"),
