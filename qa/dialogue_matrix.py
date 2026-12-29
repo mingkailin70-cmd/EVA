@@ -95,6 +95,7 @@ class Matrix:
                     item["turns"].append(dict(q=question, text=answer, done=ok,
                         first_ms=end.get("firstMs"), elapsed_ms=elapsed,
                         client_first_ms=first, metrics=metrics, chars=len(answer),
+                        effort=[e["reasoning"] for e in events if "reasoning" in e],
                         tool=(end.get("toolProposal") or {}).get("tool"), error=end.get("error"),
                         diagnostics=end.get("proposalDiagnostics")))
                     if not ok:

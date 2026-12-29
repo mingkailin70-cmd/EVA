@@ -38,13 +38,15 @@ def answer(binding, review, infer, guard):
         if type(result) is not dict or set(result)!={"answer","sources"}:
             raise ValueError()
         text, numbers = result["answer"],result["sources"]
+        if text=="" and numbers==[]:
+            return dict(state="insufficient",text="现有片段不足以回答这个问题。",sources=[])
         if (type(text) is not str or not 1 <= len(text.strip()) <= 1000
                 or type(numbers) is not list or not 1 <= len(numbers) <= 3
                 or any(type(n) is not int or not 1 <= n <= len(rows) for n in numbers)
                 or len(set(numbers)) != len(numbers)):
             raise ValueError()
     except (ValueError,RecursionError,TypeError):
-        return dict(state="insufficient",text="未获得带有效出处的答复，请核对原文。",sources=[])
+        return dict(state="invalid",text="未获得带有效出处的答复，请核对原文。",sources=[])
     # Only the host may attach filenames, identifiers or verbatim source text.
     return dict(state="cited",text=text.strip(),sources=[
         dict(file=rows[n-1]["file"],ref=refs[n-1],quote=passages[n-1]["quote"],number=n)

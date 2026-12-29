@@ -33,7 +33,7 @@ class Followup(unittest.TestCase):
                     '{"answer":"x","sources":[1],"action":"save"}',
                     '{"answer":"x","sources":[1],"sources":[1]}','@EVA:{"tool":"web.search"}'):
             result=answer(self.bound,self.review,lambda p,q:raw,self.guard)
-            self.assertEqual(result["state"],"insufficient")
+            self.assertEqual(result["state"],"invalid")
             self.assertNotIn("x",result["text"])
         for refs in ([],["a","a"],[""]):
             with self.assertRaises(ValueError):

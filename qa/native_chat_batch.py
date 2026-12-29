@@ -73,7 +73,7 @@ def process_stats(proc):
                 peak_mib=round(counters.peak/1048576))
 
 
-def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, skip=frozenset()):
+def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, skip=frozenset(), passages=None):
     if any(k.startswith("EVA_") for k in os.environ):
         raise RuntimeError("需要独立环境")
     if "strata-poly.exe" in subprocess.check_output(
@@ -111,6 +111,9 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
             threading.Thread(target=http.serve_forever,daemon=True).start()
             base=f"http://127.0.0.1:{s.PORT}"
             try:
+                if passages is not None:
+                    passages.run(s,started+80,lambda:measure(s.engine,process_stats))
+                    report(passage_checks=passages.summary())
                 if matrix is not None and not followups:
                     matrix.run(client, base, started+80, engine.NAME, lambda: measure(s.engine,process_stats))
                     report(**matrix.summary(), gpu_mib=gpu(), batch_s=round(time.monotonic()-started,2))
@@ -148,7 +151,8 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     row=dict(id=index,status="done" if end.get("done") else "error",
                              actual=proposal.get("tool"),first_ms=end.get("firstMs"),
                              elapsed_ms=round(1000*elapsed),diagnostics=end.get("proposalDiagnostics") or {})
-                    row.update(client_first_ms=first,metrics=metrics,chars=len(text))
+                    row.update(client_first_ms=first,metrics=metrics,chars=len(text),
+                               effort=[e["reasoning"] for e in events if "reasoning" in e])
                     if "cpu_s" in metrics:
                         row.update(model_cpu_s=metrics["cpu_s"],model_rss_mib=metrics["rss_mib"],
                                    model_peak_mib=metrics["peak_mib"])

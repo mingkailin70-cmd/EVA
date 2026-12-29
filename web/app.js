@@ -674,7 +674,7 @@ function showToolCard(p,owner,turn){
                   if(result.completion!=='project_passage_answer'||result.writes!==0||
                      result.state!=='read_only'||!reply?.text||!Array.isArray(reply.sources))
                     throw Error('未获得有效回执。')
-                  if(reply.state==='insufficient'){status.textContent=reply.text;return}
+                  if(['insufficient','invalid'].includes(reply.state)){status.textContent=reply.text;return}
                   if(reply.state!=='cited'||!reply.sources.length||reply.sources.some(src=>{
                     const item=items[src.number-1]
                     return !item||item.ref!==src.ref||item.file!==src.file||!src.quote||!item.quote.startsWith(src.quote)

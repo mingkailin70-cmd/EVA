@@ -5,8 +5,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from qa.dialogue_matrix import Matrix
+from qa import window_metrics
 from qa.eva_metrics import route_manifest, summarize
 from qa.native_chat_batch import FOLLOWUPS
+from qa.passage_checks import PassageChecks
 
 SCOPE = "synthetic-development"
 
@@ -52,8 +54,12 @@ def plan(directory, revision):
 
 def summary(directory,revision):
     selected,matrix = plan(directory,revision)
-    return dict(revision=revision, complete_groups_only=summarize(route_manifest(FOLLOWUPS),selected.values()),
-                dialogue=matrix.summary(), finished=len(selected)==len(FOLLOWUPS) and
+    checks=PassageChecks(directory,revision).summary()
+    return dict(revision=revision, passage_checks=checks,
+                followup_stats=window_metrics.routing(selected.values()),
+                dialogue_stats=window_metrics.dialogue(matrix),
+                complete_groups_only=summarize(route_manifest(FOLLOWUPS),selected.values()),
+                dialogue=matrix.summary(), finished=not checks["missing"] and len(selected)==len(FOLLOWUPS) and
                 len(matrix.done)==len(matrix.selected))
 
 
@@ -63,10 +69,11 @@ def run(directory,revision):
     from qa.native_chat_batch import batch
     directory = Path(directory)
     selected,matrix = plan(directory,revision)
-    if len(selected)==len(FOLLOWUPS) and len(matrix.done)==len(matrix.selected):
+    checks=PassageChecks(directory,revision)
+    if not checks.summary()["missing"] and len(selected)==len(FOLLOWUPS) and len(matrix.done)==len(matrix.selected):
         return
     directory.mkdir(parents=True,exist_ok=True)
     with (directory/(uuid4().hex+".jsonl")).open("x",encoding="utf8") as log, \
          redirect_stdout(log), tempfile.TemporaryDirectory() as tmp:
         print(json.dumps(dict(revision=revision,scope=SCOPE)),flush=True)
-        batch(Path(tmp),followups=len(selected)<len(FOLLOWUPS),matrix=matrix,skip=frozenset(selected))
+        batch(Path(tmp),followups=len(selected)<len(FOLLOWUPS),matrix=matrix,skip=frozenset(selected),passages=checks)

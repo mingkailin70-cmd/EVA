@@ -1,0 +1,44 @@
+"""Aggregate only completed QA groups. Never copy evidence text into the summary."""
+from qa.eva_metrics import latency
+
+
+def performance(rows):
+    rows=list(rows)
+    metrics=[r.get("metrics",{}) for r in rows]
+    def dist(values):
+        return latency(v for v in values if v is not None)
+    def field(records,key):
+        return dist(r.get(key) for r in records)
+    known=[r for r in rows if r.get("effort")]
+    gpu=[g for m in metrics for g in m.get("gpu_after") or []]
+    return dict(n=len(rows),effort_observed=len(known),
+                escalations=sum(r["effort"]==["off","high"] for r in known),
+                client_first_ms=field(rows,"client_first_ms"),host_first_ms=field(rows,"first_ms"),
+                elapsed_ms=field(rows,"elapsed_ms"),chars=field(rows,"chars"),
+                protocol_first_ms=field(metrics,"first_protocol_ms"),
+                decode_tokens_s=field(metrics,"decode_tokens_s"),
+                process_cpu_s=field(metrics,"cpu_s"),rss_mib=field(metrics,"rss_mib"),
+                device_after={str(idx):dict(
+                    utilization_percent=field([g for g in gpu if g["index"]==idx],"utilization_percent"),
+                    used_mib=field([g for g in gpu if g["index"]==idx],"used_mib"))
+                    for idx in sorted({g["index"] for g in gpu})})
+
+
+def routing(rows):
+    rows=list(rows)
+    tools=[r for r in rows if r["expected"] is not None]
+    plain=[r for r in rows if r["expected"] is None]
+    return dict(expected_direct=performance(plain), expected_tool=performance(tools),
+                unexpected_proposals=sum(bool(r["actual"]) for r in plain),
+                wrong_or_missing_tool=sum(r["expected"]!=r["actual"] or
+                                          bool(r.get("diagnostics",{}).get("failure")) for r in tools))
+
+
+def dialogue(matrix):
+    def turns(group):
+        return [turn for row in matrix.history if row["status"]=="done"
+                and matrix.selected[row["id"]]["group"]==group for turn in row["turns"]]
+    ordinary=turns("问答")
+    return dict(ordinary=performance(ordinary), multi_turn=performance(turns("多轮")),
+                short_returns=sum(len(t["text"])<=120 for t in ordinary),
+                content_verified=0)
