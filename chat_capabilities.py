@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 import json
+import re
 import hashlib
 import reminder_preview
 import secrets
@@ -107,6 +108,17 @@ def checked_proposal(data):
 PREFIX = "@EVA:"
 
 
+_CANCEL = re.compile(
+    r"(?:请)?(?:先)?(?:取消(?:这次|这个|当前|刚才的)?(?:操作|提议|草稿|预览)?|"
+    r"算了|不用了|不要执行|别执行|停止执行|作废)(?:吧|了)?[。！!]?"
+)
+
+
+def cancels_preview(text):
+    """Only a complete stop request can consume a pending preview locally."""
+    return bool(_CANCEL.fullmatch(text.strip()))
+
+
 class PendingDrafts:
     """一轮内的提议，不是工具票据。仅保留未执行的关键词，不存结果。"""
     def __init__(self, clock=time.monotonic):
@@ -137,12 +149,14 @@ class PendingDrafts:
             if entry and type(token) is str and token.isascii() and secrets.compare_digest(entry[1],token):
                 del self.items[owner]
 
-    def take_turn(self, owner, token):
+    def take_turn(self, owner, token, *, matching_only=False):
         """进入新一轮就作废旧卡，包括本地快捷指令。仅持有令牌者可继续使用草稿。"""
         with self.lock:
-            entry = self.items.pop(owner, None)
+            entry = self.items.get(owner)
             if entry and type(token) is str and token.isascii() and secrets.compare_digest(entry[1],token):
-                return entry
+                return self.items.pop(owner)
+            if not matching_only:
+                self.items.pop(owner,None)
 
     def validate(self, entry, epoch, *, at=None):
         if not entry or entry[0]<=self.clock() or entry[2]!=self.fingerprint(epoch):

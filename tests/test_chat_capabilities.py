@@ -3,6 +3,17 @@ from chat_capabilities import route_stream, PendingDrafts
 
 
 class ChatCapabilities(unittest.TestCase):
+    def test_cancel_only_whole_request_and_preserve_newer_card(self):
+        from chat_capabilities import cancels_preview
+        for msg in ("取消", "请取消当前预览。", "先不用了", "算了吧"):
+            self.assertTrue(cancels_preview(msg))
+        for msg in ("取消是什么意思", "不要取消", "取消，换个方式", "取消明天的会议", "翻译「取消」"):
+            self.assertFalse(cancels_preview(msg))
+        drafts=PendingDrafts()
+        token=drafts.issue("owner",dict(tool="web.search",query="local"),1)
+        self.assertIsNone(drafts.take_turn("owner","old",matching_only=True))
+        self.assertIsNotNone(drafts.consume("owner",token,1))
+
     def test_protocol_after_prose_never_becomes_an_action(self):
         text='先说明一下。\r\n\n  @EVA:{"tool":"web.search","query":"private"}'
         for chunks in ([text],list(text),["先说明一下。\n"," @E","VA:","secret"]):

@@ -258,6 +258,13 @@ def check(root):
                 box.get_by_text("取消",exact=True).click()
             with closing(s.connect()) as db:
                 assert db.execute("select count(*) from entries").fetchone()[0]==1
+            cancelled=send_reminder("添加提醒：后天10:00，合成取消")
+            page.fill("#query","取消当前提议")
+            with page.expect_response("**/api/chat") as cancelled_reply:
+                page.click("#send")
+            last=json.loads(cancelled_reply.value.text().splitlines()[-1])
+            assert last["draftStatus"]=="discarded" and not last["toolProposal"]
+            expect(box.get_by_text("确认添加提醒",exact=True)).to_have_count(0)
             old=send_reminder("明天上午十点提醒我合成演练")
             s.engine.tool="reminder_revision"
             revised=send_reminder("往后挪半小时")
@@ -267,6 +274,7 @@ def check(root):
                     headers={"Origin":f"http://127.0.0.1:{s.PORT}"},
                     data=dict(session="default",action="confirm",draftToken=draft["draftToken"],query=draft["query"]))
                 assert r.status==409
+            replay(cancelled)
             replay(first)
             replay(old)
             for expected in ("created","already_exists"):

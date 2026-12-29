@@ -1297,16 +1297,30 @@ class Handler(BaseHTTPRequestHandler):
         session = session_key(payload.get("session", "default"))
         choice = payload.get("reasoning","auto")
         effort = route(user, choice)
-        carried = DRAFTS.take_turn(session,payload.get("draftToken"))
+        token=payload.get("draftToken")
+        if token is not None and chat_capabilities.cancels_preview(user):
+            with closing(connect()) as db:
+                epoch=session_memory.epoch(db,session)
+            removed=DRAFTS.consume(session,token,epoch)
+            message=("已取消这张未执行的提议卡。已完成的操作不受影响。" if removed else
+                     "这张提议卡已失效或不属于当前会话。没有撤销已执行的操作。")
+            events=[dict(text=message),dict(done=True,firstMs=0,model="本机提议管理",
+                    draftStatus="discarded" if removed else "unavailable",toolProposal=None)]
+            return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
+                               kind="application/x-ndjson")
+        shifting=token is not None and bool(reminder_intents.SHIFT.fullmatch(user))
+        carried = DRAFTS.take_turn(session,token,matching_only=shifting)
         explicit = re.fullmatch(r"提醒[：:]\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s+(.+)", user)
         at=datetime.now(timezone.utc)
         natural=None if explicit else reminder_intents.parse(user,at)
         preview_epoch=None
-        if not explicit and not natural and carried and reminder_intents.SHIFT.fullmatch(user.strip()):
+        if shifting:
             with closing(connect()) as db:
                 preview_epoch=session_memory.epoch(db,session)
             previous=DRAFTS.validate(carried,preview_epoch,at=at)
-            if previous and previous["tool"]==reminder_preview.TOOL:
+            if not previous:
+                return self.output({"error":"提议已失效，请重新指定时间和事项。"},409)
+            if previous["tool"]==reminder_preview.TOOL:
                 natural=reminder_intents.shift(user,*reminder_preview.fields(previous["query"]),at)
         if explicit or natural:
             if explicit:
