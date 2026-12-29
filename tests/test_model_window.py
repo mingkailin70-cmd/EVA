@@ -52,3 +52,23 @@ class Window(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 window.execute(None,None,None)
             restore.assert_called_once()
+
+    def test_inspection_rejects_invalid_resume(self):
+        with patch.object(window, "candidate") as archive, patch.object(window, "execute") as execute:
+            for value in ("", "../", "HEAD", window.FROZEN[:8], "0"*len(window.FROZEN)):
+                with self.assertRaises(RuntimeError):
+                    window.development(value, inspect_only=True)
+            archive.assert_not_called()
+            execute.assert_not_called()
+
+    def test_inspection_never_switches_model(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(window,"TREE",Path(temp)), \
+             patch.object(window,"candidate"), patch.object(window.sp,"run"), \
+             patch.object(window,"snapshot_summary",return_value={"finished":False}), \
+             patch.object(window,"execute") as execute, patch("builtins.print"):
+            revision = "1"*len(window.FROZEN)
+            folder = Path(temp)/"qa"/"evidence"/"windows"/revision
+            folder.mkdir(parents=True)
+            (folder/"checkpoint.jsonl").touch()
+            window.development(revision, inspect_only=True)
+            execute.assert_not_called()

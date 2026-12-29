@@ -172,25 +172,45 @@ def run(source, digest, output):
 DEV_SCRIPT = "import sys; from qa.dev_session import run; run(*sys.argv[1:])"
 
 
-def development():
-    from qa.dev_session import summary
-    require(not sp.check_output(["git","status","--porcelain"],cwd=TREE), "commit candidate first")
-    revision = sp.check_output(["git","log","-1","--format=%H","--","*.py","web"],
-                               cwd=TREE,text=True).strip()
-    require(len(revision) in (40,64) and all(ch in "0123456789abcdef" for ch in revision),
-            "missing candidate")
-    directory = TREE/"qa"/"evidence"/"windows"/revision
-    before = summary(directory,revision)
-    if before["finished"]:
-        print(json.dumps(before,ensure_ascii=False))
-        return
-    with candidate(revision) as folder:
+def snapshot_summary(folder, directory, revision):
+    # The matrix fingerprint includes product sources. Always validate inside the archive.
+    with tempfile.TemporaryDirectory() as temp:
+        report = Path(temp)/"summary.json"
         guarded(["-B","-X","utf8","-c",
-                 "import server, sys; from qa.dev_session import plan; "
-                 "from pathlib import Path; assert (Path.cwd().parents[1]/'models/IQ4_XS/tokenizer.json').is_file(); "
-                 "plan(*sys.argv[1:])",str(directory),revision],10,folder)
+                 "import json, sys; from pathlib import Path; from qa.dev_session import summary,plan; "
+                 "result=summary(Path(sys.argv[1]),sys.argv[2]); "
+                 "completed,matrix=plan(sys.argv[1],sys.argv[2]); "
+                 "result['batch']=dict(followup_turns=len(completed),selected=len(matrix.selected),"
+                 "done=len(matrix.done),remaining=len(matrix.selected)-len(matrix.done)); "
+                 "Path(sys.argv[3]).write_text(json.dumps(result),encoding='utf8')",
+                 str(directory),revision,str(report)],10,folder)
+        data = json.loads(report.read_text("utf8"))
+        require(data["revision"]==revision and type(data["finished"]) is bool,"invalid summary")
+        return data
+
+
+def development(resume=None, *, inspect_only=False):
+    if not inspect_only:
+        require(not sp.check_output(["git","status","--porcelain"],cwd=TREE), "commit candidate first")
+    revision = resume if resume is not None else sp.check_output(
+        ["git","log","-1","--format=%H","--","*.py","web"],cwd=TREE,text=True).strip()
+    require(len(revision)==len(FROZEN) and all(ch in "0123456789abcdef" for ch in revision),
+            "need full candidate hash")
+    directory = TREE/"qa"/"evidence"/"windows"/revision
+    if resume is not None:
+        require(directory.resolve()==directory and any(directory.glob("*.jsonl")),
+                "no local development checkpoint")
+        sp.run(["git","merge-base","--is-ancestor",revision,"HEAD"],cwd=TREE,check=True,timeout=10)
+    with candidate(revision) as folder:
+        before = snapshot_summary(folder,directory,revision)
+        if inspect_only or before["finished"]:
+            print(json.dumps(before,ensure_ascii=False))
+            return
+        guarded(["-B","-X","utf8","-c",
+                 "import server; from pathlib import Path; "
+                 "assert (Path.cwd().parents[1]/'models/IQ4_XS/tokenizer.json').is_file()"],10,folder)
         execute(folder,None,directory,revision=revision)
-    print(json.dumps(summary(directory,revision),ensure_ascii=False))
+        print(json.dumps(snapshot_summary(folder,directory,revision),ensure_ascii=False))
 
 
 def execute(folder, source, output, *, revision=None):
@@ -236,12 +256,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--development",action="store_true")
+    modes.add_argument("--resume-development",metavar="FULL_HASH")
+    modes.add_argument("--inspect-development",metavar="FULL_HASH")
     modes.add_argument("--run", nargs=3, metavar=("SOURCE","SHA256","OUTPUT"))
     args = parser.parse_args()
-    if args.development or args.run:
+    if args.development or args.run or args.resume_development is not None or args.inspect_development is not None:
         with exclusive(TREE/"state"/"qa-model-window.lock"):
-            if args.development:
-                development()
+            if not args.run:
+                inspect = args.inspect_development is not None
+                development(args.inspect_development if inspect else args.resume_development, inspect_only=inspect)
             else:
                 src, digest, dest = args.run
                 run(Path(src).resolve(strict=True), digest, Path(dest).resolve())
