@@ -358,13 +358,14 @@ def check(root):
                 assert db.execute("select count(*) from messages where content=?",(original,)).fetchone()[0]==1
             s.engine.tool="adaptive"
             s.engine.passes=[]
-            page.fill("#query","比较多个约束对计划的影响")
+            page.fill("#query","比较多个约束对计划的影响，限6字。")
             with page.expect_response("**/api/chat") as response:
                 page.click("#send")
             events=[json.loads(line) for line in response.value.text().splitlines()]
             assert events[-1]["done"] and not events[-1].get("toolProposal")
             assert [e["reasoning"] for e in events if "reasoning" in e]==["off","high"]
             assert s.engine.passes==["off","high"]
+            assert events[-1]["lengthCheck"]==dict(maxChars=6,chars=9,originalChars=9,revised=False,withinLimit=False)
             expect(page.locator("#chat")).to_contain_text("推理完成的合成答复")
             expect(box).to_have_count(0)
             s.engine.tool="revoke"

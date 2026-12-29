@@ -1437,7 +1437,6 @@ class Handler(BaseHTTPRequestHandler):
         automatic = choice=="auto"
         cap=response_length.limit(user)
         length_info={}
-        deepened=False
         prepared = None
         def load_input():
             nonlocal draft,reference_day,prepared
@@ -1504,16 +1503,14 @@ class Handler(BaseHTTPRequestHandler):
                 request=ModelInput("off",chat_capabilities.repair_prompt(),(),user,128)
                 return "".join(port.stream(stop,lambda: request))
             def deepen():
-                nonlocal deepened
                 if stop.is_set():
                     return ()
-                deepened=True
                 send({"reasoning":"high"})
                 return port.stream(stop,lambda:next_input("high"))
             parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,retry,
                                                 diagnostics,deepen=deepen if automatic else None)
             checked=response_length.enforce(parts,cap,
-                lambda:not (proposal or diagnostics or deepened or draft or effort!="off"),length_info,stop)
+                lambda:not (proposal or diagnostics),length_info,stop)
             return chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
 
         withheld=False
