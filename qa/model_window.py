@@ -1,0 +1,196 @@
+"""Read-only by default. Run only with a coordinated Dot input and fresh quota check."""
+import argparse
+from contextlib import closing
+import ctypes as c
+from ctypes import wintypes as w
+import hashlib
+import tempfile
+import zipfile
+import io
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess as sp
+import time
+from urllib.request import build_opener, ProxyHandler
+
+TREE = Path(__file__).resolve().parents[1]
+ROOT = TREE.parents[1]
+PYTHON = ROOT/"runtime/eva/Scripts/python.exe"
+FROZEN = "bc636485f86d7cc082cecebecef66666b889669dbd68135705dbac3cc79dcfe4"
+CLIENT = build_opener(ProxyHandler({}))
+
+
+def require(value, reason):
+    if not value:
+        raise RuntimeError(reason)
+
+
+def health():
+    with CLIENT.open("http://127.0.0.1:38117/api/health", timeout=2) as response:
+        data = json.load(response)
+    model = data["models"]["deep"]
+    require(model["ready"] and "IQ4_XS 32K" in model["name"]
+            and data["modelMode"] == "warm", "model unavailable")
+    return data
+
+
+def idle(db):
+    require(not db.execute("""SELECT EXISTS(SELECT 1 FROM project_index_jobs
+        WHERE state IN ('accepted','reading','indexing'))""").fetchone()[0], "index active")
+    require(not db.execute("""SELECT EXISTS(SELECT 1 FROM entries WHERE NOT done AND due IS NOT NULL
+        AND (julianday(due) IS NULL OR julianday(due) BETWEEN julianday('now','-5 minutes')
+        AND julianday('now','+10 minutes')))""").fetchone()[0], "near reminder")
+    # Conservative across cadence and midnight, including deferred quiet delivery.
+    require(not db.execute("""SELECT EXISTS(SELECT 1 FROM life_rules
+        WHERE time(clock) IS NULL OR
+        ((strftime('%s','2000-01-01 '||clock)-strftime('%s','2000-01-01 '||time('now','+8 hours'))
+          +86700)%86400)<=900 OR
+        (quiet AND time('now','+8 hours') BETWEEN '06:50:00' AND '07:05:00'))""").fetchone()[0],
+        "near recurring reminder")
+
+
+def powershell(script):
+    return sp.check_output(["pwsh","-NoProfile","-NonInteractive","-Command",
+                            "$ErrorActionPreference='Stop';"+script], cwd=ROOT,
+                           timeout=8, text=True).strip()
+
+
+CHECK = r"""
+$n=@(Get-NetTCPConnection -LocalPort 38117)
+$l=@($n | Where-Object State -eq Listen)
+if($l.Count -ne 1 -or $l[0].LocalAddress -ne '127.0.0.1' -or
+   @($n | Where-Object State -NotIn Listen,TimeWait,Closed).Count){throw 'busy'}
+$m=@(Get-CimInstance Win32_Process -Filter "Name='strata-poly.exe'")
+$s=Get-CimInstance Win32_Process -Filter "ProcessId=$($l[0].OwningProcess)"
+if($m.Count -ne 1 -or $m[0].ParentProcessId -ne $s.ProcessId -or
+   $m[0].ExecutablePath -ne 'D:\Desktop\agent\runtime\PolyStrata\strata-poly.exe' -or
+   $s.CommandLine -notlike '*D:\Desktop\agent\runtime\eva\Scripts\python.exe*server.py*'){throw 'ownership'}
+"$($s.ProcessId) $($m[0].ProcessId)"
+"""
+
+
+def preflight():
+    require(ROOT == Path("D:/Desktop/agent") and not any(k.startswith("EVA_") for k in os.environ),
+            "unexpected environment")
+    seen = set()
+    for _ in range(3):
+        data = health()
+        require(data["generation"] == {"phase":"idle","waiting":0}
+                and data["semantic"] == "idle", "busy")
+        seen.add(powershell(CHECK))
+        with closing(sqlite3.connect((ROOT/"state/eva.sqlite3").as_uri()+"?mode=ro",
+                                     uri=True, timeout=1)) as db:
+            idle(db)
+    require(len(seen)==1, "process changed")
+    return seen.pop()
+
+
+def restore():
+    # A terminated job may still be releasing the model. Never launch a second one.
+    powershell("""
+    $limit=(Get-Date).AddSeconds(5)
+    while(Get-Process -Name strata-poly -ErrorAction SilentlyContinue){
+        if((Get-Date) -gt $limit){throw 'model still present'}
+        Start-Sleep -Milliseconds 150
+    }
+    if(Get-NetTCPConnection -LocalPort 38117 -State Listen -ErrorAction SilentlyContinue){throw 'port occupied'}
+    """)
+    sp.run([PYTHON, ROOT/"launch.py", "--no-browser"], cwd=ROOT, timeout=18, check=True)
+    end = time.monotonic()+32
+    while True:
+        try:
+            health()
+            print("production ready", powershell(CHECK), flush=True)
+            return
+        except (RuntimeError, OSError):
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.5)
+
+
+def guarded(args, timeout, cwd=TREE):
+    # Windows job contains the suspended venv launcher and all descendants.
+    import _winapi as win
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = w.HANDLE
+    job = w.HANDLE(kernel.CreateJobObjectW(None, None))
+    require(job.value, "job creation failed")
+    proc = thread = None
+    try:
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on Win64.
+        require(c.sizeof(c.c_void_p)==8, "Win64 only")
+        limits = c.create_string_buffer(144)
+        w.DWORD.from_buffer(limits,16).value = 0x2000
+        require(kernel.SetInformationJobObject(job,9,c.byref(limits),144), "job limits failed")
+        proc, thread, _, _ = win.CreateProcess(str(PYTHON), sp.list2cmdline([str(PYTHON),*args]),
+            None,None,False,win.CREATE_NO_WINDOW | 4,None,str(cwd),sp.STARTUPINFO())
+        require(kernel.AssignProcessToJobObject(job,w.HANDLE(proc)), "job assignment failed")
+        require(kernel.ResumeThread(w.HANDLE(thread))==1, "resume failed")
+        if win.WaitForSingleObject(proc,int(timeout*1000)) != 0:
+            raise TimeoutError("batch time limit")
+        require(win.GetExitCodeProcess(proc)==0, "batch failed")
+    finally:
+        if proc:
+            if win.WaitForSingleObject(proc,0) != 0:
+                win.TerminateProcess(proc,1)
+            win.CloseHandle(proc)
+        if thread:
+            win.CloseHandle(thread)
+        kernel.CloseHandle(job)
+
+
+@contextmanager
+def candidate():
+    archive = sp.check_output(["git","archive","--format=zip",FROZEN], cwd=TREE, timeout=20)
+    with tempfile.TemporaryDirectory(dir=TREE.parent, prefix="eva-frozen-") as folder:
+        with zipfile.ZipFile(io.BytesIO(archive)) as files:
+            files.extractall(folder)
+        yield Path(folder)
+
+
+def run(source, digest, output):
+    require(not output.exists() and output.parent.is_dir(), "need new output")
+    with candidate() as folder:
+        data = source.read_bytes()
+        require(hashlib.sha256(data).hexdigest()==digest.lower(), "input mismatch")
+        sealed = folder/"batch.jsonl"
+        with sealed.open("xb") as f:
+            f.write(data)
+        del data
+        guarded(["-B","-X","utf8","-c",
+                 "from qa.blind_chat import *; import io, server; "
+                 "Blind(Path('batch.jsonl'),io.StringIO())"],10,folder)
+        execute(folder, sealed, output)
+
+
+def execute(folder, source, output):
+    server, model = map(int, preflight().split())
+    start = time.monotonic()
+    marker = ROOT/"state/stop-38117"
+    with marker.open("xb"):
+        pass
+    try:
+        powershell(f"""
+        Wait-Process -Id {server},{model} -Timeout 5 -ErrorAction SilentlyContinue
+        if(Get-Process -Id {server},{model} -ErrorAction SilentlyContinue){{throw 'still running'}}
+        if(Get-Process -Name strata-poly -ErrorAction SilentlyContinue){{throw 'occupied'}}
+        if(Get-NetTCPConnection -LocalPort 38117 -State Listen -ErrorAction SilentlyContinue){{throw 'listener'}}
+        """)
+        guarded(["-B","-X","utf8","-m","qa.blind_chat",str(source),str(output)],100,folder)
+    finally:
+        restore()
+        print("window seconds",round(time.monotonic()-start,2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", nargs=3, metavar=("SOURCE","SHA256","OUTPUT"))
+    args = parser.parse_args()
+    if args.run:
+        src, digest, dest = args.run
+        run(Path(src).resolve(strict=True), digest, Path(dest).resolve())
+    else:
+        print("idle", preflight())
