@@ -302,19 +302,42 @@ _CLAIM = re.compile(
     re.I)
 
 
+_ACK = ("好的","好","没问题","收到","可以")
+_SUBJECT = ("我已","我刚刚","已","刚刚","提醒已","待办已","日程已","邮件已","文件已")
+_ENGLISH = tuple("i"+aux+" "+adv+verb for aux in ("","'ve"," have") for adv in ("","just ")
+                 for verb in ("sent","emailed","scheduled","deleted","uploaded","downloaded","saved","submitted"))
+
+
+def possible_claim(text):
+    """Release a conversational opening as soon as it diverges from a claim."""
+    if not text:
+        return True
+    if text[0] in "Ii":
+        head=text.lower()
+        return any(head.startswith(x) or x.startswith(head) for x in _ENGLISH)
+    for word in _ACK:
+        if word.startswith(text):
+            return True
+        if text.startswith(word):
+            rest=text[len(word):]
+            text=rest.lstrip("，,！!。 ")
+            if text==rest:
+                return False
+            break
+    return any(text.startswith(x) or x.startswith(text) for x in _SUBJECT)
+
+
 def guarded_answer(parts, user, proposal, diagnostics, length_info):
     """Buffer only ambiguous opening words. Drain a rejected completion before returning."""
     if _COPY_REQUEST.search(user):
         yield from parts
         return
-    starts=("我已","我刚刚","已","刚刚","好","没问题","收到","可以","提醒已","待办已","日程已","邮件已","文件已","i ","i'")
     parts=iter(parts)
     opening = ""
     for piece in parts:
         opening += piece
         plain = opening.lstrip(" \t\r\n*#✅✔️")
-        head=plain[:5].lower()
-        if proposal or diagnostics or not any(head.startswith(x) or x.startswith(head) for x in starts):
+        if proposal or diagnostics or not possible_claim(plain.replace("**","").rstrip("*")):
             break
         if len(opening)>=64 or re.search(r"[。！？!?\n]",plain[5:]):
             break

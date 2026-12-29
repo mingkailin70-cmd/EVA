@@ -154,7 +154,7 @@ class ChatCapabilities(unittest.TestCase):
 
     def test_unverified_opening_claims_drained(self):
         from chat_capabilities import guarded_answer, NO_ACTION
-        for answer in ("好的，已帮你设置了明早的提醒。", "我已经发送邮件。", "提醒已添加。", "I've scheduled it."):
+        for answer in ("好的，**已帮你添加提醒**。","好的，已帮你设置了明早的提醒。", "我已经发送邮件。", "提醒已添加。", "I've scheduled it."):
             for i in range(len(answer)+1):
                 stream=iter([answer[:i],answer[i:],"后续内容"])
                 diag,info={},{"withinLimit":True}
@@ -173,3 +173,11 @@ class ChatCapabilities(unittest.TestCase):
             yield "我的"
             self.fail()
         self.assertEqual(next(guarded_answer(stream(),"解释",{},{},{})),"我的")
+
+    def test_conversational_prefix_released_before_next_chunk(self):
+        from chat_capabilities import guarded_answer
+        for phrase in ("可以先", "好的，我们", "好处", "没问题，先", "收到，我会", "I have a", "I think"):
+            def stream():
+                yield from phrase
+                self.fail("waited past a clear non-action prefix")
+            self.assertTrue(phrase.startswith(next(guarded_answer(stream(),"说明",{},{},{}))))
