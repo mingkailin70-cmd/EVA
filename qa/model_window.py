@@ -177,7 +177,8 @@ def development():
     require(not sp.check_output(["git","status","--porcelain"],cwd=TREE), "commit candidate first")
     revision = sp.check_output(["git","log","-1","--format=%H","--","*.py","web"],
                                cwd=TREE,text=True).strip()
-    require(len(revision)==40, "missing candidate")
+    require(len(revision) in (40,64) and all(ch in "0123456789abcdef" for ch in revision),
+            "missing candidate")
     directory = TREE/"qa"/"evidence"/"windows"/revision
     before = summary(directory,revision)
     if before["finished"]:
