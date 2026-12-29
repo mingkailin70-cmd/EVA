@@ -143,10 +143,10 @@ def guarded(args, timeout, cwd=TREE):
 
 
 @contextmanager
-def candidate():
+def candidate(revision=FROZEN):
     # Windows can drop empty values from the native environment after patch.dict.
     # Preserve the caller's full Git configuration including explicitly empty values.
-    archive = sp.check_output(["git","archive","--format=zip",FROZEN], cwd=TREE,
+    archive = sp.check_output(["git","archive","--format=zip",revision], cwd=TREE,
                               env=os.environ.copy(), timeout=20)
     with tempfile.TemporaryDirectory(dir=TREE.parent, prefix="eva-frozen-") as folder:
         with zipfile.ZipFile(io.BytesIO(archive)) as files:
@@ -169,7 +169,32 @@ def run(source, digest, output):
         execute(folder, sealed, output)
 
 
-def execute(folder, source, output):
+DEV_SCRIPT = """
+import sys, json, tempfile
+from pathlib import Path
+from qa.native_chat_batch import batch
+from qa.dialogue_matrix import Matrix
+with open(sys.argv[1], "x", encoding="utf8") as log, tempfile.TemporaryDirectory() as tmp:
+    sys.stdout = log
+    print(json.dumps({"revision":sys.argv[2],"scope":"synthetic-development"}),flush=True)
+    batch(Path(tmp),followups=True,matrix=Matrix(Path(sys.argv[1]).with_suffix(".json")))
+"""
+
+
+def development():
+    revision = sp.check_output(["git","rev-parse","HEAD"],cwd=TREE,text=True).strip()
+    require(not sp.check_output(["git","status","--porcelain"],cwd=TREE), "commit candidate first")
+    output = TREE/"qa"/"evidence"/("development-"+revision[:12]+".jsonl")
+    require(not output.exists() and not output.with_suffix(".json").exists(), "batch already exists")
+    with candidate(revision) as folder:
+        guarded(["-B","-X","utf8","-c",
+                 "import server, qa.native_chat_batch, qa.dialogue_matrix; "
+                 "from pathlib import Path; assert (Path.cwd().parents[1]/'models/IQ4_XS/tokenizer.json').is_file()"],
+                10,folder)
+        execute(folder,None,output,revision=revision)
+
+
+def execute(folder, source, output, *, revision=None):
     server, model = map(int, preflight().split())
     start = time.monotonic()
     marker = ROOT/"state/stop-38117"
@@ -182,7 +207,9 @@ def execute(folder, source, output):
         if(Get-Process -Name strata-poly -ErrorAction SilentlyContinue){{throw 'occupied'}}
         if(Get-NetTCPConnection -LocalPort 38117 -State Listen -ErrorAction SilentlyContinue){{throw 'listener'}}
         """)
-        guarded(["-B","-X","utf8","-m","qa.blind_chat",str(source),str(output)],100,folder)
+        command = (["-c",DEV_SCRIPT,str(output),revision] if revision else
+                   ["-m","qa.blind_chat",str(source),str(output)])
+        guarded(["-B","-X","utf8",*command],98,folder)
     finally:
         restore()
         print("window seconds",round(time.monotonic()-start,2))
@@ -190,9 +217,13 @@ def execute(folder, source, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--run", nargs=3, metavar=("SOURCE","SHA256","OUTPUT"))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--development",action="store_true")
+    modes.add_argument("--run", nargs=3, metavar=("SOURCE","SHA256","OUTPUT"))
     args = parser.parse_args()
-    if args.run:
+    if args.development:
+        development()
+    elif args.run:
         src, digest, dest = args.run
         run(Path(src).resolve(strict=True), digest, Path(dest).resolve())
     else:

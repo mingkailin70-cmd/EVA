@@ -1,5 +1,7 @@
 """开发集只读对话。每次落盘保留完整历史，按整组对话续跑。"""
 import hashlib
+from contextlib import nullcontext
+from qa.decode_metrics import read_events
 import json
 import os
 from pathlib import Path
@@ -22,7 +24,7 @@ class Matrix:
         self.selected = {c["id"]: c for c in self.manifest if c["group"] in {"问答", "多轮"}}
         root = Path(__file__).resolve().parents[1]
         sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                   for p in [*root.glob("*.py"), Path(__file__), root/"qa/native_chat_batch.py"]}
+                   for p in [*root.glob("*.py"), Path(__file__), root/"qa/native_chat_batch.py", root/"qa/decode_metrics.py"]}
         self.key = digest([self.manifest, sources])
         self.history = []
         self.done = {}
@@ -65,7 +67,7 @@ class Matrix:
         return dict(coverage=summarize(self.manifest, rows.values()),
                     failed_attempts=sum(r["status"]=="error" for r in self.history))
 
-    def run(self, client, base, deadline, model):
+    def run(self, client, base, deadline, model, measure=None):
         attempted = {r["id"] for r in self.history}
         for key in sorted(self.selected, key=attempted.__contains__):
             case = self.selected[key]
@@ -81,14 +83,18 @@ class Matrix:
                 req = Request(base+"/api/chat", json.dumps(dict(session=session,text=question)).encode(),
                               {"Content-Type":"application/json","Origin":base})
                 try:
-                    with client.open(req, timeout=min(35,deadline-start)) as response:
-                        events = [json.loads(line) for line in response]
+                    with (measure() if measure else nullcontext({})) as metrics:
+                        start = time.monotonic()
+                        with client.open(req, timeout=max(.1,min(35,deadline-start))) as response:
+                            events, first = read_events(response,start)
+                        elapsed = round((time.monotonic()-start)*1000)
                     end = events[-1] if events else {}
                     answer = "".join(e.get("text","") for e in events)
                     ok = bool(end.get("done") and answer.strip() and not any(end.get(k) for k in
                               ("toolProposal","error","usedMemories","proposalDiagnostics")))
                     item["turns"].append(dict(q=question, text=answer, done=ok,
-                        first_ms=end.get("firstMs"), elapsed_ms=round((time.monotonic()-start)*1000),
+                        first_ms=end.get("firstMs"), elapsed_ms=elapsed,
+                        client_first_ms=first, metrics=metrics, chars=len(answer),
                         tool=(end.get("toolProposal") or {}).get("tool"), error=end.get("error"),
                         diagnostics=end.get("proposalDiagnostics")))
                     if not ok:

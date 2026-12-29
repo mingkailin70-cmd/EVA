@@ -8,6 +8,7 @@ import threading
 import time
 from urllib.request import build_opener, ProxyHandler, Request
 from uuid import uuid4
+from qa.decode_metrics import measure, read_events
 from qa.eva_metrics import route_manifest, summarize
 
 # 评审数据只存在于 QA。可选合成回执，不授权任何联网或真实项目读写。
@@ -26,6 +27,10 @@ CASES = [
 
 
 FOLLOWUPS = [
+    ("n","明天的提醒如果撞在一起，能不能先给我一个错开时间的方案，先别动原来的安排？","tasks.suggest_move"),
+    ("n","不用调整了，我只想知道明天有没有冲突。","tasks.conflicts"),
+    ("o","我打算下周分三次复习，帮我调出可以自己选时间的地方。","plan.week_slots"),
+    ("o","先不排了。用一句话解释什么是间隔复习。",None),
     ("i","帮我上网查一下自然博物馆的参观公告，地点是杭州。","web.search"),
     ("i","地点换成成都，只看官网。","web.search"),
     ("i","先别搜了，也不用找替代网站。",None),
@@ -107,7 +112,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None):
             base=f"http://127.0.0.1:{s.PORT}"
             try:
                 if matrix is not None and not followups:
-                    matrix.run(client, base, started+80, engine.NAME)
+                    matrix.run(client, base, started+80, engine.NAME, lambda: measure(s.engine,process_stats))
                     report(**matrix.summary(), gpu_mib=gpu(), batch_s=round(time.monotonic()-started,2))
                     return
                 rows=[]
@@ -121,19 +126,18 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None):
                         request["draftToken"]=pending.pop(owner)
                     body=json.dumps(request).encode()
                     req=Request(base+"/api/chat",body,{"Origin":base,"Content-Type":"application/json"})
-                    before=process_stats(s.engine.proc)
-                    t=time.monotonic()
                     try:
-                        with client.open(req,timeout=35) as r:
-                            events=[json.loads(line) for line in r]
+                        with measure(s.engine,process_stats) as metrics:
+                            t=time.monotonic()
+                            with client.open(req,timeout=35) as r:
+                                events, first = read_events(r,t)
+                            elapsed=time.monotonic()-t
                         if not events:
                             raise ValueError("missing events")
                     except (OSError,ValueError) as exc:
                         rows.append(dict(id=index,status="error",error=type(exc).__name__))
                         report(**rows[-1])
                         break
-                    elapsed=time.monotonic()-t
-                    after=process_stats(s.engine.proc)
                     end=events[-1]
                     proposal=end.get("toolProposal") or {}
                     if followups and proposal.get("draftToken"):
@@ -142,9 +146,10 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None):
                     row=dict(id=index,status="done" if end.get("done") else "error",
                              actual=proposal.get("tool"),first_ms=end.get("firstMs"),
                              elapsed_ms=round(1000*elapsed),diagnostics=end.get("proposalDiagnostics") or {})
-                    if before and after:
-                        row.update(model_cpu_s=round(after["cpu_s"]-before["cpu_s"],3),
-                                   model_rss_mib=after["rss_mib"],model_peak_mib=after["peak_mib"])
+                    row.update(client_first_ms=first,metrics=metrics,chars=len(text))
+                    if "cpu_s" in metrics:
+                        row.update(model_cpu_s=metrics["cpu_s"],model_rss_mib=metrics["rss_mib"],
+                                   model_peak_mib=metrics["peak_mib"])
                     if text and not proposal and end.get("done") and not row["diagnostics"]:
                         row["visible_tokens_per_wall_s"]=round(len(s.engine.tok.encode(text).ids)/elapsed,2)
                     if receipts and expected and row["status"]=="done" and row["actual"]==expected:
@@ -155,10 +160,10 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None):
                     row["draft_attached"]="draftToken" in request
                     rows.append(row)
                     report(**row,q=question,expected=expected,query=proposal.get("query"),
-                           error=end.get("error"),text=text[:240])
+                           error=end.get("error"),text=text)
                 report(routing=summarize(route_manifest(suite),rows), synthetic_receipts=receipts)
                 if matrix is not None and time.monotonic()-started < 72:
-                    matrix.run(client, base, started+80, engine.NAME)
+                    matrix.run(client, base, started+80, engine.NAME, lambda: measure(s.engine,process_stats))
                     report(**matrix.summary())
                 report(gpu_mib=gpu(),batch_s=round(time.monotonic()-started,2))
             finally:
