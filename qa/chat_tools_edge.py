@@ -284,6 +284,16 @@ def check(root):
                     box.get_by_text("确认添加提醒",exact=True).click()
                 assert receipt.value.json()["state"]==expected,receipt.value.text()
                 expect(box).to_contain_text("实际时间 "+receipt.value.json()["when"])
+            receipt_data=receipt.value.json()
+            page.fill("#query","刚才那条提醒是几点？")
+            with page.expect_response("**/api/chat") as follow:
+                page.click("#send")
+            events=[json.loads(line) for line in follow.value.text().splitlines()]
+            assert events[-1]["model"]=="本机提醒回执" and receipt_data["when"] in events[0]["text"]
+            replayed=page.request.post(f"http://127.0.0.1:{s.PORT}/api/chat",
+                headers={"Origin":f"http://127.0.0.1:{s.PORT}"},
+                data=dict(session="default",text="刚才那条提醒是几点？",receiptToken=receipt_data["receiptToken"]))
+            assert "失效" in replayed.text() and receipt_data["when"] not in replayed.text()
             replay(revised)
             with closing(s.connect()) as db,db:
                 assert [r[0] for r in db.execute("select due from entries where content='合成演练'")]==[revised["reminder"]["utc"]]

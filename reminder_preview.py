@@ -1,6 +1,7 @@
 """Host validation and one-shot commit for a single local reminder."""
 from datetime import datetime, timedelta, timezone
 import re
+import hashlib
 
 BJ = timezone(timedelta(hours=8))
 TOOL = "reminders.create"
@@ -46,3 +47,24 @@ def save(db, query, now):
     if not row or tuple(row)!=("task",title,stamp,0):
         raise RuntimeError("reminder verification failed")
     return dict(state="created",writes=1,id=key,when=due.strftime("%Y-%m-%d %H:%M:%S"))
+
+TIME_QUERY = re.compile(
+    r"(?=.*(?:刚才|刚刚|提醒|那条|这条|定在|设在|定的|设的|到期))(?:请问|帮我确认一下)?(?:刚才|刚刚)?(?:的)?(?:那条|这条|那个|这个)?(?:提醒)?"
+    r"(?:是|定在|设在|设置在|安排在|定的|设的)?(?:几点(?:钟)?|什么时候|什么时间|哪天)"
+    r"(?:提醒我|提醒|响|到期)?(?:的|来着|呢)?[？?。]?"
+)
+
+
+def receipt_key(db, key):
+    row=db.execute("SELECT content,due FROM entries WHERE id=? AND kind='task' AND done=0",(key,)).fetchone()
+    if not row:
+        return None
+    return key, row[1], hashlib.sha256(row[0].encode()).digest()
+
+
+def receipt_answer(db, binding, now):
+    if binding and binding==receipt_key(db,binding[0]):
+        due=datetime.fromisoformat(binding[1])
+        if due>now:
+            return f"这条提醒定在北京时间 {due.astimezone(BJ):%Y-%m-%d %H:%M:%S}。"
+    return "这张回执已失效或提醒状态已变化，请刷新待办核对。"

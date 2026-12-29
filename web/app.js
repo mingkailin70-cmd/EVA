@@ -453,7 +453,7 @@ for(const [form,kind,input] of [['task','task','tasktext']]){
 for(const b of document.querySelectorAll('.example'))b.addEventListener('click',()=>{el('query').value=b.textContent;el('query').focus()})
 
 // 只接受宿主返回的提议。正文、历史消息和网页片段均不能触发操作。
-let toolEpoch=0, disposeToolCard=()=>{}, askFromCard=null, pendingDraft=null
+let toolEpoch=0, disposeToolCard=()=>{}, askFromCard=null, pendingDraft=null, pendingReceipt=null
 // 只跨页发布会话的随机轮次号。查询、票据、提议内容均不进入本地存储。
 function turnKey(owner){return 'eva.chatTurn.'+owner}
 function markTurn(owner){
@@ -469,6 +469,7 @@ function sameTurn(owner,id){
 }
 function clearToolCard(keepDraft=false){
   ++toolEpoch
+  pendingReceipt=null
   askFromCard=null
   pendingDraft=null
   disposeToolCard(keepDraft===true)
@@ -599,6 +600,7 @@ function showToolCard(p,owner,turn){
         if(typeof r.when!=='string'||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r.when)||
            r.when.slice(0,16)!==p.reminder.when.slice(0,16)||(r.writes&&r.when!==p.reminder.when))
           throw Error('无法核对实际提醒时间，请刷新待办。')
+        pendingReceipt=()=>current()?r.receiptToken:undefined
         msg.textContent=(r.writes?'已添加提醒':'同一分钟已有相同提醒，未重复添加')+' #'+r.id+' · 实际时间 '+r.when+'（北京时间） · '+p.reminder.title
         await refresh(false).catch(()=>notify('请刷新待办核对。'))
         return
@@ -733,6 +735,7 @@ el('ask').addEventListener('submit',async e=>{
   const text=el('query').value.trim()
   if(!text||streaming||switching||taskBusy)return
   if(askFromCard?.(text))return
+  const receiptToken=pendingReceipt?.()
   const draftToken=pendingDraft?.()
   clearToolCard(!!draftToken)
   const requestEpoch=toolEpoch
@@ -782,7 +785,7 @@ el('ask').addEventListener('submit',async e=>{
   try{
     const res=await fetch('/api/chat',{
       method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,session:current,reasoning:el('effort').value,draftToken})
+      body:JSON.stringify({text,session:current,reasoning:el('effort').value,draftToken,receiptToken})
     })
     if(!res.ok)throw Error((await res.json()).error)
     const reader=res.body.getReader(),decoder=new TextDecoder()

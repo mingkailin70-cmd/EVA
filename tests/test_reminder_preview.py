@@ -52,3 +52,17 @@ class Reminders(unittest.TestCase):
             self.assertEqual(new["writes"],1)
             self.assertEqual(new["when"],"2027-01-01 00:00:55")
             self.assertEqual(save(self.db,query,now)["id"],new["id"])
+
+    def test_receipt_rechecks_live_row(self):
+        from reminder_preview import receipt_key, receipt_answer, TIME_QUERY
+        self.assertFalse(TIME_QUERY.fullmatch("几点？"))
+        self.assertFalse(TIME_QUERY.fullmatch("把提醒改到几点合适？"))
+        with self.db:
+            self.db.execute("begin immediate")
+            r=save(self.db,"2027-01-01 00:16 记录",self.now)
+            key=receipt_key(self.db,r["id"])
+            self.assertIn(r["when"],receipt_answer(self.db,key,self.now))
+            self.db.execute("UPDATE entries SET content='其他'")
+            self.assertNotIn(r["when"],receipt_answer(self.db,key,self.now))
+            self.db.execute("DELETE FROM entries")
+            self.assertIn("失效",receipt_answer(self.db,key,self.now))

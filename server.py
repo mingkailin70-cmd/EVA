@@ -72,6 +72,7 @@ unknown_native = None
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
 DRAFTS = chat_capabilities.PendingDrafts()
+REMINDER_RECEIPTS = chat_capabilities.PendingDrafts()
 
 
 def make_demand():
@@ -547,10 +548,16 @@ class Handler(BaseHTTPRequestHandler):
                     with closing(connect()) as db,db:
                         db.execute("BEGIN IMMEDIATE")
                         now=datetime.now(timezone.utc)
-                        draft=DRAFTS.consume(owner,payload["draftToken"],session_memory.epoch(db,owner),at=now)
+                        epoch=session_memory.epoch(db,owner)
+                        draft=DRAFTS.consume(owner,payload["draftToken"],epoch,at=now)
                         if draft!={"tool":reminder_preview.TOOL,"query":payload["query"]}:
                             raise ValueError("草稿失效或内容不符，请重新提出提醒。")
                         result=reminder_preview.save(db,draft["query"],now)
+                        binding=reminder_preview.receipt_key(db,result["id"])
+                        if binding is None:
+                            raise RuntimeError("missing receipt")
+                    result["receiptToken"]=REMINDER_RECEIPTS.issue(owner,
+                        dict(tool=reminder_preview.TOOL,query=binding),epoch,day=chat_capabilities.reference_day(now))
                 except ValueError as exc:
                     return self.output({"error":str(exc)},409)
                 except (sqlite3.Error,RuntimeError):
@@ -1297,6 +1304,16 @@ class Handler(BaseHTTPRequestHandler):
         session = session_key(payload.get("session", "default"))
         choice = payload.get("reasoning","auto")
         effort = route(user, choice)
+        receipt=REMINDER_RECEIPTS.take_turn(session,payload.get("receiptToken"),matching_only=True)
+        if "receiptToken" in payload and reminder_preview.TIME_QUERY.fullmatch(user):
+            with closing(connect()) as db:
+                db.execute("BEGIN")
+                at=datetime.now(timezone.utc)
+                valid=REMINDER_RECEIPTS.validate(receipt,session_memory.epoch(db,session),at=at)
+                answer=reminder_preview.receipt_answer(db,valid and valid["query"],at)
+            events=[dict(text=answer),dict(done=True,firstMs=0,model="本机提醒回执",toolProposal=None)]
+            return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
+                               kind="application/x-ndjson")
         token=payload.get("draftToken")
         if token is not None and chat_capabilities.cancels_preview(user):
             with closing(connect()) as db:
