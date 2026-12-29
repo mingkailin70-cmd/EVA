@@ -1,9 +1,40 @@
 """Explicit response length contracts. Plain chat stays streaming and is never truncated."""
 import re
 # Only standalone constraints at the boundary, not numbers inside quoted material.
+_DIGITS = "零一二三四五六七八九"
+_COUNT = r"([1-9][0-9]{0,3}|[零一二三四五六七八九两十百千]{1,8})"
 _MAX = re.compile(r"(?:请)?(?:全文|总共|回答|回复|输出|字数|总字数|正文|答案)?"
-                  r"(?:不超过|最多|至多|限|控制在)\s*([1-9][0-9]{0,3})\s*(?:个)?字(?:符)?(?:以内|内)?")
-_IN = re.compile(r"(?:请)?(?:用|在|限定在)?\s*([1-9][0-9]{0,3})\s*(?:个)?字(?:符)?(?:以内|内)(?:回答|回复|完成)?")
+                  r"(?:不超过|最多|至多|限|控制在)\s*" + _COUNT + r"\s*(?:个)?字(?:符)?(?:以内|内)?")
+_IN = re.compile(r"(?:请)?(?:用|在|限定在)?\s*" + _COUNT + r"\s*(?:个)?字(?:符)?(?:以内|内)(?:回答|回复|完成)?")
+
+
+def _count(value):
+    if value.isascii():
+        return int(value)
+    if value=="两":
+        return 2
+    value=re.sub("两(?=[千百])","二",value)
+    # Accept conventional place values only. Do not guess whether 一百二 means 102 or 120.
+    match=re.fullmatch(r"(?:([一二三四五六七八九])千)?(?:零?([一二三四五六七八九])百)?"
+                       r"(?:零?([一二三四五六七八九]?)十)?(?:零?([一二三四五六七八九]))?",value)
+    if not match:
+        return None
+    parts=[]
+    total=0
+    skipped=False
+    for digit,unit,weight in zip(match.groups(),"千百十 ",(1000,100,10,1)):
+        if digit is None:
+            skipped=bool(parts)
+            continue
+        if skipped:
+            parts.append("零")
+            skipped=False
+        digit=digit or "一"
+        total+=_DIGITS.index(digit)*weight
+        if parts or weight!=10 or digit!="一":
+            parts.append(digit)
+        parts.append(unit.strip())
+    return total if "".join(parts)==value else None
 
 
 def limit(text):
@@ -20,7 +51,10 @@ def limit(text):
     for part in (clauses[0],clauses[-1]):
         match = _MAX.fullmatch(part.strip()) or _IN.fullmatch(part.strip())
         if match:
-            values.add(int(match[1]))
+            count=_count(match[1])
+            if count is None:
+                return None
+            values.add(count)
     return values.pop() if len(values)==1 else None
 
 
@@ -32,7 +66,7 @@ _BRIEF = re.compile(
 
 def prefers_brief(text):
     """A standalone style request sets a soft target, never a hard user limit."""
-    if any(c in text for c in ('"', '“', '「', '『', '‘', '`', '《')) or re.search(r"\d\s*个?字",text):
+    if any(c in text for c in ('"', '“', '「', '『', '‘', '`', '《')) or re.search(_COUNT+r"\s*个?字",text):
         return False
     parts=re.split(r"[，,。；;！!？?\n]",text.strip().rstrip("。！!？?"))
     return len(parts)>1 and any(_BRIEF.fullmatch(p.strip()) for p in (parts[0],parts[-1]))

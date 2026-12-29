@@ -39,7 +39,7 @@ class Scripted:
             return
         if self.tool=="length":
             self.passes.append(args[0])
-            assert len(self.passes)==1 and args[3]=="改写成通知，不超过8字。"
+            assert len(self.passes)==1 and args[3]=="改写成通知，不超过八字。"
             yield "未经批准不得"
             yield "搬走十五箱物资。"
             return
@@ -357,7 +357,7 @@ def check(root):
                 assert db.execute("select content from messages where role='user' order by rowid desc limit 1").fetchone()[0]=="请简洁回答，说明风的成因"
             s.engine.tool="length"
             s.engine.passes=[]
-            page.fill("#query","改写成通知，不超过8字。")
+            page.fill("#query","改写成通知，不超过八字。")
             with page.expect_response("**/api/chat") as revised_reply:
                 page.click("#send")
             events=[json.loads(line) for line in revised_reply.value.text().splitlines()]

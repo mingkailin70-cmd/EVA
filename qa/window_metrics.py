@@ -36,11 +36,24 @@ def routing(rows):
                                           bool(r.get("diagnostics",{}).get("failure")) for r in tools))
 
 
+def brevity(turns):
+    from response_length import prefers_brief,limit
+    soft=[t for t in turns if prefers_brief(t["q"]) and limit(t["q"]) is None]
+    def consistent(t):
+        check=t.get("length_check") or {}
+        size=len(t["text"])
+        return (check.get("targetChars")==120 and check.get("chars")==size
+                and check.get("withinTarget") is (size<=120))
+    return dict(requested=len(soft),within_target=sum(len(t["text"])<=120 for t in soft),
+                missing_or_inconsistent=sum(not consistent(t) for t in soft),
+                performance=performance(soft))
+
+
 def dialogue(matrix):
     def turns(group):
         return [turn for row in matrix.history if row["status"]=="done"
                 and matrix.selected[row["id"]]["group"]==group for turn in row["turns"]]
     ordinary=turns("问答")
-    return dict(ordinary=performance(ordinary), multi_turn=performance(turns("多轮")),
+    return dict(ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
                 short_returns=sum(len(t["text"])<=120 for t in ordinary),
                 content_verified=0)

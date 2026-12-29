@@ -49,3 +49,13 @@ class Length(unittest.TestCase):
         self.assertEqual("".join(result),"文"*130)
         self.assertFalse(info["withinTarget"])
         self.assertNotIn("withinLimit",info)
+
+    def test_spelled_out_caps(self):
+        from response_length import prefers_brief
+        for token,n in (("两",2),("十",10),("十八",18),("三十",30),("两百",200),
+                        ("一百零五",105),("一百一十",110),("三千零二十",3020),("九千九百九十九",9999)):
+            self.assertEqual(limit(f"请用{token}字以内回答，介绍剪纸"),n)
+        for invalid in ("零","零五","两十","十十","一百二","一千二十","一千零三百"):
+            self.assertIsNone(limit(f"写摘要，限{invalid}字"))
+        self.assertIsNone(limit("最多五十字，介绍剪纸，限40字"))
+        self.assertFalse(prefers_brief("简单一点，限两百字"))

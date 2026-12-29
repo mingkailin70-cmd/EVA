@@ -108,7 +108,7 @@ class Matrix:
                         client_first_ms=first, metrics=metrics, chars=len(answer),
                         effort=[e["reasoning"] for e in events if "reasoning" in e],
                         tool=(end.get("toolProposal") or {}).get("tool"), error=end.get("error"),
-                        diagnostics=end.get("proposalDiagnostics")))
+                        length_check=end.get("lengthCheck"),diagnostics=end.get("proposalDiagnostics")))
                     if not ok:
                         item["error"] = "incomplete or unexpected response"
                         break
