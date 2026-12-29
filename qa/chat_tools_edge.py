@@ -16,6 +16,12 @@ class Scripted:
         return True
 
     def stream(self, *args, **kwargs):
+        if kwargs.get("max_tokens")==512:
+            assert not args[2]
+            data=json.loads(args[3])
+            assert data=={"titles":[{"number":1,"title":"Atlas handbook"}],"question":"哪个条目看起来像手册？"}
+            yield "第 1 条的标题包含 handbook。"
+            return
         yield "@EV"
         yield "A:" + json.dumps(dict(tool=self.tool, query="atlas"))
 
@@ -81,6 +87,19 @@ def check(root):
             run.click()
             expect(box).to_contain_text("Atlas handbook")
             assert len(calls)==1
+            key=next(iter(s.research_desk.jobs))
+            try:
+                s.research_desk.ask_titles("another",key,"test",None)
+                raise AssertionError("wrong session accepted")
+            except PermissionError:
+                pass
+            box.locator("input[type=checkbox]").check()
+            page.fill("#query","哪个条目看起来像手册？")
+            page.click("#send")
+            expect(box).to_contain_text("第 1 条的标题包含 handbook")
+            assert key not in s.research_desk.jobs
+            with closing(s.connect()) as db:
+                assert not db.execute("select 1 from messages where content like '%手册%' or content like '%handbook%'").fetchone()
             propose("project.search_passages")
             run.click()
             expect(run).to_have_text("同意本次读取")

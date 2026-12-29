@@ -811,6 +811,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output({"error":"请从本机工作台操作。"},403)
                 try:
                     owner = session_key(payload.pop("session", None))
+                    if payload.get("action")=="ask_titles":
+                        if set(payload)!={"action","id","question"}:
+                            raise ValueError()
+                        def infer_titles(prompt, raw):
+                            return model_port().complete_idle(GENERATION,ModelInput("off",prompt,(),raw,512))
+                        try:
+                            answer=research_desk.ask_titles(owner,payload["id"],payload["question"],infer_titles)
+                        except (Busy,TimeoutError,RuntimeError):
+                            return self.output({"error":"模型忙或暂不可用，本次追问未完成。"},503)
+                        return self.output(answer)
                     if payload.get("action")=="compare_claim":
                         def infer_claim(prompt,raw):
                             return model_port().complete_idle(GENERATION,ModelInput("off",prompt,(),raw,160))

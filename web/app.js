@@ -453,9 +453,10 @@ for(const [form,kind,input] of [['task','task','tasktext']]){
 for(const b of document.querySelectorAll('.example'))b.addEventListener('click',()=>{el('query').value=b.textContent;el('query').focus()})
 
 // 只接受宿主返回的提议。正文、历史消息和网页片段均不能触发操作。
-let toolEpoch=0, disposeToolCard=()=>{}
+let toolEpoch=0, disposeToolCard=()=>{}, askFromCard=null
 function clearToolCard(){
   ++toolEpoch
+  askFromCard=null
   disposeToolCard()
   disposeToolCard=()=>{}
 }
@@ -535,11 +536,37 @@ function showToolCard(p,owner){
           if(url.protocol!=='https:'||url.username||url.password||hit.query!==approvedQuery)continue
           count++
           const row=lifeNode(box,'p','')
-          const a=lifeNode(row,'a',hit.title||url.hostname)
+          const a=lifeNode(row,'a',count+'. '+(hit.title||url.hostname))
           a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
           lifeNode(row,'small',' · '+url.hostname)
         }
         msg.textContent=count?'Bing 返回 '+count+' 条可展示链接，尚未核验原页。':'未找到可展示结果，未切换搜索引擎。'
+        if(count){
+          const label=lifeNode(box,'label','')
+          const check=lifeNode(label,'input','')
+          check.type='checkbox'
+          label.append('下条消息仅追问前 '+Math.min(count,10)+' 条标题（临时，不联网、不保存）')
+          askFromCard=text=>{
+            if(!current()||!check.checked||!ticket)return false
+            check.disabled=true
+            askFromCard=null
+            const field=el('query')
+            field.value=''
+            lifeNode(box,'p','追问 · '+text)
+            const reply=lifeNode(box,'p','正在本机分析标题，关闭即可放弃结果。')
+            call({action:'ask_titles',id:ticket,question:text}).then(result=>{
+              if(!current())return
+              if(result.state!=='titles_only'||result.writes!==0||!result.text)throw Error('没有可展示的回答。')
+              reply.textContent='仅依据标题，未核验原页 · '+result.text
+            }).catch(e=>{
+              if(current())reply.textContent='未完成标题追问。'+e.message
+            }).finally(()=>{
+              ticket=null
+              if(current())el('chat').scrollTop=el('chat').scrollHeight
+            })
+            return true
+          }
+        }
       }else if(kb){
         if(r.completion!=='registered_project_kb_search')throw Error(r.note||'未取得项目原文。')
         const d=r.observations.find(o=>o.tool===p.tool).data
@@ -552,7 +579,7 @@ function showToolCard(p,owner){
     }catch(e){
       if(current())msg.textContent=e.message+' 未自动重试。'
     }finally{
-      if(run.disabled){release();run.remove();cancel.textContent='关闭'}
+      if(run.disabled){if(!current()||!askFromCard)release();run.remove();cancel.textContent='关闭'}
       if(current())el('chat').scrollTop=el('chat').scrollHeight
     }
   }
@@ -561,6 +588,7 @@ el('ask').addEventListener('submit',async e=>{
   e.preventDefault()
   const text=el('query').value.trim()
   if(!text||streaming||switching||taskBusy)return
+  if(askFromCard?.(text))return
   clearToolCard()
   const requestEpoch=toolEpoch
   if(openWeeklyRequest(text))return
