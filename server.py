@@ -1356,10 +1356,16 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             send({"cancelToken": token, "ahead": ahead, "reasoning": effort})
 
-        proposal = {}
+        proposal, diagnostics = {}, {}
         def produce(stop):
             send({"starting": True})
-            return chat_capabilities.route_stream(port.stream(stop, load_input), proposal)
+            def retry():
+                if stop.is_set():
+                    raise ValueError()
+                # 只重读本轮用户请求，不把旧的记忆、模型输出或权限带入重试。
+                request=ModelInput("off",chat_capabilities.repair_prompt(),(),user,128)
+                return "".join(port.stream(stop,lambda: request))
+            return chat_capabilities.route_stream(port.stream(stop, load_input), proposal, retry, diagnostics)
 
         def emit(piece):
             nonlocal first_ms
@@ -1390,7 +1396,7 @@ class Handler(BaseHTTPRequestHandler):
                 suggestion=SUGGEST.automatic(session,user)
             except sqlite3.Error:
                 logging.warning("Memory suggestion skipped")
-            send({"done": True, "toolProposal":proposal or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
+            send({"done": True, "toolProposal":proposal or None, "proposalDiagnostics":diagnostics, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
                   "durationMs": round((time.monotonic() - started) * 1000)})
         except OSError:
             # 最后一包断开时 SQLite 可能已提交，不自动重发。

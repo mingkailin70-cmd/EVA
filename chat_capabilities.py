@@ -38,15 +38,29 @@ def checked_proposal(data):
 PREFIX = "@EVA:"
 GUIDE = (
     "\n能直接回答时照常回答。若当前需求需要以下能力，请先提出一个只读步骤，"
-    "只输出一行 " + PREFIX + '{"tool":"能力名","query":"精简检索词或复盘主题"}，'
+    "只输出一行 " + PREFIX + '{"tool":"能力名","query":"精简检索词或复盘主题"}'
+    "。使用英文双引号，tool 必须逐字复制下列标识符，右花括号后立即结束。"
     "不要代码块。结合上下文消解指代，禁止把隐私、记忆原文或凭据放入公开查询词。"
     "需要最新事实或原始链接时提议检索，用户拒绝联网则不得提议联网。"
     "无法确定必要信息时直接提问。提议不代表执行成功。可用能力："
-    + "；".join(f"{k}（{v.description}）" for k, v in CATALOG.items())
+    + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False)
 )
 
 
-def route_stream(chunks, proposal):
+def repair_prompt():
+    return ("重新根据用户原始请求选择一个工具。仅返回 JSON 对象，恰好包含 tool 和 query 两个字符串字段，"
+            "不要前缀、注释或代码围栏。不确定、用户拒绝或不能安全处理时返回 {}。"
+            "公开检索不得包含个人信息或凭据。工具名与用途："
+            + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False))
+
+
+def parse_proposal(raw):
+    if len(raw)>1024:
+        raise ValueError("oversize")
+    return checked_proposal(json.loads(raw,object_pairs_hook=strict_object))
+
+
+def route_stream(chunks, proposal, retry=None, diagnostics=None):
     """只缓冲可能的控制前缀，普通回答继续流式传输。异常提议也要读完引擎。"""
     buf = ""
     plain = False
@@ -68,8 +82,19 @@ def route_stream(chunks, proposal):
         try:
             if len(buf) > 1024:
                 raise ValueError()
-            proposal.update(checked_proposal(json.loads(buf[len(PREFIX):], object_pairs_hook=strict_object)))
-        except (ValueError, RecursionError):
+            try:
+                proposal.update(parse_proposal(buf[len(PREFIX):]))
+            except json.JSONDecodeError:
+                if diagnostics is not None:
+                    diagnostics["initial"]="invalid_json"
+                if retry is None:
+                    raise
+                # 首次生成已经排空。只允许一次重新提议，不修补原文、不重放任何工具。
+                proposal.update(parse_proposal(retry()))
+        except (ValueError, RecursionError) as exc:
+            if diagnostics is not None:
+                diagnostics["failure"]=("invalid_json" if isinstance(exc,json.JSONDecodeError)
+                                        else "schema_or_limit")
             yield "未能核对工具请求，未执行操作。请明确查询范围。"
             return
         yield "建议" + CATALOG[proposal["tool"]].description + "。请核对范围，尚未执行。"

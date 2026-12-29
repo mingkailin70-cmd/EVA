@@ -3,6 +3,29 @@ from chat_capabilities import route_stream
 
 
 class ChatCapabilities(unittest.TestCase):
+    def test_one_retry_only_after_syntax_error(self):
+        from unittest.mock import Mock
+        retry=Mock(return_value='{"tool":"plan.review","query":"进度"}')
+        data,diag={},{}
+        list(route_stream(["@EVA:{"],data,retry,diag))
+        retry.assert_called_once_with()
+        self.assertEqual(data["tool"],"plan.review")
+        self.assertEqual(diag,{"initial":"invalid_json"})
+        retry.reset_mock()
+        for malformed in ['{"tool":"unknown","query":"a"}','{"tool":"plan.review","query":"a","nonce":"b"}',
+                          '{"tool":"plan.review","query":"a","query":"b"}',"x"*1100]:
+            data={}
+            list(route_stream(["@EVA:"+malformed],data,retry))
+            self.assertFalse(data)
+        retry.assert_not_called()
+
+    def test_invalid_retry_is_closed(self):
+        data,diag={},{}
+        reply="".join(route_stream(["@EVA:{"],data,lambda:"[]",diag))
+        self.assertFalse(data)
+        self.assertIn("未执行",reply)
+        self.assertEqual(diag["failure"],"schema_or_limit")
+
     def test_plain_immediate(self):
         def chunks():
             yield "普通"

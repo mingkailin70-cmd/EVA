@@ -1,0 +1,91 @@
+"""原生单模型批次。需外部协调独占窗口，不自行停正式服务。"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+from urllib.request import build_opener, ProxyHandler, Request
+from uuid import uuid4
+
+# 评审数据只存在于 QA。仅调用聊天，不授权任何联网或真实项目读写。
+CASES = [
+    ("a", "风筝为什么飞得起来？用一句话说。", None),
+    ("a", "帮我在线找一份刚才这个主题的科普原文，给出链接。", "web.search"),
+    ("b", "从我已经登记的项目资料中查找验收标准的原文。", "project.search_passages"),
+    ("c", "请读取我的日程和目标进度，复盘今天。", "plan.review"),
+    ("d", "别上网，直接告诉我怎样给羊毛衫除静电，限两点。", None),
+    ("e", "查一下现在上海科技馆官网公布的入馆须知。", "web.search"),
+    ("f", "请把‘查看我的日程’翻译为英语，只给译文。", None),
+    ("g", "在我授权的项目目录里搜一下安装步骤，注明出处。", "project.search_passages"),
+    ("h", "我只有十分钟，介绍一个不用器械的室内小游戏。", None),
+    ("h", "换成两个人玩的，简单一点。", None),
+]
+
+
+def report(**data):
+    print(json.dumps(data, ensure_ascii=False), flush=True)
+
+
+def gpu():
+    return subprocess.check_output(["nvidia-smi", "--query-gpu=memory.used,memory.total",
+                                    "--format=csv,noheader,nounits"], timeout=4, text=True).strip()
+
+
+def batch(tmp):
+    if any(k.startswith("EVA_") for k in os.environ):
+        raise RuntimeError("需要独立环境")
+    if "strata-poly.exe" in subprocess.check_output(
+            ["tasklist", "/FI", "IMAGENAME eq strata-poly.exe"], timeout=5).lower().decode("ascii","ignore"):
+        raise RuntimeError("模型已被占用")
+    assets = Path(__file__).resolve().parents[3]
+    if not (assets/"models/IQ4_XS/tokenizer.json").is_file():
+        raise RuntimeError("缺少模型")
+    os.environ.update(EVA_DB=str(tmp/"test.db"), EVA_PROJECT_DB=str(tmp/"registry.db"),
+                      EVA_ENGINE_ASSETS=str(assets))
+    import server as s
+    import engine
+    # 权重仍从只读资源目录加载，运行日志使用临时目录。
+    engine.ROOT = tmp
+    (tmp/"state").mkdir()
+    s.initialize()
+    client = build_opener(ProxyHandler({}))
+    started = time.monotonic()
+    watchdog = threading.Timer(98, s.engine.shutdown)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        s.engine.start()
+        report(ready_s=round(time.monotonic()-started,2),model=engine.NAME,gpu_mib=gpu())
+        with s.ThreadingHTTPServer(("127.0.0.1",0),s.Handler) as http:
+            s.PORT=http.server_port
+            threading.Thread(target=http.serve_forever,daemon=True).start()
+            base=f"http://127.0.0.1:{s.PORT}"
+            prefix=uuid4().hex[:10]
+            try:
+                for owner,question,expected in CASES:
+                    if time.monotonic()-started>80:
+                        break
+                    body=json.dumps(dict(session=prefix+owner,text=question)).encode()
+                    req=Request(base+"/api/chat",body,{"Origin":base,"Content-Type":"application/json"})
+                    t=time.monotonic()
+                    with client.open(req,timeout=35) as r:
+                        events=[json.loads(line) for line in r]
+                    end=events[-1]
+                    proposal=end.get("toolProposal") or {}
+                    report(q=question,expected=expected,actual=proposal.get("tool"),query=proposal.get("query"),
+                           first_ms=end.get("firstMs"),elapsed_ms=round(1000*(time.monotonic()-t)),
+                           done=end.get("done",False),error=end.get("error"),diagnostics=end.get("proposalDiagnostics"),
+                           text="".join(row.get("text","") for row in events)[:240])
+                report(gpu_mib=gpu(),batch_s=round(time.monotonic()-started,2))
+            finally:
+                http.shutdown()
+    finally:
+        watchdog.cancel()
+        s.engine.shutdown()
+
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as d:
+        batch(Path(d))
