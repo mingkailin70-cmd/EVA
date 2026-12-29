@@ -109,10 +109,21 @@ with tempfile.TemporaryDirectory(dir=root) as tmp,tempfile.TemporaryDirectory(pr
             panel=page.locator("#outline-action");out=page.locator("#outline-list")
             topic="采购预算核查";pending="付款确认单（待人工补查）"
             checklist={"topic":topic,"pending":pending}
-            def open_checklist():
+            def read_outline(query):
                 page.fill("#outline-question","采购预算");page.click("#outline-start")
-                panel.locator("input").fill("采购预算");panel.get_by_role("button",name="核对本步范围").click()
-                unified_body,unified=confirm_read(lambda:panel.get_by_role("button",name="同意仅本次读取").click())
+                panel.locator("input").fill(query);panel.get_by_role("button",name="核对本步范围").click()
+                return confirm_read(lambda:panel.get_by_role("button",name="同意仅本次读取").click())
+
+            # 全项目检索同样要显示部分命中，但不能将其当作可导出的完整结果。
+            limited_body,limited=read_outline("采购预算 付款确认")
+            assert not limited["items"] and "excerptOffer" not in limited_body
+            expect(out).to_contain_text("未匹配词项：付款确认")
+            expect(out).to_contain_text("不支持完整结论")
+            for item in partial:expect(out).to_contain_text(item["quote"])
+            expect(out.locator("fieldset input[type=checkbox]")).to_have_count(0)
+
+            def open_checklist():
+                unified_body,unified=read_outline("采购预算")
                 assert unified_body.get("excerptOffer") and unified["comparison"]["amountReviews"]==[review]
                 assert {x["ref"] for x in unified["items"]}==set(expected)
                 checks=out.locator("fieldset input[type=checkbox]");expect(checks).to_have_count(2)

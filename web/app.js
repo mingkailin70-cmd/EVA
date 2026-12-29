@@ -899,6 +899,17 @@ async function previewGoalAttention(g,box){
   }
 }
 let moveTicket=null
+// 同会话的新预览会使其他标签页的旧票失效，仅同步界面，不共享票据。
+let moveTabs
+try{moveTabs=new BroadcastChannel('eva-plan-move')}catch{} // 不支持时仍由服务端复核。
+if(moveTabs)moveTabs.onmessage=({data})=>{
+  if(data?.owner!==session)return
+  const panel=document.querySelector('.move-preview[data-reschedule]')
+  if(!panel)return
+  moveTicket=null
+  panel.remove()
+  goalStatus.textContent='另一标签页已申请新的改期预览，请重新预览。'
+}
 // 离开工作台或废弃预览时，尽力撤销未提交票据，不改时间。
 function cancelMove(ticket){
   if(ticket===moveTicket)moveTicket=null
@@ -915,10 +926,12 @@ async function previewMove(g,box){
   lockGoals(true)
   const panel=lifeNode(box,'div','正在核对未来七天的空档…')
   panel.className='move-preview'
+  panel.dataset.reschedule=''
   panel.setAttribute('role','status')
   try{
     const data=await req('/api/goals',{action:'review_move',session:owner,id:g.id})
     const ticket=data.token?{owner,token:data.token}:null
+    moveTabs?.postMessage({owner})
     if(owner!==session||revision!==weekRevision||!panel.isConnected){discardMove(ticket);return}
     moveTicket=ticket
     const reasons={not_scheduled:'原来未安排',past_slot:'原时段已过',registered_conflict_or_outside_window:'时间冲突或超出可用时段'}

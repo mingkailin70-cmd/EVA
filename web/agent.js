@@ -820,9 +820,10 @@ for(const app of ['Word','Excel']){
           if(data.selectedSources){
             put(row,'p','结果仅限所选登记文件；原已批准项目整体仍参与版本校验，不是物理仅读取所选文件。');
             for(const source of data.selectedSources)put(row,'p',source.file+' · SHA-256 '+source.sha256);
-            if(data.coverage?.missingTerms?.length)put(row,'p','所选文件未匹配词项：'+data.coverage.missingTerms.join('、'));
-            showPartialEvidence(row,data.coverage,'outline-kb-partial-');
           }
+          if(data.coverage?.missingTerms?.length)put(row,'p',(data.selectedSources?'所选文件':'')+'未匹配词项：'+data.coverage.missingTerms.join('、'));
+          showPartialEvidence(row,data.coverage,'outline-kb-partial-');
+          if(data.truncated)put(row,'p','仅展示部分匹配结果，请缩小检索范围以核对其余内容。');
           for(const p of data.pdfNoTextPages||[])put(row,'p',p.file+' PDF 第 '+p.page+' 页 OCR 未识别文本，不代表该页无内容；原文件 SHA-256 '+p.content_sha256+' · 渲染 SHA-256 '+p.render_sha256);
           if(data.method==='word_pair')put(row,'p',data.budgetStatus==='equal'?
             '同名预算、同单位的两笔金额数值相等。期间和统计口径仍需核对。':data.budgetDifference?
