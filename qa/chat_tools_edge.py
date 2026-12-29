@@ -16,6 +16,14 @@ class Scripted:
         return True
 
     def stream(self, *args, **kwargs):
+        if self.tool=="reminder_revision":
+            body=json.loads(args[3])
+            assert body["previous_unexecuted_proposal"]["tool"]=="reminders.create"
+            assert body["current_request"]=="往后挪半小时"
+            from datetime import datetime,timedelta
+            changed=datetime.fromisoformat(body["previous_unexecuted_proposal"]["query"][:16])+timedelta(minutes=30)
+            yield "@EVA:"+json.dumps(dict(tool="reminders.create",query=f"{changed:%Y-%m-%d %H:%M} 合成演练"))
+            return
         if self.tool=="adaptive":
             self.passes.append(args[0])
             if args[0]=="off":
@@ -229,6 +237,40 @@ def check(root):
             with closing(s.connect()) as db,db:
                 assert db.execute("select count(*) from entries where due=?",(due,)).fetchone()[0]==2
                 db.execute("delete from entries where due=?",(due,))
+            def send_reminder(text):
+                page.fill("#query",text)
+                with page.expect_response("**/api/chat") as resp:
+                    page.click("#send")
+                result=json.loads(resp.value.text().splitlines()[-1])
+                expect(box.get_by_text("确认添加提醒",exact=True)).to_be_visible()
+                return result["toolProposal"]
+            first=send_reminder("明天上午十点提醒我合成演练")
+            with page.expect_response("**/api/chat/discard"):
+                box.get_by_text("取消",exact=True).click()
+            with closing(s.connect()) as db:
+                assert db.execute("select count(*) from entries").fetchone()[0]==1
+            old=send_reminder("明天上午十点提醒我合成演练")
+            s.engine.tool="reminder_revision"
+            revised=send_reminder("往后挪半小时")
+            assert "10:30" in revised["query"]
+            def replay(draft):
+                r=page.request.post(f"http://127.0.0.1:{s.PORT}/api/chat/reminder",
+                    headers={"Origin":f"http://127.0.0.1:{s.PORT}"},
+                    data=dict(session="default",action="confirm",draftToken=draft["draftToken"],query=draft["query"]))
+                assert r.status==409
+            replay(first)
+            replay(old)
+            for expected in ("created","already_exists"):
+                if expected=="already_exists":
+                    send_reminder("明天上午十点半提醒我合成演练")
+                with page.expect_response("**/api/chat/reminder") as receipt:
+                    box.get_by_text("确认添加提醒",exact=True).click()
+                assert receipt.value.json()["state"]==expected,receipt.value.text()
+                expect(box).to_contain_text("10:30")
+            replay(revised)
+            with closing(s.connect()) as db,db:
+                assert [r[0] for r in db.execute("select due from entries where content='合成演练'")]==[revised["reminder"]["utc"]]
+                db.execute("delete from entries where content='合成演练'")
             s.engine.tool="adaptive"
             s.engine.passes=[]
             page.fill("#query","比较多个约束对计划的影响")

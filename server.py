@@ -11,6 +11,7 @@ import life
 import proactive
 import experience
 import desktop_alert
+import reminder_preview
 import reminder_intents
 import supervisor
 import task_loop
@@ -524,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
             agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
-            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/discard","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
+            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/discard","/api/chat/reminder","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
 
@@ -535,6 +536,25 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
                 DRAFTS.discard(session_key(payload["session"]),payload["draftToken"])
                 return self.output({"state":"closed"})
+            if self.path == "/api/chat/reminder":
+                if self.headers.get("Origin")!="http://"+self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台确认。"},403)
+                if set(payload)!={"session","draftToken","query","action"} or payload["action"]!="confirm":
+                    raise ValueError()
+                owner=session_key(payload["session"])
+                try:
+                    with closing(connect()) as db,db:
+                        db.execute("BEGIN IMMEDIATE")
+                        now=datetime.now(timezone.utc)
+                        draft=DRAFTS.consume(owner,payload["draftToken"],session_memory.epoch(db,owner),at=now)
+                        if draft!={"tool":reminder_preview.TOOL,"query":payload["query"]}:
+                            raise ValueError("草稿失效或内容不符，请重新提出提醒。")
+                        result=reminder_preview.save(db,draft["query"],now)
+                except ValueError as exc:
+                    return self.output({"error":str(exc)},409)
+                except (sqlite3.Error,RuntimeError):
+                    return self.output({"error":"未能核对写入，请先刷新待办。"},503)
+                return self.output(result)
             if self.path == "/api/chat/agenda":
                 if self.headers.get("Origin")!="http://"+self.headers["Host"]:
                     return self.output({"error":"请从本机工作台确认。"},403)
@@ -1255,26 +1275,11 @@ class Handler(BaseHTTPRequestHandler):
     def local_intent(self, user):
         # 只有用户明确输入的指令能写待办或记忆，模型输出从不执行。
         action = re.fullmatch(r"(待办|记住)[：:]\s*(.+)", user, re.S)
-        reminder = re.fullmatch(r"提醒[：:]\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s+(.+)", user)
         if action:
             word, content = action.groups()
             kind = "task" if word == "待办" else "memory"
             new_entry({"kind":kind,"content":content})
             return ("已添加待办：" if kind == "task" else "已保存记忆：") + content
-        if reminder:
-            day, clock, title = reminder.groups()
-            local = datetime.fromisoformat(day+"T"+clock+"+08:00")
-            if local <= datetime.now(timezone.utc):
-                raise ValueError("提醒时间必须在未来。")
-            new_entry({"kind":"task","content":title,"due":local.isoformat()})
-            return f"已添加待办：{title}。提醒时间：{day} {clock}（北京时间，到期后进入提醒收件箱）。"
-        natural = reminder_intents.parse(user)
-        if natural:
-            due, title = natural
-            new_entry({"kind": "task", "content": title, "due": due.isoformat()})
-            return f"已添加待办：{title}。提醒时间：{due:%Y-%m-%d %H:%M}（北京时间）。"
-        if re.match(r"^(提醒我|每[天周月]|下周|周[一二三四五六日天])", user) and "提醒" in user:
-            return "请说清具体时间，例如「明天下午两点提醒我拿快递」。周期提醒请在「今日」中设置。"
         if user.rstrip("？?。 ") in ("我的待办", "今天待办", "今天有什么待办"):
             tasks = [e for e in state()["entries"] if e["kind"]=="task" and not e["done"]]
             if user.rstrip("？?。 ") != "我的待办":
@@ -1292,6 +1297,26 @@ class Handler(BaseHTTPRequestHandler):
         choice = payload.get("reasoning","auto")
         effort = route(user, choice)
         carried = DRAFTS.take_turn(session,payload.get("draftToken"))
+        explicit = re.fullmatch(r"提醒[：:]\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s+(.+)", user)
+        at=datetime.now(timezone.utc)
+        natural=None if explicit else reminder_intents.parse(user,at)
+        if explicit or natural:
+            if explicit:
+                query=" ".join(explicit.groups())
+            else:
+                due,title=natural
+                query=f"{due:%Y-%m-%d %H:%M:%S} {title}"
+            proposal=chat_capabilities.checked_proposal(dict(tool=reminder_preview.TOOL,query=query))
+            if reminder_preview.fields(query)[0]<=at:
+                return self.output({"error":"请指定未来的提醒时间。"},400)
+            with closing(connect()) as db:
+                epoch=session_memory.epoch(db,session)
+            proposal["contract"]=chat_capabilities.CATALOG[reminder_preview.TOOL].contract()
+            proposal["draftToken"]=DRAFTS.issue(session,proposal,epoch,day=chat_capabilities.reference_day(at))
+            events=[dict(text="请核对提醒时间与事项，尚未添加。"),
+                    dict(done=True,toolProposal=proposal,firstMs=0,model="本机提醒预览")]
+            return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
+                               kind="application/x-ndjson")
         if user.startswith(("临时记住：","助理：")) or user in ("清空临时记忆","查看临时记忆"):
             if self.headers.get("Origin")!="http://"+self.headers["Host"]:
                 return self.output({"error":"请从本机工作台操作。"},403)

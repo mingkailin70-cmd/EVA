@@ -482,9 +482,9 @@ window.addEventListener('storage',e=>{
 el('access').addEventListener('change',()=>clearToolCard())
 function showToolCard(p,owner,turn){
   const contract=p.contract
-  if(!contract||!['public','project','agenda','review','week'].includes(contract.adapter))return
+  if(!contract||!['public','project','agenda','review','week','reminder'].includes(contract.adapter))return
   const web=contract.adapter==='public', kb=contract.adapter==='project'
-  const week=contract.adapter==='week'
+  const week=contract.adapter==='week', reminder=contract.adapter==='reminder'
   const agenda=contract.adapter==='agenda', schema=contract.input_schema
   clearToolCard()
   const box=lifeNode(el('chat'),'section','')
@@ -492,7 +492,7 @@ function showToolCard(p,owner,turn){
   const epoch=toolEpoch
   const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching&&sameTurn(owner,turn)
   pendingDraft=()=>current()?p.draftToken:undefined
-  const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':'/api/chat/agenda'
+  const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':reminder?'/api/chat/reminder':'/api/chat/agenda'
   const call=async data=>{
     const signal=AbortSignal.timeout(contract.timeout*1000)
     try{
@@ -523,13 +523,14 @@ function showToolCard(p,owner,turn){
     box.remove()
   }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
+    reminder?p.reminder.when+'（'+p.reminder.weekday+'，北京时间） · '+p.reminder.title+'。仅提醒一次，确认后添加到本机待办。':
     kb?'在已登记项目中检索。':week?'下周复习 · '+p.dateLabel+'，先核对三个时段，不创建待办。':agenda?'范围为'+p.dateLabel+'（北京时间）。只读尚未到期的单次定时待办，不含周期提醒。':'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
   input.maxLength=schema.maxLength*2
   input.value=p.query
-  const run=lifeNode(box,'button',web||kb?'核对范围':week?'打开复习时段':agenda?'同意读取'+p.query+'的待办':'同意只读复盘')
+  const run=lifeNode(box,'button',web||kb?'核对范围':reminder?'确认添加提醒':week?'打开复习时段':agenda?'同意读取'+p.query+'的待办':'同意只读复盘')
   const edit=lifeNode(box,'button','修改范围')
   edit.hidden=true
   edit.type='button'
@@ -589,6 +590,16 @@ function showToolCard(p,owner,turn){
       edit.hidden=true
       pendingDraft=null
       if(id&&approvedQuery!==query)throw Error('查询内容已变化，请重新发起。')
+      if(reminder){
+        cancel.textContent='关闭'
+        const r=await call({action:'confirm',query:p.query,draftToken:p.draftToken})
+        if(!current())return
+        if(!Number.isSafeInteger(r.id)||!((r.state==='created'&&r.writes===1)||(r.state==='already_exists'&&r.writes===0)))
+          throw Error('未核对写入状态，请刷新待办。')
+        msg.textContent=(r.writes?'已添加提醒':'同一分钟已有相同提醒，未重复添加')+' #'+r.id+' · '+p.reminder.when+'（北京时间） · '+p.reminder.title
+        await refresh(false).catch(()=>notify('请刷新待办核对。'))
+        return
+      }
       msg.textContent='正在读取，关闭卡片无法撤回已发出的请求。'
       cancel.textContent='关闭'
       const r=await call(web?{action:'search',id,query}:kb?{action:'confirm',requestId:id}:

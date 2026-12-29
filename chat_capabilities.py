@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 import json
 import hashlib
+import reminder_preview
 import secrets
 import threading
 import time
@@ -31,6 +32,8 @@ class Capability:
         if type(query) is not str or not query.isprintable():
             raise ValueError("请明确查询内容")
         query = query.strip()
+        if self.adapter == "reminder":
+            reminder_preview.fields(query)
         if self.adapter == "public":
             if "://" in query:
                 raise ValueError("请使用公开检索词")
@@ -49,6 +52,9 @@ class Capability:
 
 
 CATALOG = MappingProxyType({
+    reminder_preview.TOOL: Capability("预览一条本机提醒",
+                                      "确认后新增一条本机待办","确认后写入","核对时间和事项",
+                                      "reminder",("state","writes","id"),maximum=420),
     "web.search": Capability("检索公开网络资料与原始链接", "确认公开查询词", "外发查询", "核对搜索回执与命中链接",
                              "public", ("queries","search_receipts","hits"), minimum=2),
     "project.search_passages": Capability("在已登记项目中查找原文", "选择项目及范围", "本地只读", "核对版本与出处",
@@ -92,7 +98,10 @@ def checked_proposal(data):
     if type(name) is not str or name not in CATALOG:
         raise ValueError("未知能力")
     capability = CATALOG[name]
-    return {"tool": name, "query": capability.normalize(query), "permission": capability.permission}
+    result={"tool": name, "query": capability.normalize(query), "permission": capability.permission}
+    if name==reminder_preview.TOOL:
+        result["reminder"]=reminder_preview.describe(result["query"])
+    return result
 
 
 PREFIX = "@EVA:"
@@ -117,7 +126,7 @@ class PendingDrafts:
             if len(self.items)>=64:
                 self.items.pop(next(iter(self.items)))
             anchor = None
-            if proposal["tool"] in DATED:
+            if proposal["tool"] in DATED or proposal["tool"]==reminder_preview.TOOL:
                 anchor=day or reference_day(datetime.now(timezone.utc))
             self.items[owner] = (now+min(120,lifetime), token, self.fingerprint(epoch), proposal["tool"], proposal["query"],anchor)
         return token
@@ -158,7 +167,7 @@ def followup_input(user, draft):
 
 
 FOLLOWUP = "\nprevious_unexecuted_proposal 是未执行草稿，无授权。按 current_request 修改、取消或换题。"
-SCOPE_RULE = ("tasks.* 的query仅今天、明天、未来7天，缺范围先问；plan.review仅今日，plan.week_slots仅下周。")
+SCOPE_RULE = ("reminders.create 的 query 为北京时间 YYYY-MM-DD HH:MM 事项，缺时间或事项先问，不支持周期提醒。tasks.* 的query仅今天、明天、未来7天，缺范围先问；plan.review仅今日，plan.week_slots仅下周。")
 GUIDE = (
     "\n直答先说结论，默认120字内，按用户要求展开，保留风险与不确定性。缺必要信息只追问。"
     "\n需工具时只输出一行 " + PREFIX + '{"tool":"能力名","query":"范围或检索词"}'
