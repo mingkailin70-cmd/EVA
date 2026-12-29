@@ -35,12 +35,9 @@ class Scripted:
             return
         if self.tool=="length":
             self.passes.append(args[0])
-            if len(self.passes)==1:
-                assert args[3]=="改写成通知，不超过8字。"
-            else:
-                assert not args[2]
-                assert json.loads(args[3])==dict(request="改写成通知，不超过8字。",draft="本次活动需要推迟，特此通知大家。")
-            yield "活动延期。" if len(self.passes)==2 else "本次活动需要推迟，特此通知大家。"
+            assert len(self.passes)==1 and args[3]=="改写成通知，不超过8字。"
+            yield "未经批准不得"
+            yield "搬走十五箱物资。"
             return
         if self.tool=="adaptive":
             self.passes.append(args[0])
@@ -352,11 +349,13 @@ def check(root):
             with page.expect_response("**/api/chat") as revised_reply:
                 page.click("#send")
             events=[json.loads(line) for line in revised_reply.value.text().splitlines()]
-            assert events[-1]["lengthCheck"]["revised"] and s.engine.passes==["off","off"]
-            assert "".join(e.get("text","") for e in events)=="活动延期。"
+            check=events[-1]["lengthCheck"]
+            assert not check["revised"] and not check["withinLimit"] and s.engine.passes==["off"]
+            original="未经批准不得搬走十五箱物资。"
+            assert displayed_text(events)==original and check["chars"]==len(original)
+            expect(page.locator("#metric")).to_contain_text("已保留完整答复")
             with closing(s.connect()) as db:
-                assert not db.execute("select 1 from messages where content like '%特此通知大家%'").fetchone()
-                assert db.execute("select count(*) from messages where content='活动延期。'").fetchone()[0]==1
+                assert db.execute("select count(*) from messages where content=?",(original,)).fetchone()[0]==1
             s.engine.tool="adaptive"
             s.engine.passes=[]
             page.fill("#query","比较多个约束对计划的影响")

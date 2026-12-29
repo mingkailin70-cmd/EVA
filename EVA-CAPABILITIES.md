@@ -62,4 +62,4 @@ CPU 秒按进程累计，GPU 是返回后设备采样。18 轮均返回，12 轮
 
 - 聊天 → Handler.chat → reminder_intents 或模型提议 → checked_proposal → showToolCard → 本人确认 → /api/chat/reminder → reminder_preview.save。确认前不写待办。仅有效草稿可直接改期，旧卡失效。
 - 带令牌的明确取消由 PendingDrafts.consume 处理，只丢弃未执行提议。取消已执行操作、跨天恢复未完成任务仍需单独验证。
-- response_length 对显式上限检查并至多压缩一次，失败保留全文。普通回答继续流式输出。3 条新增限字控制与原 18 轮分开汇总，仍需人工核对原意。
+- fdc75db 的一次压缩会改变含义，已于 12 月 30 日 05:08 停用。当前 response_length 仅核对显式上限，超限保留完整首答并标注。普通回答继续流式输出。3 条新增限字控制与原 18 轮分开汇总，仍需人工核对原意。

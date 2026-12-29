@@ -821,7 +821,6 @@ el('ask').addEventListener('submit',async e=>{
           enableStop(data.cancelToken)
           metric.textContent=data.ahead?'已排队，提交时前方有 '+data.ahead+' 条请求。':'准备回答…'
         }
-        if(data.checkingLength)metric.textContent='正在按指定字数精简…'
         if(data.starting)metric.textContent='准备本机模型…'
         if(data.replaceText===true)target.textContent=''
         if(data.text){target.textContent+=data.text;metric.textContent=effort+'…'}
