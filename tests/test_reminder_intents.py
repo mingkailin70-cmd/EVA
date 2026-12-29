@@ -39,3 +39,35 @@ class Intents(unittest.TestCase):
         for text in ("提前一天", "延后零分钟", "推迟八天"):
             with self.assertRaises(ValueError):
                 shift(text, due, title, self.now)
+
+    def test_request_order(self):
+        for text in ("请帮我设置一个提醒：后天 14:20，提交预算", "后天14:20，帮我提醒我提交预算",
+                     "提醒我后天下午两点二十分 提交预算"):
+            due, title = parse(text, self.now)
+            self.assertEqual((due.strftime("%d %H:%M"), title), ("16 14:20", "提交预算"))
+        for text in ("不提醒我明天九点 开会", "设置提醒：明天九点 或十点出发",
+                     "添加提醒：明天九点 到十一点培训", "提醒我半小时后 喝水？",
+                     "提醒我半小时后 喝水，明天再提醒我运动", "解释一下提醒我半小时后 喝水"):
+            self.assertIsNone(parse(text, self.now), text)
+
+    def test_chat_replaces_card_without_writing(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import server
+        from chat_capabilities import PendingDrafts
+        handler = object.__new__(server.Handler)
+        handler.output = lambda data, **kw: json.loads(data.splitlines()[-1])["toolProposal"]
+        with tempfile.TemporaryDirectory() as folder, patch.object(server, "DB", Path(folder)/"temp.sqlite"), \
+                patch.object(server, "DRAFTS", PendingDrafts()):
+            server.initialize()
+            owner = "synthetic"
+            first = handler.chat(dict(session=owner, text="添加提醒：明天23:45，记录水位"))
+            second = handler.chat(dict(session=owner, text="延后半小时", draftToken=first["draftToken"]))
+            self.assertTrue(second["query"].endswith(" 00:15:00 记录水位"))
+            with server.closing(server.connect()) as db:
+                epoch = server.session_memory.epoch(db, owner)
+                self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 0)
+            self.assertIsNone(server.DRAFTS.consume(owner, first["draftToken"], epoch))
+            self.assertEqual(server.DRAFTS.consume(owner, second["draftToken"], epoch)["query"], second["query"])

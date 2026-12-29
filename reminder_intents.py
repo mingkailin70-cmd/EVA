@@ -5,12 +5,38 @@ from datetime import datetime, timedelta, timezone
 BEIJING = timezone(timedelta(hours=8))
 DIGITS = dict(zip("零一二三四五六七八九", range(10))) | {"〇": 0, "两": 2}
 NUMBER = r"[0-9零〇一二两三四五六七八九十]{1,3}"
-RELATIVE = re.compile(rf"(半小时|({NUMBER})\s*(分钟|小时))\s*后\s*提醒我\s*([\s\S]+)")
+RELATIVE = re.compile(rf"(半小时|({NUMBER})\s*(分钟|小时))\s*后")
 CALENDAR = re.compile(
     rf"(今天|明天|后天|今晚上?)\s*(上午|早上|中午|下午|晚上)?\s*"
     rf"({NUMBER})\s*(?:[:：]\s*([0-9]{{2}})|点(?:\s*(半|[一三13]刻|{NUMBER}\s*分))?)"
-    rf"\s*提醒我\s*([\s\S]+)"
 )
+POLITE = r"(?:请\s*)?(?:帮我\s*)?"
+REQUEST = re.compile(POLITE + r"(?:提醒我|(?:设|设置|添加|创建)(?:一?个)?提醒)\s*[：:,，]?\s*")
+AFTER_TIME = re.compile(r"\s*[,，]?\s*" + POLITE + r"提醒我\s*[,，:：]?\s*")
+
+
+def command(text):
+    """只从句首解析请求和单个时间，剩余事项不做改写。"""
+    request = REQUEST.match(text)
+    start = request.end() if request else 0
+    when = RELATIVE.match(text, start) or CALENDAR.match(text, start)
+    if not when:
+        return None
+    rest = text[when.end():]
+    marker = AFTER_TIME.match(rest)
+    if marker:
+        title = rest[marker.end():].strip()
+    elif request and re.match(r"[\s,，:：]", rest):
+        title = re.sub(r"^\s*[,，:：]?\s*", "", rest)
+    else:
+        return None
+    if not title or title.startswith(("或", "还是", "每天", "每周")):
+        return None
+    if re.match(rf"(?:到|至|[-~～])\s*(?:{NUMBER}|今天|明天|后天|上午|下午|晚上)", title):
+        return None
+    if title.endswith(("?", "？")) or "提醒我" in title:
+        return None
+    return when, title
 
 
 def number(text):
@@ -34,17 +60,17 @@ def number(text):
 def parse(text, now=None):
     text = text.strip()
     now = (now or datetime.now(BEIJING)).astimezone(BEIJING)
-    m = RELATIVE.fullmatch(text)
-    if m:
-        value, digits, unit, title = m.groups()
+    parts = command(text)
+    if parts is None:
+        return None
+    m, title = parts
+    if m.re is RELATIVE:
+        value, digits, unit = m.groups()
         minutes = 30 if value == "半小时" else number(digits) * (60 if unit == "小时" else 1)
         if not 1 <= minutes <= 7 * 24 * 60:
             raise ValueError("相对提醒时间请设在未来 1 分钟至 7 天内。")
         return now + timedelta(minutes=minutes), title.strip()
-    m = CALENDAR.fullmatch(text)
-    if not m:
-        return None
-    day, period, digits, numeric_minutes, word_minutes, title = m.groups()
+    day, period, digits, numeric_minutes, word_minutes = m.groups()
     hour = number(digits)
     minute = int(numeric_minutes) if numeric_minutes else 0
     if word_minutes:
