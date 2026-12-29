@@ -1,7 +1,7 @@
 """开发集只读对话。每次落盘保留完整历史，按整组对话续跑。"""
 import hashlib
 from contextlib import nullcontext
-from qa.decode_metrics import read_events
+from qa.decode_metrics import displayed_text, read_events
 import json
 import os
 from pathlib import Path
@@ -89,7 +89,7 @@ class Matrix:
                             events, first = read_events(response,start)
                         elapsed = round((time.monotonic()-start)*1000)
                     end = events[-1] if events else {}
-                    answer = "".join(e.get("text","") for e in events)
+                    answer = displayed_text(events)
                     ok = bool(end.get("done") and answer.strip() and not any(end.get(k) for k in
                               ("toolProposal","error","usedMemories","proposalDiagnostics")))
                     item["turns"].append(dict(q=question, text=answer, done=ok,

@@ -5,6 +5,15 @@ import subprocess
 import time
 
 
+def displayed_text(events):
+    parts=[]
+    for event in events:
+        if event.get("replaceText") is True:
+            parts.clear()
+        parts.append(event.get("text",""))
+    return "".join(parts)
+
+
 def read_events(response, start, clock=time.monotonic):
     events, first = [], None
     for line in response:

@@ -10,7 +10,7 @@ import threading
 import time
 from urllib.request import build_opener, ProxyHandler, Request
 from uuid import uuid4
-from qa.decode_metrics import measure, read_events
+from qa.decode_metrics import displayed_text, measure, read_events
 from qa.eva_metrics import route_manifest, summarize
 
 # 评审数据只存在于 QA。可选合成回执，不授权任何联网或真实项目读写。
@@ -213,7 +213,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     proposal=end.get("toolProposal") or {}
                     if followups and proposal.get("draftToken"):
                         pending[owner]=proposal["draftToken"]
-                    text="".join(row.get("text","") for row in events)
+                    text=displayed_text(events)
                     row=dict(id=index,status="done" if end.get("done") else "error",
                              actual=proposal.get("tool"),first_ms=end.get("firstMs"),
                              elapsed_ms=round(1000*elapsed),diagnostics=end.get("proposalDiagnostics") or {})

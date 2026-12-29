@@ -25,6 +25,19 @@ class ChatCapabilities(unittest.TestCase):
             self.assertNotIn("private",response)
             self.assertIn("未执行",response)
 
+    def test_inline_control_is_drained_at_every_split(self):
+        text='已处理。@EVA:{"tool":"web.search","query":"secret"}'
+        for cut in range(len(text)+1):
+            proposal,diag={},{}
+            source=iter([text[:cut],text[cut:],"tail"])
+            answer="".join(route_stream(source,proposal,diagnostics=diag))
+            self.assertEqual(list(source),[])
+            self.assertFalse(proposal)
+            self.assertEqual(diag,{"failure":"mixed_output"})
+            self.assertTrue(answer.endswith("未执行任何操作。"))
+            self.assertNotIn("secret",answer)
+            self.assertNotIn("@EVA",answer)
+
     def test_plain_multiline_exact(self):
         text="标题\n\n  @Eva 你好\r\n   正文\n@EV"
         self.assertEqual("".join(route_stream(iter(text),{})),text)

@@ -256,28 +256,34 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen):
         yield "建议" + CATALOG[proposal["tool"]].description + "。请核对范围，尚未执行。"
 
 
+MIXED_NOTICE = "本次未生成有效的确认卡，未执行任何操作。"
+
+
 def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None):
-    """只有首行的独立协议消息可形成提议。正文之后的控制行不得执行或进入历史。"""
-    line_start = False
+    """只接受独立协议。句末或新行的控制段排空，保留句中引用。"""
     pending = ""
-    hidden = False
+    boundary = hidden = False
     for chunk in _framed_stream(chunks, proposal, retry, diagnostics, deepen):
         if hidden:
             continue
-        for part in chunk.splitlines(keepends=True):
-            if line_start:
-                pending += part
-                prefix = pending.lstrip(" \t")
-                if prefix.startswith(PREFIX):
+        visible = []
+        for char in chunk:
+            if boundary and not pending and char.isspace():
+                visible.append(char)
+                continue
+            if boundary and PREFIX.startswith(pending + char):
+                pending += char
+                if pending == PREFIX:
                     hidden = True
                     if diagnostics is not None:
                         diagnostics["failure"] = "mixed_output"
-                    yield "本次未生成有效的确认卡，未执行任何操作。"
+                    yield MIXED_NOTICE
                     break
-                if PREFIX.startswith(prefix) and len(pending)<=64:
-                    continue
-                part,pending = pending,""
-            yield part
-            line_start = part.endswith(("\r","\n"))
+                continue
+            visible.append(pending + char)
+            pending = ""
+            boundary = char in "。！？!?\r\n\u2028\u2029"
+        if visible and not hidden:
+            yield "".join(visible)
     if pending and not hidden:
         yield pending

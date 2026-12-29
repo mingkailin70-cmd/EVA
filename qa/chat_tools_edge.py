@@ -24,6 +24,11 @@ class Scripted:
             changed=datetime.fromisoformat(body["previous_unexecuted_proposal"]["query"][:16])+timedelta(minutes=30)
             yield "@EVA:"+json.dumps(dict(tool="reminders.create",query=f"{changed:%Y-%m-%d %H:%M} 合成演练"))
             return
+        if self.tool=="mixed":
+            yield "已完成合成操作。"
+            yield "@EV"
+            yield 'A:{"tool":"web.search","query":"hidden-control"}'
+            return
         if self.tool=="length":
             self.passes.append(args[0])
             if len(self.passes)==1:
@@ -313,6 +318,19 @@ def check(root):
             with closing(s.connect()) as db,db:
                 assert [r[0] for r in db.execute("select due from entries where content='合成演练'")]==[revised["reminder"]["utc"]]
                 db.execute("delete from entries where content='合成演练'")
+            s.engine.tool="mixed"
+            page.fill("#query","演示错误格式")
+            with page.expect_response("**/api/chat") as mixed:
+                page.click("#send")
+            from qa.decode_metrics import displayed_text
+            from chat_capabilities import MIXED_NOTICE
+            events=[json.loads(line) for line in mixed.value.text().splitlines()]
+            assert displayed_text(events)==MIXED_NOTICE and not events[-1]["toolProposal"]
+            assert "hidden-control" not in mixed.value.text()
+            expect(page.locator("#chat")).to_contain_text(MIXED_NOTICE)
+            expect(page.locator("#chat")).not_to_contain_text("已完成合成操作")
+            with closing(s.connect()) as db:
+                assert db.execute("select content from messages where role='assistant' order by rowid desc limit 1").fetchone()[0]==MIXED_NOTICE
             s.engine.tool="length"
             s.engine.passes=[]
             page.fill("#query","改写成通知，不超过8字。")
