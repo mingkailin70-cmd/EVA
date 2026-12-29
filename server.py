@@ -1436,6 +1436,7 @@ class Handler(BaseHTTPRequestHandler):
         reference_day=None
         automatic = choice=="auto"
         cap=response_length.limit(user)
+        brief=cap is None and response_length.prefers_brief(user)
         length_info={}
         prepared = None
         def load_input():
@@ -1464,8 +1465,11 @@ class Handler(BaseHTTPRequestHandler):
             guide=chat_capabilities.chat_guide(bool(draft),automatic)
             if cap is not None:
                 profile+=response_length.instruction(cap)
+            request_text=user
+            if brief and not draft:
+                request_text+="\n直答请用一段话，尽量在120字内完成，不加标题或延伸阅读。保留必要条件和风险提示。"
             prepared=ModelInput.prepare(effort, profile + guide, current["messages"],
-                                        chat_capabilities.followup_input(user,draft))
+                                        chat_capabilities.followup_input(request_text,draft))
             return prepared
 
         def next_input(strength):
@@ -1511,7 +1515,10 @@ class Handler(BaseHTTPRequestHandler):
                                                 diagnostics,deepen=deepen if automatic else None)
             checked=response_length.enforce(parts,cap,
                 lambda:not (proposal or diagnostics),length_info,stop)
-            return chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
+            guarded=chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
+            if brief:
+                return response_length.track_brief(guarded,lambda:not (proposal or diagnostics or draft),length_info,stop)
+            return guarded
 
         withheld=False
         def deliver(event):

@@ -35,3 +35,17 @@ class Length(unittest.TestCase):
             stop.set()
         self.assertEqual(list(enforce(interrupted(),2,lambda:True,info,stop)),[])
         self.assertFalse(info)
+
+    def test_brief_target_streams_without_truncation(self):
+        from response_length import prefers_brief,track_brief
+        for q in ("请简洁回答，为什么会下雨", "说明原理。简短一点。", "写短点，介绍电机"):
+            self.assertTrue(prefers_brief(q))
+        for q in ("解释简洁的含义", "翻译「请简明回答，例子」", "简明回答，要求500字"):
+            self.assertFalse(prefers_brief(q))
+        info={}
+        result=track_brief(iter(["开头","文"*130]),lambda:True,info,Event())
+        self.assertEqual(next(result),"开头")
+        self.assertFalse(info)
+        self.assertEqual("".join(result),"文"*130)
+        self.assertFalse(info["withinTarget"])
+        self.assertNotIn("withinLimit",info)

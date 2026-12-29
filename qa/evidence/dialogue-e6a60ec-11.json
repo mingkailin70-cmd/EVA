@@ -1,0 +1,273 @@
+{
+  "revision": "e6a60ec5ba60fc0ddf3bf64040ed9cc60e9d3fa8fa897193555c0666d003864b",
+  "scope": "synthetic-development-dialogue",
+  "window_s": 96.9,
+  "restored": true,
+  "batch": {
+    "followup_turns": 18,
+    "selected": 31,
+    "done": 11,
+    "failed": 0,
+    "remaining": 20
+  },
+  "stats": {
+    "ordinary": {
+      "n": 11,
+      "effort_observed": 11,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 11,
+        "p50": 1234,
+        "p95": 2686,
+        "max": 2686
+      },
+      "host_first_ms": {
+        "n": 11,
+        "p50": 1233,
+        "p95": 2684,
+        "max": 2684
+      },
+      "elapsed_ms": {
+        "n": 11,
+        "p50": 7514,
+        "p95": 13692,
+        "max": 13692
+      },
+      "chars": {
+        "n": 11,
+        "p50": 510,
+        "p95": 944,
+        "max": 944
+      },
+      "protocol_first_ms": {
+        "n": 11,
+        "p50": 1192,
+        "p95": 2636,
+        "max": 2636
+      },
+      "decode_tokens_s": {
+        "n": 11,
+        "p50": 61.24,
+        "p95": 76.56,
+        "max": 76.56
+      },
+      "process_cpu_s": {
+        "n": 11,
+        "p50": 44.031,
+        "p95": 74.469,
+        "max": 74.469
+      },
+      "rss_mib": {
+        "n": 11,
+        "p50": 11311,
+        "p95": 11422,
+        "max": 11422
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 11,
+            "p50": 72,
+            "p95": 83,
+            "max": 83
+          },
+          "used_mib": {
+            "n": 11,
+            "p50": 7463,
+            "p95": 7565,
+            "max": 7565
+          }
+        }
+      }
+    },
+    "multi_turn": {
+      "n": 0,
+      "effort_observed": 0,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 0
+      },
+      "host_first_ms": {
+        "n": 0
+      },
+      "elapsed_ms": {
+        "n": 0
+      },
+      "chars": {
+        "n": 0
+      },
+      "protocol_first_ms": {
+        "n": 0
+      },
+      "decode_tokens_s": {
+        "n": 0
+      },
+      "process_cpu_s": {
+        "n": 0
+      },
+      "rss_mib": {
+        "n": 0
+      },
+      "device_after": {}
+    },
+    "short_returns": 0,
+    "content_verified": 0
+  },
+  "sha256": "fccda9822ed1b11b16a57fad8b4a464296f3e59852176fd1eaa9c484d896c98b",
+  "groups": [
+    {
+      "id": "问答-1",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 944,
+          "client_first_ms": 1198,
+          "elapsed_ms": 13692,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-2",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 604,
+          "client_first_ms": 1902,
+          "elapsed_ms": 8442,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-3",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 604,
+          "client_first_ms": 2686,
+          "elapsed_ms": 12181,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-4",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 510,
+          "client_first_ms": 2524,
+          "elapsed_ms": 7514,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-5",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 689,
+          "client_first_ms": 1577,
+          "elapsed_ms": 7661,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-6",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 499,
+          "client_first_ms": 1217,
+          "elapsed_ms": 7406,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-7",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 271,
+          "client_first_ms": 1264,
+          "elapsed_ms": 4237,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-8",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 500,
+          "client_first_ms": 1137,
+          "elapsed_ms": 5957,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-9",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 277,
+          "client_first_ms": 1210,
+          "elapsed_ms": 3583,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-10",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 260,
+          "client_first_ms": 1111,
+          "elapsed_ms": 3443,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "问答-11",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 863,
+          "client_first_ms": 1234,
+          "elapsed_ms": 10592,
+          "effort": [
+            "off"
+          ]
+        }
+      ]
+    }
+  ]
+}

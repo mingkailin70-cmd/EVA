@@ -33,6 +33,10 @@ class Scripted:
             yield "@EV"
             yield 'A:{"tool":"web.search","query":"hidden-control"}'
             return
+        if self.tool=="brief":
+            assert args[3].startswith("请简洁回答，说明风的成因") and "120字" in args[3]
+            yield "空气流动形成风。"
+            return
         if self.tool=="length":
             self.passes.append(args[0])
             assert len(self.passes)==1 and args[3]=="改写成通知，不超过8字。"
@@ -343,6 +347,14 @@ def check(root):
             expect(page.locator("#chat")).not_to_contain_text("已完成合成操作")
             with closing(s.connect()) as db:
                 assert db.execute("select content from messages where role='assistant' order by rowid desc limit 1").fetchone()[0]==MIXED_NOTICE
+            s.engine.tool="brief"
+            page.fill("#query","请简洁回答，说明风的成因")
+            with page.expect_response("**/api/chat") as short:
+                page.click("#send")
+            events=[json.loads(line) for line in short.value.text().splitlines()]
+            assert events[-1]["lengthCheck"]["withinTarget"]
+            with closing(s.connect()) as db:
+                assert db.execute("select content from messages where role='user' order by rowid desc limit 1").fetchone()[0]=="请简洁回答，说明风的成因"
             s.engine.tool="length"
             s.engine.passes=[]
             page.fill("#query","改写成通知，不超过8字。")

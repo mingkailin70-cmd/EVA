@@ -24,6 +24,29 @@ def limit(text):
     return values.pop() if len(values)==1 else None
 
 
+_BRIEF = re.compile(
+    r"(?:请|尽量)?(?:简洁|简短|简要|简明|扼要|精简)(?:地)?(?:回答|回复|说明|解释|概括|一点|些)?"
+    r"|(?:请)?(?:说|写|答)(?:得)?(?:短|简短|简单)(?:一点|点|些)"
+)
+
+
+def prefers_brief(text):
+    """A standalone style request sets a soft target, never a hard user limit."""
+    if any(c in text for c in ('"', '“', '「', '『', '‘', '`', '《')) or re.search(r"\d\s*个?字",text):
+        return False
+    parts=re.split(r"[，,。；;！!？?\n]",text.strip().rstrip("。！!？?"))
+    return len(parts)>1 and any(_BRIEF.fullmatch(p.strip()) for p in (parts[0],parts[-1]))
+
+
+def track_brief(stream, eligible, info, stop):
+    size=0
+    for part in stream:
+        size+=len(part)
+        yield part
+    if size and not stop.is_set() and eligible():
+        info.update(targetChars=120,chars=size,withinTarget=size<=120,revised=False)
+
+
 def instruction(cap):
     return f"\n仅输出所需成品，含标点和空格最多{cap}字符。保留原意、限定条件、必要风险提示，勿添加说明。"
 
