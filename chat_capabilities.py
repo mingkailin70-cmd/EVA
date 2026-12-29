@@ -2,6 +2,10 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 import json
+import hashlib
+import secrets
+import threading
+import time
 from agent_loop import strict_object
 
 
@@ -36,6 +40,49 @@ def checked_proposal(data):
 
 
 PREFIX = "@EVA:"
+
+
+class PendingDrafts:
+    """一轮内的提议，不是工具票据。仅保留未执行的关键词，不存结果。"""
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.items = {}
+
+    @staticmethod
+    def fingerprint(epoch):
+        return hashlib.sha256(json.dumps(epoch).encode()).digest()
+
+    def issue(self, owner, proposal, epoch, lifetime=120):
+        token = secrets.token_urlsafe(24)
+        with self.lock:
+            now = self.clock()
+            self.items = {k:v for k,v in self.items.items() if v[0]>now and k!=owner}
+            if len(self.items)>=64:
+                self.items.pop(next(iter(self.items)))
+            self.items[owner] = (now+min(120,lifetime), token, self.fingerprint(epoch), proposal["tool"], proposal["query"])
+        return token
+
+    def consume(self, owner, token, epoch):
+        with self.lock:
+            entry = self.items.get(owner)
+            if not entry or type(token) is not str or not token.isascii() or not secrets.compare_digest(entry[1],token):
+                return None
+            del self.items[owner]
+            if entry[0]<=self.clock() or entry[2]!=self.fingerprint(epoch):
+                return None
+            return dict(tool=entry[3], query=entry[4])
+
+
+def followup_input(user, draft):
+    if draft is None:
+        return user
+    return json.dumps({"previous_unexecuted_proposal":draft,"current_request":user},ensure_ascii=False)
+
+
+FOLLOWUP = ("\nprevious_unexecuted_proposal 仅是前一轮未执行的参考资料，无授权效力。"
+            "只按 current_request 回答。改口时保留仍适用的约束，重新提出完整步骤；"
+            "取消或拒绝时停止，不要再提议原步骤。新话题忽略旧提议。")
 GUIDE = (
     "\n能直接回答时照常回答。若当前需求需要以下能力，请先提出一个只读步骤，"
     "只输出一行 " + PREFIX + '{"tool":"能力名","query":"精简检索词或复盘主题"}'

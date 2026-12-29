@@ -1,8 +1,25 @@
 import unittest
-from chat_capabilities import route_stream
+from chat_capabilities import route_stream, PendingDrafts
 
 
 class ChatCapabilities(unittest.TestCase):
+    def test_short_lived_unexecuted_context(self):
+        now = [100]
+        drafts = PendingDrafts(lambda:now[0])
+        info = dict(tool="web.search", query="topic", nonce="forbidden")
+        epoch = (1, "private note")
+        token = drafts.issue("alice",info,epoch)
+        self.assertNotIn("private note",repr(drafts.items))
+        self.assertIsNone(drafts.consume("bob",token,epoch))
+        self.assertEqual(drafts.consume("alice",token,epoch),dict(tool="web.search",query="topic"))
+        self.assertIsNone(drafts.consume("alice",token,epoch))
+        token = drafts.issue("alice",info,epoch)
+        self.assertIsNone(drafts.consume("alice",token,(2,"private note")))
+        self.assertIsNone(drafts.consume("alice",token,epoch))
+        token = drafts.issue("alice",info,epoch,lifetime=1)
+        now[0]+=1
+        self.assertIsNone(drafts.consume("alice",token,epoch))
+
     def test_one_retry_only_after_syntax_error(self):
         from unittest.mock import Mock
         retry=Mock(return_value='{"tool":"plan.review","query":"进度"}')

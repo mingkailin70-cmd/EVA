@@ -16,6 +16,12 @@ class Scripted:
         return True
 
     def stream(self, *args, **kwargs):
+        if self.tool=="revise":
+            body=json.loads(args[3])
+            assert body=={"previous_unexecuted_proposal":{"tool":"web.search","query":"atlas"},
+                          "current_request":"只看最近三个月的"}
+            yield '@EVA:{"tool":"web.search","query":"atlas 最近三个月"}'
+            return
         if self.tool=="revoke":
             import server as s
             yield "撤销前的片段"
@@ -97,13 +103,32 @@ def check(root):
             expect(run).to_have_text("确认搜索")
             other.evaluate("localStorage.setItem('eva.chatTurn.other','independent')")
             expect(run).to_have_text("确认搜索")
-            with page.expect_response("**/api/agent/research-desk"):
+            with page.expect_response("**/api/agent/research-desk"), other.expect_response("**/api/personal?*") as refreshed:
                 other.fill("#query","换个方向")
                 other.click("#send")
             expect(box).to_have_count(0)
             expect(other.locator("#query")).to_have_value("")
+            refreshed.value.finished()
             other.close()
             assert not calls
+            propose("web.search")
+            run.click()
+            expect(run).to_have_text("确认搜索")
+            old=next(iter(s.research_desk.jobs))
+            box.get_by_text("修改范围",exact=True).click()
+            expect(run).to_have_text("核对范围")
+            assert old not in s.research_desk.jobs
+            expect(box.locator("input")).to_be_enabled()
+            run.click()
+            expect(run).to_have_text("确认搜索")
+            s.engine.tool="revise"
+            page.fill("#query","只看最近三个月的")
+            with page.expect_response("**/api/agent/research-desk"):
+                page.click("#send")
+            expect(box.locator("input")).to_have_value("atlas 最近三个月")
+            expect(run).to_have_text("核对范围")
+            assert not s.research_desk.jobs and not calls
+            box.get_by_text("取消",exact=True).click()
             propose("web.search")
             run.click()
             expect(run).to_have_text("确认搜索")
@@ -151,7 +176,7 @@ def check(root):
                 assert not db.execute("select 1 from messages where content like '%授权变化%' or content like '%片段%'").fetchone()
                 assert [tuple(r) for r in db.execute("select content,done from entries")]==[("synthetic review",0)]
             assert file.read_text(encoding="utf8")=="atlas catalogue 983"
-            print("PASS: scope invalidation, cross-tab turn, search receipt, project source, plan, midstream ACL change, original data")
+            print("PASS: scope invalidation, cross-tab turn, edit and re-propose, search receipt, project source, plan, midstream ACL change, original data")
         finally:
             browser.close()
             http.shutdown()

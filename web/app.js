@@ -453,7 +453,7 @@ for(const [form,kind,input] of [['task','task','tasktext']]){
 for(const b of document.querySelectorAll('.example'))b.addEventListener('click',()=>{el('query').value=b.textContent;el('query').focus()})
 
 // 只接受宿主返回的提议。正文、历史消息和网页片段均不能触发操作。
-let toolEpoch=0, disposeToolCard=()=>{}, askFromCard=null
+let toolEpoch=0, disposeToolCard=()=>{}, askFromCard=null, pendingDraft=null
 // 只跨页发布会话的随机轮次号。查询、票据、提议内容均不进入本地存储。
 function turnKey(owner){return 'eva.chatTurn.'+owner}
 function markTurn(owner){
@@ -470,6 +470,7 @@ function sameTurn(owner,id){
 function clearToolCard(){
   ++toolEpoch
   askFromCard=null
+  pendingDraft=null
   disposeToolCard()
   disposeToolCard=()=>{}
 }
@@ -487,6 +488,7 @@ function showToolCard(p,owner,turn){
   box.className='line assistant'
   const epoch=toolEpoch
   const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching&&sameTurn(owner,turn)
+  pendingDraft=()=>current()?p.draftToken:undefined
   const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':'/api/plan-tools'
   const call=data=>req(api,{...data,session:owner})
   let ticket=null, approvedQuery=null
@@ -507,6 +509,33 @@ function showToolCard(p,owner,turn){
   input.maxLength=kb?80:100
   input.value=p.query
   const run=lifeNode(box,'button',web||kb?'核对范围':'同意只读复盘')
+  const edit=lifeNode(box,'button','修改范围')
+  edit.hidden=true
+  edit.type='button'
+  edit.onclick=async()=>{
+    if(!current()||!ticket||run.disabled)return
+    run.disabled=true
+    edit.hidden=true
+    const old=ticket
+    ticket=null
+    approvedQuery=null
+    try{
+      const r=await call(web?{action:'cancel',id:old}:{action:'revoke',requestId:old})
+      if(!current())return
+      if(web?r.cancelled!==true:r.state!=='revoked')throw Error()
+      msg.textContent='旧请求已撤销，修改后请重新核对。'
+      run.textContent='核对范围'
+      input.disabled=run.disabled=false
+      input.focus()
+    }catch(_){
+      if(current()){
+        msg.textContent='未能核实旧请求的状态，已停止。请重新提问。'
+        run.remove()
+        pendingDraft=null
+      }
+    }
+  }
+  input.oninput=()=>{if(current())pendingDraft=null}
   const cancel=lifeNode(box,'button','取消')
   run.type=cancel.type='button'
   cancel.onclick=()=>{if(current())clearToolCard()}
@@ -528,12 +557,15 @@ function showToolCard(p,owner,turn){
         if(!current()){release();return}
         if(!ticket||(web?r.query!==query:r.state!=='await_consent'))throw Error(r.note||'未取得匹配的读取范围。')
         approvedQuery=query
+        edit.hidden=false
         msg.textContent=web?'确认向 Bing 发送「'+query+'」？不会自动打开网页。':r.note+' · '+query
         run.textContent=web?'确认搜索':'同意本次读取'
         run.disabled=false
         return
       }
       const id=ticket
+      edit.hidden=true
+      pendingDraft=null
       if(id&&approvedQuery!==query)throw Error('查询内容已变化，请重新发起。')
       msg.textContent='正在读取，关闭卡片无法撤回已发出的请求。'
       cancel.textContent='关闭'
@@ -602,6 +634,7 @@ el('ask').addEventListener('submit',async e=>{
   const text=el('query').value.trim()
   if(!text||streaming||switching||taskBusy)return
   if(askFromCard?.(text))return
+  const draftToken=pendingDraft?.()
   clearToolCard()
   const requestEpoch=toolEpoch
   const turn=markTurn(session)
@@ -656,7 +689,7 @@ el('ask').addEventListener('submit',async e=>{
   try{
     const res=await fetch('/api/chat',{
       method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,session:current,reasoning:el('effort').value})
+      body:JSON.stringify({text,session:current,reasoning:el('effort').value,draftToken})
     })
     if(!res.ok)throw Error((await res.json()).error)
     const reader=res.body.getReader(),decoder=new TextDecoder()
