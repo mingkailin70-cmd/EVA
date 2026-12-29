@@ -22,7 +22,7 @@ class Length(unittest.TestCase):
             retry=Mock(return_value=[revised])
             info={}
             self.assertEqual("".join(enforce(["原始长回答"],3,retry,lambda:True,info,Event())),expected)
-            retry.assert_called_once()
+            retry.assert_called_once_with('原始长回答')
             self.assertEqual(info["withinLimit"],len(expected)<=3)
         retry=Mock(return_value=["9人"])
         self.assertEqual(list(enforce(["总共20人"],3,retry,lambda:True,{},Event())),["总共20人"])
@@ -34,3 +34,12 @@ class Length(unittest.TestCase):
         stop.set()
         list(enforce(["超长内容"],2,retry,lambda:True,{},stop))
         retry.assert_not_called()
+
+    def test_quantities_survive_revision(self):
+        for source, short in (("气温降至-3℃", "3℃"), ("合计需要15分钟", "15小时"),
+                              ("甲2人，乙3人", "3人2人"), ("先取5克再取5克", "5克"),
+                              ("出发时间为12:30", "12,30"), ("共需1.5公里", "1.5米")):
+            result = enforce([source], len(short), lambda _: [short], lambda: True, {}, Event())
+            self.assertEqual(list(result), [source])
+        result = enforce(["约需 15 分钟"], 4, lambda _: ["15分钟"], lambda: True, {}, Event())
+        self.assertEqual(list(result), ["15分钟"])

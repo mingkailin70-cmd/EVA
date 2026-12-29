@@ -26,7 +26,11 @@ class Scripted:
             return
         if self.tool=="length":
             self.passes.append(args[0])
-            assert args[3]=="改写成通知，不超过8字。"
+            if len(self.passes)==1:
+                assert args[3]=="改写成通知，不超过8字。"
+            else:
+                assert not args[2]
+                assert json.loads(args[3])==dict(request="改写成通知，不超过8字。",draft="本次活动需要推迟，特此通知大家。")
             yield "活动延期。" if len(self.passes)==2 else "本次活动需要推迟，特此通知大家。"
             return
         if self.tool=="adaptive":
