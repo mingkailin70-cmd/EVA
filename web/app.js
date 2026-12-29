@@ -806,6 +806,7 @@ el('ask').addEventListener('submit',async e=>{
           enableStop(data.cancelToken)
           metric.textContent=data.ahead?'已排队，提交时前方有 '+data.ahead+' 条请求。':'准备回答…'
         }
+        if(data.checkingLength)metric.textContent='正在按指定字数精简…'
         if(data.starting)metric.textContent='准备本机模型…'
         if(data.text){target.textContent+=data.text;metric.textContent=effort+'…'}
         if(data.taskPlan)showPlan(data.taskPlan)
@@ -818,6 +819,7 @@ el('ask').addEventListener('submit',async e=>{
           done=true;stop.disabled=true
           metric.textContent=data.model+(data.rounds?" · "+data.rounds+" 轮规划":"")+(data.tools?.length?' · '+data.tools.join(' → '):'')+' · 首字（含排队）'+(data.firstMs/1000).toFixed(2)+' 秒'+
             (data.memorySaved===false?' · 未写入长期记忆':'')
+          if(data.lengthCheck?.withinLimit===false)metric.textContent+=' · 超过指定字数，已保留完整答复'
           if(el('query').value.trim()===text)el('query').value=''
         }
         el('chat').scrollTop=el('chat').scrollHeight

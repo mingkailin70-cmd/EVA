@@ -24,6 +24,11 @@ class Scripted:
             changed=datetime.fromisoformat(body["previous_unexecuted_proposal"]["query"][:16])+timedelta(minutes=30)
             yield "@EVA:"+json.dumps(dict(tool="reminders.create",query=f"{changed:%Y-%m-%d %H:%M} 合成演练"))
             return
+        if self.tool=="length":
+            self.passes.append(args[0])
+            assert args[3]=="改写成通知，不超过8字。"
+            yield "活动延期。" if len(self.passes)==2 else "本次活动需要推迟，特此通知大家。"
+            return
         if self.tool=="adaptive":
             self.passes.append(args[0])
             if args[0]=="off":
@@ -271,6 +276,17 @@ def check(root):
             with closing(s.connect()) as db,db:
                 assert [r[0] for r in db.execute("select due from entries where content='合成演练'")]==[revised["reminder"]["utc"]]
                 db.execute("delete from entries where content='合成演练'")
+            s.engine.tool="length"
+            s.engine.passes=[]
+            page.fill("#query","改写成通知，不超过8字。")
+            with page.expect_response("**/api/chat") as revised_reply:
+                page.click("#send")
+            events=[json.loads(line) for line in revised_reply.value.text().splitlines()]
+            assert events[-1]["lengthCheck"]["revised"] and s.engine.passes==["off","off"]
+            assert "".join(e.get("text","") for e in events)=="活动延期。"
+            with closing(s.connect()) as db:
+                assert not db.execute("select 1 from messages where content like '%特此通知大家%'").fetchone()
+                assert db.execute("select count(*) from messages where content='活动延期。'").fetchone()[0]==1
             s.engine.tool="adaptive"
             s.engine.passes=[]
             page.fill("#query","比较多个约束对计划的影响")
