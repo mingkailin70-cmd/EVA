@@ -6,7 +6,7 @@
 
 | 用户入口 | 实际调用 | 已知边界和后续工作 |
 |---|---|---|
-| 普通聊天 | web/app.js → POST /api/chat → server.Handler.chat → ModelInput → ModelPort → engine.Engine.stream → chat_capabilities.route_stream | 保留直答流、取消、权限变化后停止展示。engine.route 用词与表达式分配思考预算，不能据此断定用户意图。 |
+| 普通聊天 | web/app.js → POST /api/chat → server.Handler.chat → ModelInput → ModelPort → engine.Engine.stream → chat_capabilities.route_stream | 保留直答流、取消、权限变化后停止展示。冻结版 engine.route 按词分配思考预算。d29b33b 已改成先直答，需要时只允许追加一次推理，尚待真机复验。 |
 | 本机快捷操作 | Handler.chat → local_intent、reminder_intents、life、goal_progress | 既有固定表达优先，部分直接写入待办。拆分解析、预览、写入，改口先处理未决请求。 |
 | 聊天中的公开查询 | showToolCard → /api/agent/research-desk → prepare、search | 只展示候选词，用户核对后另行确认。保留查询绑定及回执核验。尚缺跨轮引用及公网质量验收。 |
 | 项目原文 | showToolCard → /api/agent/project-preview → prepare_kb、confirm | 保留登记范围、临时授权、来源与版本。撤销后不可沿用旧内容。 |
@@ -42,3 +42,7 @@ qa.eva_baseline.cases 生成问答17、多轮14、记忆17、主动18、联网14
 1. 分开报告回答正确、提议匹配、已执行、证据核验和未覆盖。记录每次人工介入、重复调用、失败及恢复，禁止将未跑项记为通过。
 2. 先补齐能力输入输出约束、授权后结果承接和快答可读性，再统一多步任务。对权限与时效失效采用拒绝或重新确认。
 3. 每个小版本用隔离环境集中验收。P1 直答正确率至少95%，工具识别至少90%，多余调用至多5%，热态无队列首字 P50/P95 至多2/5秒，手选入口和虚构执行均为0。当前证据不足以结项。
+
+## 冻结后的版本差异
+
+c9b23ec 起，普通聊天的改期建议和复习时段通过模型提议进入 /api/chat/agenda，复核会话、日期和草稿。改期还需本人确认 /api/tasks/decision。复习时段仅打开设置面板，本人预览、确认后才可创建。旧固定句式不再触发两项操作。2842ef0 真实开发批次的 9 次返回匹配 8 次，详见 qa/evidence/development-2842ef0bad15.report.json。d29b33b 和之后的续测控制器改动尚未用真模型验收。
