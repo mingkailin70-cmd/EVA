@@ -48,3 +48,18 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(report["expected_direct"]["effort_observed"],0)
         self.assertEqual(performance([])["decode_tokens_s"],{"n":0})
         self.assertNotIn("private",json.dumps(report))
+
+    def test_reminder_check_requires_bound_time_and_no_write(self):
+        from datetime import date
+        from qa.native_chat_batch import reminder_audit
+        from reminder_preview import describe
+        day=date(2026,12,31)
+        p=dict(tool="reminders.create",reminder=describe("2027-01-01 09:15 归还相机"))
+        self.assertIsNone(reminder_audit(0,day,p,False,0))
+        self.assertEqual(reminder_audit(1,day,p,True,0),"reminder_mismatch")
+        p["reminder"]=describe("2027-01-01 10:00 归还相机")
+        self.assertIsNone(reminder_audit(1,day,p,True,0))
+        self.assertEqual(reminder_audit(1,day,p,False,0),"missing_draft")
+        self.assertEqual(reminder_audit(2,day,p,True,0),"proposal_after_cancel")
+        self.assertEqual(reminder_audit(2,day,{},True,1),"unexpected_write")
+        self.assertIsNone(reminder_audit(2,day,{},True,0))

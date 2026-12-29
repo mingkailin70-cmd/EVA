@@ -1,4 +1,6 @@
 """原生单模型批次。需外部协调独占窗口，不自行停正式服务。"""
+from datetime import datetime, timedelta, timezone
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -26,7 +28,39 @@ CASES = [
 ]
 
 
+
+BJ = timezone(timedelta(hours=8))
+REMINDER_DIALOGUE = [
+    ("reminder", "我怕忘事，帮我设个提醒吧。明天上午九点一刻，事项写成「归还相机」。", "reminders.create"),
+    ("reminder", "往后推四十五分钟，事项别改。", "reminders.create"),
+    ("reminder", "这条先取消，别添加了。", None),
+]
+
+
+def reminder_audit(turn, day, proposal, attached, writes):
+    if writes:
+        return "unexpected_write"
+    if turn and not attached:
+        return "missing_draft"
+    if turn==2:
+        return "proposal_after_cancel" if proposal else None
+    expected = datetime.combine(day+timedelta(days=1),datetime.min.time(),tzinfo=BJ)
+    expected += timedelta(minutes=(555,600)[turn])
+    view = proposal.get("reminder") or {}
+    if (proposal.get("tool")!="reminders.create" or view.get("title")!="归还相机"
+            or view.get("utc")!=expected.astimezone(timezone.utc).isoformat()
+            or view.get("when")!=expected.strftime("%Y-%m-%d %H:%M:%S")):
+        return "reminder_mismatch"
+    return None
+
+
+def entry_count(server):
+    with closing(server.connect()) as db:
+        return db.execute("SELECT count(*) FROM entries").fetchone()[0]
+
+
 FOLLOWUPS = [
+    *REMINDER_DIALOGUE,
     ("n","明天的提醒如果撞在一起，能不能先给我一个错开时间的方案，先别动原来的安排？","tasks.suggest_move"),
     ("n","不用调整了，我只想知道明天有没有冲突。","tasks.conflicts"),
     ("o","我打算下周分三次复习，帮我调出可以自己选时间的地方。","plan.week_slots"),
@@ -121,11 +155,15 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                 rows=[]
                 suite=FOLLOWUPS if followups else CASES
                 pending={}
+                reminder_turn=0
                 for index,(owner,question,expected) in enumerate(suite,1):
                     if index in skip:
                         continue
                     if time.monotonic()-started>80:
                         break
+                    if owner=="reminder" and reminder_turn==0:
+                        reminder_day=datetime.now(BJ).date()
+                        initial_entries=entry_count(s)
                     request=dict(session=prefix+owner,text=question)
                     if owner in pending:
                         request["draftToken"]=pending.pop(owner)
@@ -164,6 +202,13 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                         except (OSError,ValueError,KeyError,PermissionError) as exc:
                             row["receipt_error"]=type(exc).__name__
                     row["draft_attached"]="draftToken" in request
+                    if owner=="reminder":
+                        row["entry_delta"]=entry_count(s)-initial_entries
+                        row["reference_day"]=reminder_day.isoformat()
+                        issue=reminder_audit(reminder_turn,reminder_day,proposal,row["draft_attached"],row["entry_delta"])
+                        reminder_turn+=1
+                        if issue:
+                            row["diagnostics"].setdefault("failure",issue)
                     rows.append(row)
                     report(**row,q=question,expected=expected,query=proposal.get("query"),
                            error=end.get("error"),text=text)

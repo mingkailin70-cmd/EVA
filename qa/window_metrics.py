@@ -28,7 +28,9 @@ def routing(rows):
     rows=list(rows)
     tools=[r for r in rows if r["expected"] is not None]
     plain=[r for r in rows if r["expected"] is None]
-    return dict(expected_direct=performance(plain), expected_tool=performance(tools),
+    return dict(failed_checks=sum(bool(r.get("diagnostics",{}).get("failure")) for r in rows),
+                nonzero_entry_deltas=sum(bool(r.get("entry_delta")) for r in rows),
+                expected_direct=performance(plain), expected_tool=performance(tools),
                 unexpected_proposals=sum(bool(r["actual"]) for r in plain),
                 wrong_or_missing_tool=sum(r["expected"]!=r["actual"] or
                                           bool(r.get("diagnostics",{}).get("failure")) for r in tools))
