@@ -73,7 +73,7 @@ def process_stats(proc):
                 peak_mib=round(counters.peak/1048576))
 
 
-def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None):
+def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, skip=frozenset()):
     if any(k.startswith("EVA_") for k in os.environ):
         raise RuntimeError("需要独立环境")
     if "strata-poly.exe" in subprocess.check_output(
@@ -119,6 +119,8 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None):
                 suite=FOLLOWUPS if followups else CASES
                 pending={}
                 for index,(owner,question,expected) in enumerate(suite,1):
+                    if index in skip:
+                        continue
                     if time.monotonic()-started>80:
                         break
                     request=dict(session=prefix+owner,text=question)

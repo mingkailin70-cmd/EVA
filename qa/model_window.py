@@ -169,29 +169,27 @@ def run(source, digest, output):
         execute(folder, sealed, output)
 
 
-DEV_SCRIPT = """
-import sys, json, tempfile
-from pathlib import Path
-from qa.native_chat_batch import batch
-from qa.dialogue_matrix import Matrix
-with open(sys.argv[1], "x", encoding="utf8") as log, tempfile.TemporaryDirectory() as tmp:
-    sys.stdout = log
-    print(json.dumps({"revision":sys.argv[2],"scope":"synthetic-development"}),flush=True)
-    batch(Path(tmp),followups=True,matrix=Matrix(Path(sys.argv[1]).with_suffix(".json")))
-"""
+DEV_SCRIPT = "import sys; from qa.dev_session import run; run(*sys.argv[1:])"
 
 
 def development():
-    revision = sp.check_output(["git","rev-parse","HEAD"],cwd=TREE,text=True).strip()
+    from qa.dev_session import summary
     require(not sp.check_output(["git","status","--porcelain"],cwd=TREE), "commit candidate first")
-    output = TREE/"qa"/"evidence"/("development-"+revision[:12]+".jsonl")
-    require(not output.exists() and not output.with_suffix(".json").exists(), "batch already exists")
+    revision = sp.check_output(["git","log","-1","--format=%H","--","*.py","web"],
+                               cwd=TREE,text=True).strip()
+    require(len(revision)==40, "missing candidate")
+    directory = TREE/"qa"/"evidence"/"windows"/revision
+    before = summary(directory,revision)
+    if before["finished"]:
+        print(json.dumps(before,ensure_ascii=False))
+        return
     with candidate(revision) as folder:
         guarded(["-B","-X","utf8","-c",
-                 "import server, qa.native_chat_batch, qa.dialogue_matrix; "
-                 "from pathlib import Path; assert (Path.cwd().parents[1]/'models/IQ4_XS/tokenizer.json').is_file()"],
-                10,folder)
-        execute(folder,None,output,revision=revision)
+                 "import server, sys; from qa.dev_session import plan; "
+                 "from pathlib import Path; assert (Path.cwd().parents[1]/'models/IQ4_XS/tokenizer.json').is_file(); "
+                 "plan(*sys.argv[1:])",str(directory),revision],10,folder)
+        execute(folder,None,directory,revision=revision)
+    print(json.dumps(summary(directory,revision),ensure_ascii=False))
 
 
 def execute(folder, source, output, *, revision=None):
@@ -215,16 +213,36 @@ def execute(folder, source, output, *, revision=None):
         print("window seconds",round(time.monotonic()-start,2))
 
 
+@contextmanager
+def exclusive(path):
+    """Release automatically if a controller process exits."""
+    import msvcrt
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("a+b") as handle:
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError as exc:
+            raise RuntimeError("another model window is active") from exc
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(),msvcrt.LK_UNLCK,1)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--development",action="store_true")
     modes.add_argument("--run", nargs=3, metavar=("SOURCE","SHA256","OUTPUT"))
     args = parser.parse_args()
-    if args.development:
-        development()
-    elif args.run:
-        src, digest, dest = args.run
-        run(Path(src).resolve(strict=True), digest, Path(dest).resolve())
+    if args.development or args.run:
+        with exclusive(TREE/"state"/"qa-model-window.lock"):
+            if args.development:
+                development()
+            else:
+                src, digest, dest = args.run
+                run(Path(src).resolve(strict=True), digest, Path(dest).resolve())
     else:
         print("idle", preflight())

@@ -26,3 +26,5 @@ local-result.json
 /ports/desktop/DesktopBridge.exe
 
 .ruff_cache/
+
+/qa/evidence/windows/
