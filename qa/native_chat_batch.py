@@ -270,7 +270,7 @@ if __name__=="__main__":
             parser.error("对话开发集禁止与回执夹具共用数据库")
         from qa.dialogue_matrix import Matrix
         matrix=Matrix(args.matrix)
-        if len(matrix.done)==len(matrix.selected) and not args.followups:
+        if matrix.remaining==0 and not args.followups:
             report(**matrix.summary())
             raise SystemExit
     with tempfile.TemporaryDirectory() as d:

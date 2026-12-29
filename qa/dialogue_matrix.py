@@ -28,6 +28,8 @@ class Matrix:
         self.key = digest([self.manifest, sources])
         self.history = []
         self.done = {}
+        self.failed = set()
+        self.interrupted = set()
         if self.path.exists():
             data = json.loads(self.path.read_text(encoding="utf8"))
             if data["key"] != self.key or data["checksum"] != digest(data["history"]):
@@ -37,7 +39,7 @@ class Matrix:
 
     def record(self, item, save=True):
         key = item["id"]
-        if key in self.done or key not in self.selected:
+        if key in self.done or key in self.failed or key not in self.selected:
             raise ValueError("重复或未知任务")
         turns = item["turns"]
         questions = self.selected[key]["turns"]
@@ -51,6 +53,10 @@ class Matrix:
                                   elapsed_ms=sum(t["elapsed_ms"] for t in turns))
         elif status != "error":
             raise ValueError("未知状态")
+        elif item.get("retryable") is True and key not in self.interrupted:
+            self.interrupted.add(key)
+        else:
+            self.failed.add(key)
         self.history.append(item)
         if save:
             tmp = self.path.with_name(self.path.name+"."+uuid4().hex+".tmp")
@@ -61,23 +67,28 @@ class Matrix:
                 os.fsync(f.fileno())
             os.replace(tmp, self.path)
 
+    @property
+    def remaining(self):
+        return len(self.selected)-len(self.done)-len(self.failed)
+
     def summary(self):
         rows = {r["id"]: dict(id=r["id"], status="error") for r in self.history}
         rows.update(self.done)
-        return dict(coverage=summarize(self.manifest, rows.values()),
+        return dict(coverage=summarize(self.manifest, rows.values()),terminal_failures=len(self.failed),remaining=self.remaining,
                     failed_attempts=sum(r["status"]=="error" for r in self.history))
 
     def run(self, client, base, deadline, model, measure=None):
         attempted = {r["id"] for r in self.history}
         for key in sorted(self.selected, key=attempted.__contains__):
             case = self.selected[key]
-            if key in self.done or deadline-time.monotonic() < 8*len(case["turns"]):
+            if key in self.done or key in self.failed or deadline-time.monotonic() < 8*len(case["turns"]):
                 continue
             session = "qa_"+uuid4().hex[:16]
             item = dict(id=key, model=model, status="error", turns=[])
             for question in case["turns"]:
                 start = time.monotonic()
                 if deadline-start < 2:
+                    item["retryable"] = True
                     item["error"] = "deadline"
                     break
                 req = Request(base+"/api/chat", json.dumps(dict(session=session,text=question)).encode(),
@@ -86,7 +97,7 @@ class Matrix:
                     with (measure() if measure else nullcontext({})) as metrics:
                         start = time.monotonic()
                         with client.open(req, timeout=max(.1,min(35,deadline-start))) as response:
-                            events, first = read_events(response,start)
+                            events, first = read_events(response,start,deadline=deadline)
                         elapsed = round((time.monotonic()-start)*1000)
                     end = events[-1] if events else {}
                     answer = displayed_text(events)
@@ -102,6 +113,7 @@ class Matrix:
                         item["error"] = "incomplete or unexpected response"
                         break
                 except (OSError, ValueError) as exc:
+                    item["retryable"] = isinstance(exc,(TimeoutError,ConnectionError))
                     item["error"] = type(exc).__name__
                     break
             else:

@@ -61,7 +61,7 @@ def summary(directory,revision):
                 dialogue_stats=window_metrics.dialogue(matrix),
                 complete_groups_only=summarize(route_manifest(FOLLOWUPS),routes),
                 dialogue=matrix.summary(), finished=not checks["missing"] and len(selected)==len(DEV_TURNS) and
-                len(matrix.done)==len(matrix.selected))
+                matrix.remaining==0)
 
 
 def run(directory,revision):
@@ -71,7 +71,7 @@ def run(directory,revision):
     directory = Path(directory)
     selected,matrix = plan(directory,revision)
     checks=PassageChecks(directory,revision)
-    if not checks.summary()["missing"] and len(selected)==len(DEV_TURNS) and len(matrix.done)==len(matrix.selected):
+    if not checks.summary()["missing"] and len(selected)==len(DEV_TURNS) and matrix.remaining==0:
         return
     directory.mkdir(parents=True,exist_ok=True)
     with (directory/(uuid4().hex+".jsonl")).open("x",encoding="utf8") as log, \

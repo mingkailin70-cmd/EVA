@@ -51,3 +51,38 @@ class MatrixTest(unittest.TestCase):
             matrix.run(client,"http://localhost",time.monotonic(),"test")
             self.assertFalse(client.requests)
             self.assertFalse(matrix.path.exists())
+
+    def test_wrong_proposal_not_retried(self):
+        class Wrong(Client):
+            def open(self,req,timeout):
+                return io.BytesIO(b'{"text":"x"}\n{"done":true,"toolProposal":{"tool":"test"}}\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"log.json"
+            Matrix(path).run(Wrong(),"http://localhost",time.monotonic()+80,"test")
+            later=Matrix(path)
+            client=Client()
+            later.run(client,"http://localhost",time.monotonic()+80,"test")
+            self.assertFalse(client.requests)
+            self.assertEqual(later.remaining,0)
+            self.assertEqual(len(later.failed),31)
+            self.assertEqual(later.summary()["coverage"]["all"]["error"],31)
+            self.assertFalse(later.done)
+
+    def test_interruption_retry_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"log.json"
+            matrix=Matrix(path)
+            key=next(iter(matrix.selected))
+            record=dict(id=key,status="error",error="TimeoutError",retryable=True,turns=[])
+            matrix.record(record)
+            self.assertNotIn(key,matrix.failed)
+            Matrix(path).record(record)
+            later=Matrix(path)
+            self.assertIn(key,later.failed)
+            with self.assertRaises(ValueError):
+                later.record(record)
+
+    def test_streaming_deadline(self):
+        from qa.decode_metrics import read_events
+        with self.assertRaises(TimeoutError):
+            read_events([b'{"text":"part"}',b'{"done":true}'],0,iter([1,1,2]).__next__,deadline=2)

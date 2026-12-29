@@ -14,9 +14,11 @@ def displayed_text(events):
     return "".join(parts)
 
 
-def read_events(response, start, clock=time.monotonic):
+def read_events(response, start, clock=time.monotonic, *, deadline=None):
     events, first = [], None
     for line in response:
+        if deadline is not None and clock() >= deadline:
+            raise TimeoutError("window deadline")
         event = json.loads(line)
         if first is None and event.get("text"):
             first = round(1000*(clock()-start))
