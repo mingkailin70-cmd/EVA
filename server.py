@@ -1521,8 +1521,9 @@ class Handler(BaseHTTPRequestHandler):
                 return port.stream(stop,load_revision)
             parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,retry,
                                                 diagnostics,deepen=deepen if automatic else None)
-            return response_length.enforce(parts,cap,revise,
+            checked=response_length.enforce(parts,cap,revise,
                 lambda:not (proposal or diagnostics or deepened or draft or effort!="off"),length_info,stop)
+            return chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
 
         withheld=False
         def deliver(event):

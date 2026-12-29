@@ -287,3 +287,47 @@ def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None)
             yield "".join(visible)
     if pending and not hidden:
         yield pending
+
+# Only for the proposal-only chat port. Do not apply to verified tool receipts.
+NO_ACTION = "本轮没有执行操作，也没有生成确认卡。请重新说明要办理的事项。"
+_COPY_REQUEST = re.compile(r"(?:翻译|译成|改写|润色|转述|复述|模仿|引用|拟写|起草|文案|示例|原样输出|代写|写一|写个|写封|写段|translate|rewrite)",re.I)
+_CLAIM = re.compile(
+    r"^(?:(?:好的?|没问题|收到|可以)[，,！!。 ]+)?(?:我)?(?:已(?:经)?|刚刚)(?:成功)?"
+    r"(?:帮你|为你|替你|给你|为您|帮您|替您|给您)?(?:成功)?"
+    r"(?:发送|发出|提交|转发|删除|上传|下载|保存到|写入|联网搜索|联网查询|搜索了|检索了|"
+    r"(?:设置|设好|添加|创建|取消|修改|更新|删除|安排|登记|保存)(?:好|了|完成)?"
+    r"[^。！？?！\n]{0,28}?(?:提醒|闹钟|待办|日程|任务|会议|文件|邮件|记忆))"
+    r"|^(?:提醒|待办|日程|邮件|文件)(?:已经|已)(?:成功)?(?:设置|创建|发送|删除|添加|更新|保存)"
+    r"|^I(?:'ve| have)? (?:just )?(?:sent|emailed|scheduled|deleted|uploaded|downloaded|saved|submitted)\b",
+    re.I)
+
+
+def guarded_answer(parts, user, proposal, diagnostics, length_info):
+    """Buffer only ambiguous opening words. Drain a rejected completion before returning."""
+    if _COPY_REQUEST.search(user):
+        yield from parts
+        return
+    starts=("我已","我刚刚","已","刚刚","好","没问题","收到","可以","提醒已","待办已","日程已","邮件已","文件已","i ","i'")
+    parts=iter(parts)
+    opening = ""
+    for piece in parts:
+        opening += piece
+        plain = opening.lstrip(" \t\r\n*#✅✔️")
+        head=plain[:5].lower()
+        if proposal or diagnostics or not any(head.startswith(x) or x.startswith(head) for x in starts):
+            break
+        if len(opening)>=64 or re.search(r"[。！？!?\n]",plain[5:]):
+            break
+    if not proposal and not diagnostics and _CLAIM.match(opening.lstrip(" \t\r\n*#✅✔️").replace("**","")):
+        for _ in parts:
+            pass
+        length_info.clear()
+        if diagnostics.get("failure")=="mixed_output":
+            yield MIXED_NOTICE
+        else:
+            diagnostics["failure"]="unsupported_action"
+            yield NO_ACTION
+        return
+    if opening:
+        yield opening
+    yield from parts

@@ -24,6 +24,10 @@ class Scripted:
             changed=datetime.fromisoformat(body["previous_unexecuted_proposal"]["query"][:16])+timedelta(minutes=30)
             yield "@EVA:"+json.dumps(dict(tool="reminders.create",query=f"{changed:%Y-%m-%d %H:%M} 合成演练"))
             return
+        if self.tool=="unsupported":
+            yield "我已经帮你"
+            yield "添加了提醒。"
+            return
         if self.tool=="mixed":
             yield "已完成合成操作。"
             yield "@EV"
@@ -318,6 +322,15 @@ def check(root):
             with closing(s.connect()) as db,db:
                 assert [r[0] for r in db.execute("select due from entries where content='合成演练'")]==[revised["reminder"]["utc"]]
                 db.execute("delete from entries where content='合成演练'")
+            s.engine.tool="unsupported"
+            page.fill("#query","请安排一下")
+            with page.expect_response("**/api/chat") as unsupported:
+                page.click("#send")
+            from chat_capabilities import NO_ACTION
+            assert "我已经帮你" not in unsupported.value.text()
+            expect(page.locator("#chat")).to_contain_text(NO_ACTION)
+            with closing(s.connect()) as db:
+                assert db.execute("select content from messages where role='assistant' order by rowid desc limit 1").fetchone()[0]==NO_ACTION
             s.engine.tool="mixed"
             page.fill("#query","演示错误格式")
             with page.expect_response("**/api/chat") as mixed:

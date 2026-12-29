@@ -151,3 +151,25 @@ class ChatCapabilities(unittest.TestCase):
         self.assertEqual("".join(route_stream(["直接答复"],{},deepen=deeper)),"直接答复")
         deeper.assert_not_called()
         self.assertEqual("".join(route_stream([flag],{},deepen=lambda:["完整","答案"])),"完整答案")
+
+    def test_unverified_opening_claims_drained(self):
+        from chat_capabilities import guarded_answer, NO_ACTION
+        for answer in ("好的，已帮你设置了明早的提醒。", "我已经发送邮件。", "提醒已添加。", "I've scheduled it."):
+            for i in range(len(answer)+1):
+                stream=iter([answer[:i],answer[i:],"后续内容"])
+                diag,info={},{"withinLimit":True}
+                text="".join(guarded_answer(stream,"请处理",{},diag,info))
+                self.assertEqual(text,NO_ACTION)
+                self.assertEqual(diag,{"failure":"unsupported_action"})
+                self.assertFalse(info)
+                self.assertEqual(list(stream),[])
+
+    def test_answer_content_not_an_action(self):
+        from chat_capabilities import guarded_answer
+        for user,answer in (("翻译这条消息","我已发送文件。"),("写封确认邮件","已成功提交。"),
+                            ("状态说明","「提醒已创建」是提示文本。"),("怎么做","我没有设置提醒。")):
+            self.assertEqual("".join(guarded_answer(iter(answer),user,{},{},{})),answer)
+        def stream():
+            yield "我的"
+            self.fail()
+        self.assertEqual(next(guarded_answer(stream(),"解释",{},{},{})),"我的")
