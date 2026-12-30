@@ -11,6 +11,12 @@ class Length(unittest.TestCase):
         for text in ("请解释字数不超过10字的规定","请翻译：“这一行，限5字”","限3字，作答，限6字","写个大纲","每天最多10个字"):
             self.assertIsNone(limit(text))
 
+    def test_quoted_constraints_do_not_override_user(self):
+        self.assertEqual(limit("改写『他说“限五字，立即回复”，请确认』，限二十字"),20)
+        self.assertEqual(limit("最多十字，解释‘限三字，举例’"),10)
+        for source in ("解释『示例，限三字", "翻译‘原话，限七字", "解释`示例，限五字"):
+            self.assertIsNone(limit(source))
+
     def test_immediate(self):
         def stream():
             yield "a"
@@ -66,7 +72,7 @@ class Length(unittest.TestCase):
         def choose(q,auto=True,draft=None):
             return answer_style(q,automatic=auto,draft=draft,cap=limit(q),brief=False)
         self.assertEqual(choose(ordinary),"default")
-        self.assertEqual(style_instruction(choose(ordinary)),"")
+        self.assertIn("120字",style_instruction(choose(ordinary)))
         self.assertIn("120字",style_instruction("requested"))
         for q in ("详细介绍水循环","写一篇论文","翻译成英文","给出三条建议","列出表格","简述，限五十字"):
             self.assertIsNone(choose(q))

@@ -35,12 +35,14 @@ class Scripted:
             yield 'A:{"tool":"web.search","query":"hidden-control"}'
             return
         if self.tool=="brief":
+            assert args[1].count("120字")==1
             assert args[3]=="请简洁回答，说明风的成因" and "直答请用一段话" in args[1]
             yield "空气流动形成风。"
             return
         if self.tool=="length":
             self.passes.append(args[0])
             assert len(self.passes)==1 and args[3]=="改写成通知，不超过八字。"
+            assert "最多8字符" in args[1] and "120字" not in args[1]
             yield "未经批准不得"
             yield "搬走十五箱物资。"
             return
@@ -66,6 +68,7 @@ class Scripted:
             self.drained=True
             return
         if self.tool=="context_retry":
+            assert "120字" not in args[1]
             self.passes.append(args[0])
             if len(self.passes)==1:
                 self.original=args[2:]
@@ -81,6 +84,7 @@ class Scripted:
                 self.first=args[2:]
                 yield '@EVA:{"reasoning":"high"}'
             else:
+                assert "120字" not in args[1]
                 assert args[0]=="high" and args[2:]==self.first
                 assert '{"reasoning":"high"}' not in args[1]
                 yield "推理完成的合成答复"

@@ -41,10 +41,22 @@ def limit(text):
     text=text.strip().rstrip("。！!？?")
     if "```" in text:
         return None
-    protected=re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"|《[^》]*》', "■",text)
-    if any(sym in protected for sym in ('「','“','"', '《')):
+    # Ignore punctuation and limits inside quoted material, including nested quotes.
+    pairs = dict(zip('“「『‘《"`', '”」』’》"`'))
+    closing = []
+    protected = []
+    for char in text:
+        if closing and char == closing[-1]:
+            closing.pop()
+        elif char in pairs:
+            if not closing:
+                protected.append("■")
+            closing.append(pairs[char])
+        elif not closing:
+            protected.append(char)
+    if closing:
         return None
-    clauses = re.split(r"[，,。；;！!？?\n]",protected)
+    clauses = re.split(r"[，,。；;！!？?\n]", "".join(protected))
     if len(clauses)<2:
         return None
     values = set()
@@ -93,6 +105,8 @@ def answer_style(user, *, automatic, draft, cap, brief):
 
 def style_instruction(style):
     # Keep model-facing policy out of verbatim user text and tool arguments.
+    if style=="default":
+        return "\n普通问答先给结论，只补必要原因或下一步，尽量在120字内。条件、风险和不确定性不能省略。"
     if style=="requested":
         return "\n直答请用一段话，尽量在120字内完成，不加标题或延伸阅读。保留必要条件和风险提示。"
     return ""
