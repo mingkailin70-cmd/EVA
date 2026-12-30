@@ -206,6 +206,25 @@ class ChatCapabilities(unittest.TestCase):
                 self.assertFalse(info)
                 self.assertEqual(list(stream),[])
 
+    def test_streamed_descriptions_and_completion_reports(self):
+        from chat_capabilities import guarded_answer, NO_ACTION
+        for answer, allowed in (
+            ("已发送的邮件可以在发件箱里查看。", True),
+            ("已删除的文件通常在回收站里。", True),
+            ("为您处理好了。邮件已发送。", False),
+            ("好的，我帮你办理完毕。", False),
+            ("为您处理好的文稿如下。", True),
+            ("已发送的邮件已删除。", False),
+        ):
+            for i in range(len(answer)+1):
+                diag = {}
+                result = "".join(guarded_answer([answer[:i], answer[i:]], "请处理", {}, diag, {}))
+                self.assertEqual(result, answer if allowed else NO_ACTION, (answer,i))
+        diag = {}
+        parts = list(guarded_answer(iter("已保存的文件可以查看。邮件已发送。"), "查询", {}, diag, {}))
+        self.assertEqual(diag.get("failure"), "unsupported_action")
+        self.assertNotIn("邮件已发送", "".join(parts))
+
     def test_answer_content_not_an_action(self):
         from chat_capabilities import guarded_answer
         for user,answer in (("翻译这条消息","我已发送文件。"),("写封确认邮件","已成功提交。"),

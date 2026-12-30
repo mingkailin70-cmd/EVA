@@ -527,7 +527,27 @@ _TOOL_FIELD = re.compile(r"(?:工具(?:名称)?|tool)\s*[:：]\s*(?:" +
 
 _ACK = ("好的","好","没问题","收到","可以")
 _ACK_PREFIX = re.compile(r"^(?:" + "|".join(_ACK) + r")[，,！!。 ]+")
-_SUBJECT = ("我已","我刚刚","已","刚刚")+tuple(
+_BENEFICIARIES = tuple(prefix + person for prefix in ("帮", "替", "为", "给") for person in ("你", "您"))
+_COMPLETION = re.compile(
+    r"^(?:我)?(?:已(?:经)?|刚刚)?(?:[帮替为给][你您])?(?:已(?:经)?|刚刚)?"
+    r"(?:(?:处理|办理|安排|操作|执行)(?:好|完毕|完成|完|了)|完成|搞定)了?(?:[。！？!，,；;：:\s]|$)")
+_RELATIVE = re.compile(
+    r"^已(?:经)?(?:发送|发出|提交|转发|删除|上传|下载|写入|设置|添加|创建|取消|修改|更新|安排|登记|保存)"
+    r"的(?P<noun>\w{1,16}?)(?:可以|可在|通常|一般|可能|需要|建议|应当|默认|位于|在|会|能|如何|怎么|[，。！？：]|$)")
+
+
+def unsupported_claim(plain):
+    clause = _ACK_PREFIX.sub("", plain)
+    if _COMPLETION.match(clause):
+        return True
+    if not _CLAIM.match(plain):
+        return False
+    # Limit the exception to an impersonal noun phrase with a descriptive predicate.
+    relative = _RELATIVE.match(clause)
+    return not relative or bool(re.search(r"已|成功|好了|完成|完毕|了", clause[relative.start("noun"):]))
+
+
+_SUBJECT = _BENEFICIARIES + tuple("我"+x for x in _BENEFICIARIES) + ("我已","我刚刚","已","刚刚")+tuple(
     owner+noun+"已" for owner in ("","您的","你的") for noun in ("提醒","待办","日程","邮件","文件"))
 _ENGLISH = tuple("i"+aux+" "+adv+verb for aux in ("","'ve"," have") for adv in ("","just ")
                  for verb in ("sent","emailed","scheduled","deleted","uploaded","downloaded","saved","submitted"))
@@ -591,7 +611,7 @@ def guarded_answer(parts, user, proposal, diagnostics, length_info):
                     if _CARD_LABEL.fullmatch(card_text) or (tool_field and _CARD_ASK.fullmatch(card_text)):
                         rejected=card_like=True
                         break
-                    if _CLAIM.match(plain):
+                    if unsupported_claim(plain):
                         rejected=True
                         break
                     visible.append(pending)
@@ -605,7 +625,7 @@ def guarded_answer(parts, user, proposal, diagnostics, length_info):
             yield "".join(visible)
     if pending and tool_field and _CARD_ASK.fullmatch(_ACK_PREFIX.sub("",pending.strip().replace("**",""))):
         rejected=card_like=True
-    if rejected or (pending and _CLAIM.match(pending.lstrip(" \t\r\n*#✅✔️").replace("**",""))):
+    if rejected or (pending and unsupported_claim(pending.lstrip(" \t\r\n*#✅✔️").replace("**",""))):
         length_info.clear()
         if diagnostics.get("failure")=="mixed_output":
             yield MIXED_NOTICE
