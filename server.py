@@ -1460,9 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
                 memories=life.recall(db,session,user)
                 snapshot[:]=session_memory.chat_snapshot(db,session,memories,note,current["messages"],now)
                 if carried is not None:
-                    draft=DRAFTS.validate(carried,snapshot[0],at=now)
-                    if draft and "clarify" in draft:
-                        draft=None
+                    draft=DRAFTS.model_draft(carried,snapshot[0],at=now,excluded=excluded)
                     if draft is not None:
                         snapshot[2]=True
                 used[:]=memories

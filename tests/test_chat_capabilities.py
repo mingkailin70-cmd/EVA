@@ -3,6 +3,21 @@ from chat_capabilities import route_stream, PendingDrafts
 
 
 class ChatCapabilities(unittest.TestCase):
+    def test_carried_query_respects_new_turn_catalog(self):
+        from chat_capabilities import excluded_adapters, followup_input
+        drafts=PendingDrafts()
+        proposal=dict(tool="web.search",query="earlier query")
+        token=drafts.issue("owner",proposal,1)
+        entry=drafts.take_turn("owner",token)
+        for user in ("翻译：please continue", "不要联网。仅讨论思路。"):
+            prior=drafts.model_draft(entry,1,at=None,excluded=excluded_adapters(user))
+            self.assertIsNone(prior)
+            self.assertEqual(followup_input(user,prior),user)
+        self.assertEqual(drafts.model_draft(entry,1,at=None,excluded={"project"}),proposal)
+        self.assertIsNone(drafts.model_draft(entry,2,at=None,excluded=()))
+        self.assertIsNone(drafts.take_turn("owner",token))
+
+
     def test_cancel_only_whole_request_and_preserve_newer_card(self):
         from chat_capabilities import cancels_preview
         for msg in ("取消", "请取消当前预览。", "先不用了", "算了吧", "别再搜索，取消当前操作。", "这次先作废；不用保存了"):

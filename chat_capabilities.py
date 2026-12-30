@@ -235,6 +235,12 @@ class PendingDrafts:
             return dict(clarify=entry[3])
         return dict(tool=entry[3], query=entry[4])
 
+    def model_draft(self, entry, epoch, *, at, excluded):
+        # 本轮已排除的能力不再向模型附带旧查询。澄清令牌仅供本地处理。
+        draft = self.validate(entry, epoch, at=at)
+        capability = CATALOG.get(draft.get("tool")) if draft else None
+        return draft if capability and capability.adapter not in excluded else None
+
     def revise_scope(self, owner, token, epoch, scope, *, at):
         """Rotate a matching agenda card atomically, retaining its original expiry."""
         with self.lock:
