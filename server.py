@@ -1547,6 +1547,9 @@ class Handler(BaseHTTPRequestHandler):
                 return port.stream(stop,lambda:next_input("high"))
             parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,retry,
                                                 diagnostics,deepen=deepen if automatic else None,excluded=excluded)
+            # The style becomes known only after the model lock loads the request.
+            parts=response_length.short_body(iter(parts),
+                lambda:bool(style) and not (draft or proposal or diagnostics),length_info,diagnostics)
             checked=response_length.enforce(parts,cap,
                 lambda:not (proposal or diagnostics.get("failure")),length_info,stop)
             guarded=chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)

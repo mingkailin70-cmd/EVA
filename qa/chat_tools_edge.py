@@ -42,7 +42,9 @@ class Scripted:
         if self.tool=="brief":
             assert args[1].count("120字")==1
             assert args[3]=="请简洁回答，说明风的成因" and "直答请用一段话" in args[1]
-            yield "空气流动形成风。"
+            assert "@简答:" in args[1]
+            yield "@简"
+            yield "答: 空气流动形成风。"
             return
         if self.tool=="length":
             self.passes.append(args[0])
@@ -446,6 +448,8 @@ def check(root):
                 page.click("#send")
             events=[json.loads(line) for line in short.value.text().splitlines()]
             assert events[-1]["lengthCheck"]["withinTarget"]
+            assert events[-1]["lengthCheck"]["shortHeader"]
+            assert displayed_text(events)=="空气流动形成风。" and "@简答:" not in short.value.text()
             with closing(s.connect()) as db:
                 assert db.execute("select content from messages where role='user' order by rowid desc limit 1").fetchone()[0]=="请简洁回答，说明风的成因"
             s.engine.tool="length"
