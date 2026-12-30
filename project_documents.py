@@ -459,6 +459,43 @@ def word_budget_status(pairs):
     return "equal" if len(amounts) == 1 else "different"
 
 
+def related_term_evidence(words, partial, exact):
+    """Additional literal evidence outside the full-match content versions.
+
+    The registered KB has already pinned/rechecked every row. Do not turn
+    these excerpts into complete matches, an export offer or a joint fact.
+    """
+    if len(words)<2:return {}
+    def version(row):
+        digest=row.get("content_sha256")
+        if (isinstance(digest,str) and re.fullmatch("[0-9a-f]{64}",digest)
+                and isinstance(row.get("file_id"),str) and isinstance(row.get("locator"),str)):
+            return digest
+        return None
+    full_versions={version(row) for _,row in exact}
+    if None in full_versions:return {}
+    # 每个字节版本至少保留最优的一条；副本不提升独立来源数量。
+    candidates={}
+    def rank(entry):
+        score,row,covered=entry
+        return (-len(covered),-score,row["file"],row.get("page",0),
+                row["number"],row["start"],row["ref"])
+    for entry in partial:
+        _,row,covered=entry
+        digest=version(row)
+        if not digest or digest in full_versions or len(covered)==len(words):continue
+        if digest not in candidates or rank(entry)<rank(candidates[digest]):candidates[digest]=entry
+    if not candidates:return {}
+    selected=sorted(candidates.values(),key=rank)[:MAX_RESULTS]
+    return {"relatedEvidence":{
+        "state":"partial_terms_only_not_joined",
+        "items":[row for _,row,_ in selected],
+        "termEvidence":[{"term":word,"refs":[row["ref"] for _,row,covered in selected if word in covered]}
+                         for word in words if any(word in covered for _,_,covered in selected)],
+        "matchedContentVersions":len(candidates),"shownContentVersions":len(selected),
+        "truncated":len(selected)<len(candidates)}}
+
+
 def search(rows,query):
     words=terms(query)
     # 明确坐标只匹配已获准工作表的索引位置，不从文档正文猜测地址。
@@ -515,7 +552,10 @@ def search(rows,query):
     if address:
         result["cellAddress"]=address[1].upper()
         return result
-    if matches or len(words)<2:return result
+    if matches:
+        # Preserve full matches and export scope; extra contextual material is host-only.
+        return {**result,**related_term_evidence(words,partial,matches)}
+    if len(words)<2:return result
 
     # No passage contains all terms. Show separately sourced term evidence only
     # when it actually spans files; no inferred relationship between the texts.

@@ -163,6 +163,10 @@ class FileCopy:
                 raise PermissionError()
             self.token = None
 
+    # 仅允许已验证的副本类型产生本地撤回回执。
+    def copy_undo_allowed(self):
+        return type(self) is FileCopy
+
     def output_bytes(self, raw):
         return raw
 
@@ -191,7 +195,7 @@ class FileCopy:
                 if actual != expected or hashlib.sha256(result).hexdigest() != result_sha:
                     raise OSError("copy_result_unknown")
                 receipt=dict(state="copied", filename=self.target, sha256=result_sha, bytes=len(result), source_sha256=self.sha)
-                if type(self) is FileCopy and os.environ.get("EVA_FILE_COPY_UNDO")=="1" and os.environ.get("EVA_FILE_RENAME")=="1":
+                if self.copy_undo_allowed() and os.environ.get("EVA_FILE_COPY_UNDO")=="1" and os.environ.get("EVA_FILE_RENAME")=="1":
                     receipt["local_copy_receipt"]=dict(source=self.source,target=self.target,root_id=self.root_id,file_id=actual,sha256=result_sha,size=len(result))
                 return receipt
         finally:

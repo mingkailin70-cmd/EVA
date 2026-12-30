@@ -238,6 +238,10 @@ class XlsxCellCopy(FileCopy):
         if self.old==self.new:raise ValueError("xlsx_edit_same")
     def preview(self,owner):
         return dict(super().preview(owner),method="xlsx_text_static" if self.text else "xlsx_numeric_static",sheet=self.grant["sheet"],cell=self.cell,old=self.old,new=self.new)
+    # 仅允许已验证的副本类型产生本地撤回回执。
+    def copy_undo_allowed(self):
+        return type(self) in (NumericXlsxCopy,TextXlsxCopy)
+
     def output_bytes(self,raw):
         self.guard()
         output=numeric_copy(raw,self.grant,self.cell,self.old,self.new,text=self.text)

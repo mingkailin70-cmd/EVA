@@ -1,0 +1,68 @@
+{
+  "model": "muse-iq3",
+  "scored": false,
+  "setup_seconds": 10.691,
+  "resources": {
+    "samples": 85,
+    "cpu_percent": {
+      "n": 85,
+      "mean": 18.414,
+      "max": 72.051
+    },
+    "ram_used_mib": {
+      "n": 86,
+      "mean": 26359.621,
+      "max": 27892.988
+    },
+    "devices": {
+      "0": {
+        "utilization_percent": {
+          "n": 85,
+          "mean": 4.729,
+          "max": 64.0
+        },
+        "used_mib": {
+          "n": 85,
+          "mean": 6562.788,
+          "max": 7188.0
+        },
+        "power_w": {
+          "n": 85,
+          "mean": 17.253,
+          "max": 50.95
+        }
+      }
+    },
+    "elapsed_s": 85.6266
+  },
+  "decode": {
+    "attempted": 1,
+    "ledger": "muse-iq3-512-f92f11838716b43e07060769eb17b189e9133ea4f0c4a2a6f6b1569cfd01e9da.jsonl",
+    "timed_out": true
+  },
+  "rows": [
+    {
+      "id": "DEV-01",
+      "turn": 0,
+      "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+      "window": "pilot-8394f8cb6f1ccfa6",
+      "model": "muse-iq3",
+      "tokens": 512,
+      "mode": "text_only",
+      "host_required": false,
+      "host_equivalent": false,
+      "text_comparable": true,
+      "metrics": {
+        "usable": false,
+        "timeout": true
+      }
+    }
+  ],
+  "sha256": "a2939ab422ac686a85932f37d76b8a2eb7d6c5f24aca16e91c8825d2be84ad8a",
+  "window_seconds": 107.09,
+  "backend_progress": {
+    "prompt_tokens_at_54_94_s": 162,
+    "generated_tokens_at_80_79_s_since_launch": 100,
+    "generation_rate_at_100_tps": 7.18
+  }
+}

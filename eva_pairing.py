@@ -13,7 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Pairing:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
-        self.lock = threading.Lock()
+        # Host task-binding changes must use this same lock. The final read
+        # can itself call authorized() or revoke_locally() on this thread.
+        self.lock = threading.RLock()
         self.ticket = None
         self.token = None
 
@@ -58,7 +60,11 @@ class Pairing:
             self.token = None
 
 
-def lab_server(pairing):
+def lab_server(pairing, *, resolve_task=None, result_offer=None):
+    if result_offer is not None:
+        from mobile_task_result import ResultOffer
+        if type(result_offer) is not ResultOffer or not result_offer.bound_to(pairing, resolve_task):
+            raise ValueError("result_binding")
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -99,10 +105,27 @@ def lab_server(pairing):
         def do_GET(self):
             if not self.boundary():
                 return self.reply(403, {"error": "forbidden"})
-            if self.path != "/device/check":
+            if self.path != "/device/check" and not (self.path == "/device/task" and resolve_task is not None) and not (self.path == "/device/result" and result_offer is not None):
                 return self.reply(404, {"error": "not_found"})
             scheme, _, token = self.headers.get("Authorization", "").partition(" ")
             if scheme != "Bearer" or not pairing.authorized(token):
                 return self.reply(401, {"error": "unauthorized"})
+            if self.path == "/device/result":
+                # Trusted host owns the selection/delivery fence; no HTTP offer creation.
+                self.connection.settimeout(2)
+                with pairing.lock:
+                    if not pairing.authorized(token):
+                        return self.reply(401, {"error": "unauthorized"})
+                    summary = result_offer.take(token)
+                    if not pairing.authorized(token):
+                        return self.reply(401, {"error": "unauthorized"})
+                    if summary is None:
+                        return self.reply(404, {"error": "not_found"})
+                    return self.reply(200, summary)
+            if self.path == "/device/task":
+                # 默认关闭；仅允许实验宿主提供已授权的任务回执。
+                from mobile_task_view import read_paired_task
+                self.connection.settimeout(2)
+                return read_paired_task(pairing, token, resolve_task, deliver=self.reply)
             return self.reply(200, {"paired": True, "mode": "synthetic_lab"})
     return ThreadingHTTPServer(("127.0.0.1", 0), Handler)

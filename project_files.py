@@ -26,9 +26,9 @@ def info(handle):
  return i
 def identity(handle):
  i=info(handle);return digest(f"{i.volume}:{i.high}:{i.low}".encode())
-def open_checked(path,is_dir=False):
+def open_checked(path,is_dir=False,*,metadata_only=False):
  # 与既有夹具同一 NTFS 句柄防护：不允许重解析点、硬链、替换或错误最终路径。
- h=Open(str(path),0x80 if is_dir else 0x80000000,3 if is_dir else 1,None,3,0x02200000,None)
+ h=Open(str(path),0x80 if is_dir or metadata_only else 0x80000000,3 if is_dir else 7 if metadata_only else 1,None,3,0x02200000,None)
  if h==c.c_void_p(-1).value:raise Refused("open_failed")
  try:
   i=info(h)
