@@ -218,7 +218,7 @@ def development(resume=None, *, inspect_only=False, frozen=False):
         print(json.dumps(snapshot_summary(folder,directory,revision),ensure_ascii=False))
 
 
-def execute(folder, source, output, *, revision=None):
+def execute(folder, source, output, *, revision=None, p7=False):
     server, model = map(int, preflight().split())
     start = time.monotonic()
     marker = ROOT/"state/stop-38117"
@@ -233,6 +233,8 @@ def execute(folder, source, output, *, revision=None):
         """)
         command = (["-c",DEV_SCRIPT,str(output),revision] if revision else
                    ["-m","qa.blind_chat",str(source),str(output)])
+        if p7:
+            command=["-m","qa.p7_window","--worker",str(output)]
         guarded(["-B","-X","utf8",*command],98,folder)
     finally:
         restore()
