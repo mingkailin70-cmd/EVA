@@ -287,6 +287,9 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                         except (OSError,ValueError,KeyError,PermissionError) as exc:
                             row["receipt_error"]=type(exc).__name__
                     row["draft_attached"]="draftToken" in request
+                    row["draft_accepted"]=end.get("draftAccepted") is True
+                    issued=proposal.get("draftToken")
+                    row["fresh_card"]=bool(isinstance(issued,str) and issued and issued!=request.get("draftToken"))
                     if owner=="reminder":
                         issue=reminder_audit(reminder_turn,reminder_day,proposal,row["draft_attached"],row["entries_changed"])
                         reminder_turn+=1

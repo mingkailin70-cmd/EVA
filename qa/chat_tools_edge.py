@@ -201,6 +201,7 @@ def check(root):
             with page.expect_response("**/api/chat") as blocked:
                 page.click("#send")
             end=json.loads(blocked.value.text().splitlines()[-1])
+            assert end["draftAccepted"] is True
             assert end["proposalDiagnostics"]["failure"]=="excluded_capability"
             assert not end["toolProposal"] and "blocked-query" not in blocked.value.text()
             expect(box).to_have_count(0)
@@ -293,6 +294,7 @@ def check(root):
                 page.click("#send")
             result=json.loads(changed_scope.value.text().splitlines()[-1])
             revised_scope=result["toolProposal"]
+            assert result["draftAccepted"] is True
             assert revised_scope["query"]=="未来7天" and revised_scope["tool"]=="tasks.conflicts"
             assert revised_scope["draftToken"]!=old_token and result["model"]=="本机提议管理"
             expect(box).to_have_count(1)
@@ -329,12 +331,13 @@ def check(root):
             with closing(s.connect()) as db,db:
                 assert db.execute("select count(*) from entries where due=?",(due,)).fetchone()[0]==2
                 db.execute("delete from entries where due=?",(due,))
-            def send_reminder(text):
+            def send_reminder(text, *, accepted=False):
                 page.fill("#query",text)
                 with page.expect_response("**/api/chat") as resp:
                     page.click("#send")
                 result=json.loads(resp.value.text().splitlines()[-1])
                 expect(box.get_by_text("确认添加提醒",exact=True)).to_be_visible()
+                assert result["draftAccepted"] is accepted
                 return result["toolProposal"]
             first=send_reminder("明天上午十点提醒我合成演练")
             with page.expect_response("**/api/chat/discard"):
@@ -348,11 +351,12 @@ def check(root):
             with page.expect_response("**/api/chat") as cancelled_reply:
                 page.click("#send")
             last=json.loads(cancelled_reply.value.text().splitlines()[-1])
+            assert last["draftAccepted"] is True
             assert last["draftStatus"]=="discarded" and not last["toolProposal"]
             expect(box.get_by_text("确认添加提醒",exact=True)).to_have_count(0)
             old=send_reminder("明天上午十点提醒我合成演练")
             s.engine.tool="reminder_revision"
-            revised=send_reminder("往后挪半小时")
+            revised=send_reminder("往后挪半小时",accepted=True)
             assert "10:30" in revised["query"]
             def replay(draft):
                 r=page.request.post(f"http://127.0.0.1:{s.PORT}/api/chat/reminder",

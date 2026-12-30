@@ -1330,7 +1330,7 @@ class Handler(BaseHTTPRequestHandler):
             message=("已取消这张未执行的提议卡。已完成的操作不受影响。" if removed else
                      "这张提议卡已失效或不属于当前会话。没有撤销已执行的操作。")
             events=[dict(text=message),dict(done=True,firstMs=0,model="本机提议管理",
-                    draftStatus="discarded" if removed else "unavailable",toolProposal=None)]
+                    draftStatus="discarded" if removed else "unavailable",draftAccepted=bool(removed),toolProposal=None)]
             return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
                                kind="application/x-ndjson")
         scope_edit=chat_capabilities.scope_edit(user) if token is not None else None
@@ -1343,7 +1343,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"提议已失效，请重新指定查询内容和时间范围。"},409)
             if revised:
                 events=[dict(text="已更新提议的时间范围，请核对，尚未执行。"),
-                        dict(done=True,toolProposal=revised,firstMs=0,model="本机提议管理")]
+                        dict(done=True,toolProposal=revised,draftAccepted=True,firstMs=0,model="本机提议管理")]
                 return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
                                    kind="application/x-ndjson")
         shifting=token is not None and bool(reminder_intents.SHIFT.fullmatch(user))
@@ -1351,6 +1351,7 @@ class Handler(BaseHTTPRequestHandler):
         explicit = re.fullmatch(r"提醒[：:]\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s+(.+)", user)
         at=datetime.now(timezone.utc)
         natural=None if explicit else reminder_intents.parse(user,at)
+        shifted=False
         preview_epoch=None
         if shifting:
             with closing(connect()) as db:
@@ -1359,6 +1360,7 @@ class Handler(BaseHTTPRequestHandler):
             if not previous:
                 return self.output({"error":"提议已失效，请重新指定时间和事项。"},409)
             if previous["tool"]==reminder_preview.TOOL:
+                shifted=True
                 natural=reminder_intents.shift(user,*reminder_preview.fields(previous["query"]),at)
         if explicit or natural:
             if explicit:
@@ -1376,7 +1378,7 @@ class Handler(BaseHTTPRequestHandler):
             proposal["contract"]=chat_capabilities.CATALOG[reminder_preview.TOOL].contract()
             proposal["draftToken"]=DRAFTS.issue(session,proposal,epoch,day=chat_capabilities.reference_day(at))
             events=[dict(text="请核对提醒时间与事项，尚未添加。"),
-                    dict(done=True,toolProposal=proposal,firstMs=0,model="本机提醒预览")]
+                    dict(done=True,toolProposal=proposal,draftAccepted=shifted,firstMs=0,model="本机提醒预览")]
             return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
                                kind="application/x-ndjson")
         if user.startswith(("临时记住：","助理：")) or user in ("清空临时记忆","查看临时记忆"):
@@ -1620,7 +1622,7 @@ class Handler(BaseHTTPRequestHandler):
                     scope=proposal["query"]
                     proposal["dateLabel"]=chat_capabilities.date_label(reference_day,scope)
                 proposal["draftToken"]=DRAFTS.issue(session,proposal,snapshot[0],lifetime,day=reference_day)
-            if not deliver({"done": True, "toolProposal":proposal or None, "proposalDiagnostics":diagnostics, "lengthCheck":length_info or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
+            if not deliver({"done": True, "toolProposal":proposal or None, "draftAccepted":draft is not None, "proposalDiagnostics":diagnostics, "lengthCheck":length_info or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
                   "durationMs": round((time.monotonic() - started) * 1000)}):
                 send({"discard":True,"error":"授权状态已变化，已隐藏本轮结果，请刷新核对记录。"})
         except OSError:

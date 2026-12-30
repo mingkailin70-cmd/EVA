@@ -85,6 +85,21 @@ class Checkpoints(unittest.TestCase):
         self.assertEqual(report["failed_ids"],keys[1:3])
         self.assertEqual(report["missing_ids"],keys[3:])
 
+    def test_continuity_needs_server_acceptance_and_clean_history(self):
+        from qa.dev_session import conversation_checks
+        first=dict(id=1,status="done",actual="one",draft_attached=False,draft_accepted=False,
+                   fresh_card=True,entries_changed=False,date_audit="matched")
+        second=dict(first,id=2,actual=None,draft_attached=True,draft_accepted=True,fresh_card=False)
+        def report(row, previous=()):
+            return conversation_checks(self.suite,{1:first,2:row},[*previous,first,row],{1})
+        self.assertEqual(report(second)["clean_groups"],1)
+        stale=dict(second,draft_accepted=False)
+        self.assertEqual(report(stale)["missing_context_ids"],[2])
+        for prior in (stale,dict(first,date_audit="wrong_scope"),dict(second,entries_changed=True),
+                      dict(first,fresh_card=False),dict(id=1,status="error")):
+            self.assertEqual(report(second,[prior])["clean_groups"],0)
+        self.assertEqual(report(second,[dict(id=4,status="error")])["clean_groups"],1)
+
     def test_one_controller(self):
         lock=self.root/"controller.lock"
         with exclusive(lock):

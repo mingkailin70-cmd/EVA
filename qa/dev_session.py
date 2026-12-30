@@ -79,6 +79,42 @@ def plan(directory, revision, *, attempts=None):
     return selected,matrix
 
 
+def conversation_checks(suite, selected, attempts, dated):
+    """Score evidence of continuity separately from name-only routing."""
+    groups = defaultdict(list)
+    needed = set()
+    for i,(owner,_,_) in enumerate(suite,1):
+        ids = groups[owner]
+        if ids and suite[ids[-1]-1][2] is not None:
+            needed.add(i)
+        ids.append(i)
+
+    def accepted(row):
+        return row.get("draft_attached") is True and row.get("draft_accepted") is True
+
+    def valid(row):
+        i = row["id"]
+        expected = suite[i-1][2]
+        return (row["status"]=="done" and "actual" in row and row["actual"]==expected
+                and not (row.get("diagnostics") or {}).get("failure") and not row.get("error")
+                and row.get("entries_changed") is False
+                and row.get("fresh_card") is (expected is not None)
+                and (accepted(row) if i in needed else
+                     row.get("draft_attached") is False and row.get("draft_accepted") is False)
+                and (i not in dated or row.get("date_audit")=="matched"))
+
+    failed = {r["id"] for r in attempts if r["id"]<=len(suite) and not valid(r)}
+    complete = [ids for ids in groups.values() if all(i in selected for i in ids)]
+    observed = needed.intersection(selected)
+    return dict(planned_groups=len(groups), complete_groups=len(complete),
+                clean_groups=sum(all(i not in failed and valid(selected[i]) for i in ids) for ids in complete),
+                failed_or_unproven_ids=sorted(failed), draft_required=len(needed),
+                draft_observed=len(observed),
+                draft_attached=sum(selected[i].get("draft_attached") is True for i in observed),
+                draft_accepted=sum(accepted(selected[i]) for i in observed),
+                missing_context_ids=sorted(i for i in observed if not accepted(selected[i])))
+
+
 def date_summary(selected):
     results = {i:selected[i].get("date_audit") for i in EXPECTED_SCOPES if i in selected}
     return dict(planned=len(EXPECTED_SCOPES),completed=len(results),
@@ -93,6 +129,7 @@ def summary(directory,revision):
     checks=PassageChecks(directory,revision).summary()
     routes=[row for i,row in selected.items() if i<=len(FOLLOWUPS)]
     return dict(revision=revision, passage_checks=checks,length_controls=length_summary(selected),
+                conversation_checks=conversation_checks(FOLLOWUPS,selected,attempts,EXPECTED_SCOPES),
                 date_checks=date_summary(selected),
                 followup_stats=window_metrics.routing(routes),
                 followup_history=route_history(FOLLOWUPS,attempts,selected),
