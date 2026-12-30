@@ -150,7 +150,25 @@ $('send-web').onclick=async()=>{
     }else if(r.evidence.length)put($('evidence'),'p',r.evidence.length===1?'仅一份原文':'未证实共同结论');
     if(r.observation)put($('evidence'),'p','本地读图（仅供参考） · '+r.observation.text+' · '+r.observation.url);
     for(const h of r.hits){
-      const a=put(put($('links'),'li',''),'a',h.title+' · '+h.host);
+      const row=put($('links'),'li','');
+      const a=put(row,'a',h.id+'. '+h.title+' · '+h.host);
+      const state={
+        candidate:'仅发现链接，未读取正文',
+        unreadable:'未能取得可用正文',
+        no_matching_original:'已读取，未找到匹配段落',
+        matched_original:r.evidence.some(item=>item.id===h.id)?
+          '已摘录匹配段落，事实未核验':'正文匹配，未列入引用'
+      }[h.read_state];
+      const reason={
+        truncated_url:'地址不完整',provider_redirect:'搜索站跳转链接',
+        unsupported_host:'站点不在读取范围内',non_ascii_url:'地址编码不受支持',
+        query_url:'地址含查询参数',fetch_failed:'读取失败',
+        search_receipt_missing:'缺少搜索回执',article_receipt_missing:'缺少正文回执',
+        article_receipt_invalid:'正文回执无效',missing_or_blocked_title:'标题缺失或页面受限'
+      }[h.read_reason];
+      if(state)put(row,'small',' · '+state+(reason?'（'+reason+'）':''));
+      if(Number.isInteger(h.duplicate_publisher_of))
+        put(row,'small',' · 与第 '+h.duplicate_publisher_of+' 条同一发布方，不作为独立来源');
       a.href=h.url;a.rel='noopener noreferrer';a.target='_blank';
     }
     for(const item of r.evidence){

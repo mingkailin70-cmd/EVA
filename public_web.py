@@ -192,29 +192,55 @@ def find(query, engine, route, guard, events):
     if engine=="百度" and re.search(r"<title[^>]*>[^<]*(安全验证|验证码)",html):
         raise ValueError("百度要求验证，已停止百度请求")
     page.feed(html)
-    return [dict(id=i,title=title,url=url,host=urlsplit(url).hostname,
+    hits=[]
+    first_by_publisher={}
+    for i,(url,title) in enumerate(page.hits.items(),1):
+        u=urlsplit(url)
+        org=approved_reader_publisher(u.hostname) or publisher(u.hostname)
+        reason=("search_receipt_missing" if not observed else
+                "truncated_url" if truncated_url(url) else
+                "provider_redirect" if u.hostname=="www.baidu.com" else
+                "unsupported_host" if not readable(u.hostname) else
+                "non_ascii_url" if not url.isascii() else
+                "query_url" if u.query else None)
+        hit=dict(id=i,title=title,url=url,host=u.hostname,
                  search_event=before if observed else None,
                  search_sha256=observed["digest"] if observed else None,
-                 readable=bool(observed) and readable(urlsplit(url).hostname) and urlsplit(url).hostname!="www.baidu.com" and url.isascii() and not urlsplit(url).query and not truncated_url(url),
-                 truncated=truncated_url(url))
-            for i,(url,title) in enumerate(page.hits.items(),1)]
+                 readable=reason is None,truncated=truncated_url(url),
+                 publisher=org,read_state="candidate" if reason is None else "unreadable",
+                 read_reason=reason,duplicate_publisher_of=first_by_publisher.get(org))
+        # 同一发布方的多个入口仍保留链接，但不能视为独立证据。
+        first_by_publisher.setdefault(org,i)
+        hits.append(hit)
+    return hits
 
 
 def inspect_hit(hit, query, route, guard, events, views=None):
     if not hit["readable"]:
+        hit["read_state"]="unreadable"
+        hit["read_reason"]=hit.get("read_reason") or "not_readable"
         return None
     article=Article()
     before=len(events)
-    html=fetch(hit["url"],route,guard,events)
+    # 只记录本次已授权读取的状态；未完成的读取不能成为证据。
+    hit.update(read_state="unreadable",read_reason="fetch_failed")
+    try:
+        html=fetch(hit["url"],route,guard,events)
+    except (OSError,http.client.HTTPException,ValueError):
+        guard()
+        raise
     if len(events)!=before+1:
+        hit["read_reason"]="article_receipt_missing"
         return None
     events[-1]["phase"]="article"
     if not provenance.valid(events[-1],hit["url"],"article"):
+        hit["read_reason"]="article_receipt_invalid"
         return None
     events[-1]["source_id"]=hit["id"]
     article.feed(html)
     title=next((line[:180] for tag,line in article.blocks if tag=="title"),"")
     if not title or any(x in title.casefold() for x in ("captcha","access denied","人机验证","just a moment","安全验证","百度验证","登录","sign in")):
+        hit["read_reason"]="missing_or_blocked_title"
         return None
     if views is not None:
         views.append((hit,html))
@@ -233,4 +259,6 @@ def inspect_hit(hit, query, route, guard, events, views=None):
                 break
         if len(excerpts)==4:
             break
+    hit.update(read_state="matched_original" if excerpts else "no_matching_original",
+               read_reason=None if excerpts else "no_matching_paragraph")
     return excerpts

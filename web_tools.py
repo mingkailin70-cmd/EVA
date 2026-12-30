@@ -186,7 +186,7 @@ def _research(ticket,route,guard,infer,vision,owner):
             choices.insert(0,chosen)
     seen=set()
     for hit in choices:
-        org=web.publisher(hit["host"])
+        org=web.approved_reader_publisher(hit["host"]) or web.publisher(hit["host"])
         if org in seen:
             continue
         seen.add(org)
