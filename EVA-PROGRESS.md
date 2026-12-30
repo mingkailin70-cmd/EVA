@@ -344,3 +344,6 @@ D:/codex/EVA/p7-model-lab/results/frozen-30.json SHA256 059d5371f6b491449cf60aee
 
 ### 12-30 21:12 P7 隔离环境及回环推理接口
 93915退出0，Fermion 0.3.46 已安装，pip check和serve --help通过。按后端要求预取官方锁定的cuBLAS 12.9.2.10，84893仍运行，完成后核DLL及pip。权重13002运行中，已收4513071104/4795427584，需等完整SHA。qa.sse_telemetry.local_completion 仅回环且不跟跳转，5项离线测试与合成HTTP流通过。尚未接独占控制器，不支持原生工具增量，真实推理未开始。首次启动需显式本地权重、--no-spec、--parallel 1、独立FERMION_HOME，避免额外下载。
+
+### 12-30 21:14 并行主线与 P7 资源观测
+P2/P3 复查卡排名前排除撤权、到期和项目目标，7项隔离通过。P4 授权前统一依赖拓扑，拒绝缺节点、循环和越权，19项隔离通过。P7 resource_window 聚合整机 CPU/内存、GPU利用/显存/功耗，采样峰值非硬件峰值。Neutrino-2 4795427584字节已完成，SHA256 6829da9862772172c0b299a882e1529d4fbdf615f32700a428912c63bdeac7be，未加载。

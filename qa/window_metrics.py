@@ -1,4 +1,11 @@
 """Performance uses completed groups. Repair counts include all recorded attempts. Never copy evidence text into the summary."""
+from contextlib import contextmanager
+import math
+import os
+import subprocess
+import threading
+import time
+
 from qa.eva_metrics import latency
 
 
@@ -131,3 +138,102 @@ def dialogue(matrix):
     return dict(schema_errors=schema_counts(attempts),mixed_output=mixed_counts(attempts), repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
                 short_returns=sum(len(t["text"])<=120 for t in ordinary),
                 content_verified=0)
+
+
+def _host_sample():
+    """整机 CPU 累计时间和实际占用物理内存，不枚举进程。"""
+    if os.name != "nt":
+        return None, None
+    import ctypes as c
+
+    class Memory(c.Structure):
+        _fields_ = [("length", c.c_uint32), ("load", c.c_uint32)] + [
+            (key, c.c_uint64) for key in ("total", "available", "page", "free_page",
+                                         "virtual", "free_virtual", "extended")]
+
+    mem = Memory()
+    mem.length = c.sizeof(mem)
+    api = c.windll.kernel32
+    used = (mem.total - mem.available) / 1048576 if api.GlobalMemoryStatusEx(c.byref(mem)) else None
+    idle, kernel, user = c.c_uint64(), c.c_uint64(), c.c_uint64()
+    # GetSystemTimes 的内核时间包含空闲时间。
+    ok = api.GetSystemTimes(c.byref(idle), c.byref(kernel), c.byref(user))
+    return ((idle.value, kernel.value + user.value) if ok else None), used
+
+
+def _gpu_readings():
+    try:
+        csv = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used,power.draw",
+             "--format=csv,noheader,nounits"], stderr=subprocess.DEVNULL, timeout=2,
+            text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return
+    for line in csv.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) != 4 or not parts[0].isascii() or not parts[0].isdigit():
+            continue
+        yield parts[0], parts[1:]
+
+
+def _observe(stat, value):
+    # 驱动可能只缺功耗，不要影响同一次的显存和利用率。
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return
+    if not math.isfinite(x) or x < 0:
+        return
+    stat["n"] += 1
+    stat["mean"] = stat.get("mean", 0) + (x - stat.get("mean", 0)) / stat["n"]
+    stat["max"] = max(stat.get("max", x), x)
+
+
+@contextmanager
+def resource_window(interval=1.0):
+    """整机采样均值与采样峰值，不代表单个模型或进程独占资源。"""
+    if not math.isfinite(interval) or not 0.1 <= interval <= 3600:
+        raise ValueError("invalid sampling interval")
+    result = dict(samples=0, cpu_percent={"n": 0}, ram_used_mib={"n": 0}, devices={})
+    stop = threading.Event()
+    previous, used = _host_sample()
+    _observe(result["ram_used_mib"], used)
+
+    def host():
+        nonlocal previous
+        ticks, used = _host_sample()
+        _observe(result["ram_used_mib"], used)
+        if ticks and previous:
+            idle, total = ticks[0] - previous[0], ticks[1] - previous[1]
+            if total > 0 and 0 <= idle <= total:
+                _observe(result["cpu_percent"], 100 * (total - idle) / total)
+        previous = ticks
+
+    def sample():
+        keys = ("utilization_percent", "used_mib", "power_w")
+        while not stop.is_set():
+            tick = time.monotonic()
+            result["samples"] += 1
+            for idx, fields in _gpu_readings():
+                device = result["devices"].setdefault(idx, {k: {"n": 0} for k in keys})
+                for key, value in zip(keys, fields):
+                    _observe(device[key], value)
+            if stop.wait(max(0, interval - (time.monotonic() - tick))):
+                break
+            host()
+
+    start = time.monotonic()
+    thread = threading.Thread(target=sample, daemon=True)
+    thread.start()
+    try:
+        yield result
+    finally:
+        stop.set()
+        result["elapsed_s"] = round(time.monotonic() - start, 4)
+        thread.join()
+        host()
+        for metric in (result["cpu_percent"], result["ram_used_mib"],
+                       *(s for d in result["devices"].values() for s in d.values())):
+            if metric["n"]:
+                for key in ("mean", "max"):
+                    metric[key] = round(metric[key], 3)

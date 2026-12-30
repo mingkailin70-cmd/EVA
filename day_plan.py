@@ -117,7 +117,7 @@ def _build(db, session, now):
             tools.append("当前目标")
             goal = next((item["text"] for group in profile["groups"] if group["label"] == "当前目标"
                          for item in group["items"]), None)
-    watch = _watch_focus(db, now)
+    watch = _watch_focus(db, session, now)
     action = None
     if watch:
         ranked.append(watch)
@@ -192,15 +192,26 @@ def _watch_action(db, session, now, card, notes):
             f"{_short(detail['title'], 32)} → {_short(item['title'])}。{suggestion}")
 
 
-def _watch_focus(db,now):
+def _watch_focus(db,session,now):
+    # 在排名前核对授权和期限，避免失效记录暴露详情或挤掉可跟进的目标。
+    if not life.allowed(db, session):
+        return None
     # At most eight explicit active watches; one attention card from actual current rows.
     # An old check is a dated snapshot, not the current state.
-    active=db.execute("""SELECT g.id,g.title,w.state,w.checked,w.next_due,w.summary
+    active=db.execute("""SELECT g.id,g.title,w.expires,w.next_due
         FROM goal_watches w JOIN goals g ON g.id=w.goal_id WHERE w.state='active'
         ORDER BY w.next_due,g.id LIMIT 8""").fetchall()
     if not active:return None
+    has_projects = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_projects'").fetchone()
     cards=[]
     for r in active:
+        if has_projects and db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?", (r["id"],)).fetchone():
+            continue
+        try:
+            if goal_watch.utc(datetime.fromisoformat(r["expires"])) <= now:
+                continue
+        except (ValueError, TypeError):
+            continue
         state,current=goal_watch.snapshot(db,r["id"],now.astimezone(life.UTC))
         previous=goal_watch.view(db,r["id"])
         if current is None:

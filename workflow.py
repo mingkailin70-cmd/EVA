@@ -2,7 +2,7 @@
 import json
 import re
 from tool_policy import permitted
-from tool_run import ToolRun, validate_batch
+from tool_run import dependency_plan, validate_batch
 
 
 # 依赖闭包在授权前展开，模型只选择工具，不能指定系统参数。
@@ -36,13 +36,11 @@ def select(question, infer):
             validate_batch(names,labels)
             if not names:
                 break
-            required=set(names)
-            for name in reversed(DEPS):
-                if name in required:
-                    required.update(DEPS[name])
-            return {n:labels[n] for n in DEPS if n in required}
         except (ValueError,TypeError):
             prompt+=" 请只用列表中已有的名称。"
+            continue
+        # 宿主依赖错误不能靠重试模型修复。
+        return {n:labels[n] for n in dependency_plan(DEPS, names, labels)}
     raise ValueError("无法安全规划，请明确要查询的版本、配置、目标或日程。")
 
 

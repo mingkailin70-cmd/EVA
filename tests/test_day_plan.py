@@ -47,3 +47,27 @@ class WatchedAction(TestCase):
         self.fixture.write("CREATE TABLE IF NOT EXISTS goal_projects(goal_id INTEGER)")
         self.fixture.write("INSERT INTO goal_projects(goal_id) VALUES(7)")
         self.assertNotIn("跟进目标", self.text())
+
+    def watches(self, owner="a", now=None):
+        with closing(self.fixture.connect()) as db:
+            db.execute("PRAGMA query_only=ON")
+            return [card for card in day_plan.plan(db, owner, now or self.now)["focus"]
+                    if card["kind"] == "watch"]
+
+    def test_revoke_and_expiry_hide_watch_details_before_scheduler_runs(self):
+        self.assertEqual(len(self.watches()), 1)
+        self.assertEqual(self.watches(now=self.now + timedelta(days=7)), [])
+        self.fixture.write("DELETE FROM memory_access WHERE session='a'")
+        self.assertEqual(self.watches(), [])
+        self.assertEqual(len(self.watches("b")), 1)
+
+    def test_project_watch_does_not_mask_next_personal_goal(self):
+        fixture = self.fixture
+        eid, = fixture.goal(8, None)
+        with closing(fixture.connect()) as db, db:
+            goal_watch.change(db, dict(action="watch_start", id=8, revision=None), self.now)
+            db.execute("CREATE TABLE IF NOT EXISTS goal_projects(goal_id INTEGER)")
+            db.execute("INSERT INTO goal_projects(goal_id) VALUES(7)")
+        cards = self.watches()
+        self.assertEqual([card["sourceIds"] for card in cards], [[eid]])
+        self.assertIn(f"跟进目标 #8 · 待办 #{eid}", self.text())

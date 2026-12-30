@@ -17,7 +17,7 @@ from engine import ASSETS
 from research import network
 from workflow import select, advance, DEPS, MODES
 from tool_policy import permitted
-from tool_run import ToolRun
+from tool_run import ToolRun, dependency_plan
 
 BJ=timezone(timedelta(hours=8))
 REPO="simplexai-labs/PolyStrata"
@@ -142,10 +142,7 @@ def run(p,owner,connect,infer):
             if selected:
                 names=list(selected)
             else:
-                names=[MODES[mode]]
-                for n in names:
-                    names.extend(d for d in DEPS[n] if d not in names)
-                names=[n for n in DEPS if n in names]
+                names=dependency_plan(DEPS,[MODES[mode]],permitted("workflow",propose=True))
             key=secrets.token_urlsafe(24)
             JOBS[key]=dict(owner=owner,mode=mode,end=time.monotonic()+180,state="ready",
                            names=names,cache={},tries=0,route=network() if "release.latest" in names else None)

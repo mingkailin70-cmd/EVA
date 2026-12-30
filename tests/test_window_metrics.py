@@ -11,6 +11,44 @@ from qa.window_metrics import routing, performance
 from inference_port import ModelInput
 
 
+class ResourceWindow(unittest.TestCase):
+    def test_window_aggregates_without_payload_and_closes_on_failure(self):
+        from qa import window_metrics as m
+        from unittest.mock import patch
+        import threading
+
+        sampled = threading.Event()
+        def fake(*args, **kwargs):
+            sampled.set()
+            return "0, 25, 3100, 21.4\n1, 30, 2500, [N/A]\nprivate, 1, 2, 3"
+
+        with patch.object(m, "_host_sample", side_effect=[((10, 50), 100), ((20, 90), 200)]), \
+             patch.object(m.subprocess, "check_output", side_effect=fake):
+            with self.assertRaisesRegex(RuntimeError, "caller"):
+                with m.resource_window(60) as stats:
+                    self.assertTrue(sampled.wait(1))
+                    raise RuntimeError("caller")
+        self.assertEqual(stats["cpu_percent"], dict(n=1, mean=75, max=75))
+        self.assertEqual(stats["ram_used_mib"], dict(n=2, mean=150, max=200))
+        self.assertEqual(stats["devices"]["0"]["power_w"]["mean"], 21.4)
+        self.assertEqual(stats["devices"]["1"]["power_w"], {"n": 0})
+        self.assertEqual(stats["devices"]["1"]["used_mib"]["max"], 2500)
+        self.assertNotIn("private", json.dumps(stats, allow_nan=False))
+
+    def test_missing_hardware_and_invalid_numbers(self):
+        from qa import window_metrics as m
+        from unittest.mock import patch
+        with patch.object(m.subprocess, "check_output", side_effect=FileNotFoundError):
+            self.assertEqual(list(m._gpu_readings()), [])
+        stat = {"n": 0}
+        for value in ("N/A", None, "nan", "inf", -1):
+            m._observe(stat, value)
+        self.assertEqual(stat, {"n": 0})
+        with self.assertRaises(ValueError):
+            with m.resource_window(0):
+                self.fail()
+
+
 class Acceptance(unittest.TestCase):
     def test_mixed_report_is_bounded(self):
         from qa.window_metrics import mixed_counts

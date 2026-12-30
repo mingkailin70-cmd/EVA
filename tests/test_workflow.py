@@ -23,6 +23,28 @@ class Workflow(unittest.TestCase):
     def call(self,action,owner="a",**kw):
         return p.run(dict(action=action,**kw),owner,server.connect,lambda *_:'["not.allowed"]')
 
+    def test_permuted_dependency_registry(self):
+        shuffled=dict(reversed(list(p.DEPS.items())))
+        with patch.dict(p.DEPS,shuffled,clear=True):
+            selected=list(p.select("查版本计划",lambda *_:'["weekend.preview"]'))
+            ticket=self.call("prepare",mode="weekend")
+            self.assertEqual(selected,p.JOBS[ticket["id"]]["names"])
+            self.assertEqual(set(selected),{"weekend.preview","release.latest","device.summary","release.compare"})
+            for i,name in enumerate(selected):
+                self.assertTrue(set(p.DEPS[name]).issubset(selected[:i]))
+
+    def test_invalid_graph_never_issues_ticket(self):
+        before=set(p.JOBS)
+        for bad in ("missing", "weekend.preview"):
+            with patch.dict(p.DEPS,{"release.latest":(bad,)}), patch.object(p,"network") as route:
+                with self.assertRaises(ValueError):
+                    self.call("prepare",mode="weekend")
+                replies=iter(['["weekend.preview"]'])
+                with self.assertRaises(ValueError):
+                    p.run(dict(action="plan",question="查版本计划"),"a",server.connect,lambda *_:next(replies))
+                self.assertEqual(set(p.JOBS),before)
+                route.assert_not_called()
+
     def test_single(self):
         out=self.call("confirm",**self.ticket)
         self.assertEqual(out["planner"],"host")
