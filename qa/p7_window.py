@@ -99,6 +99,42 @@ def hardware_idle():
     require(int(gpu)<15,"GPU active")
 
 
+LLAMA_MODELS = ("ornith-q4", "muse-iq3", "muse-iq2")
+RUNTIME = LAB/"runtime/llama-b13718-cuda12.4-x64"
+
+
+def llama_command(name, *, verify=False):
+    def manifest(path, expected):
+        raw=path.read_bytes()
+        require(hashlib.sha256(raw).hexdigest()==expected,"manifest changed")
+        return json.loads(raw)
+
+    def check(path, row):
+        require(path.resolve()==path and path.stat().st_size==row["bytes"],"invalid local asset")
+        with path.open("rb") as stream:
+            require(hashlib.file_digest(stream,"sha256").hexdigest()==row["sha256"].lower(),
+                    "asset digest mismatch")
+
+    weights=manifest(LAB/"manifest-dot.json",
+        "bfd3b268f385cc2a136fe092dfa939e3fb6dc06b07a8830c6703cf2b6dc6c82e")["models"]
+    row=weights[LLAMA_MODELS.index(name)]
+    model=Path(row["file"])
+    if verify:
+        entries=manifest(Path(str(RUNTIME)+".inventory.json"),
+            "f949b590c5faba61a0901970bfcbde45d37bb32d74765ca1ae285be5c4fc2c36")["entries"]
+        require({p.name for p in RUNTIME.iterdir()}=={e["name"] for e in entries},"runtime drift")
+        for entry in entries:
+            check(RUNTIME/entry["name"],entry)
+        check(model,row)
+    args=["--fit","off","-ngl","999","-b","256","--reasoning-format","auto"] if name=="ornith-q4" else [
+        "--fit","on","--fit-target","1536","--fit-ctx","8192","-b","512","-tb","16",
+        "--reasoning-effort","low","--spec-type","none"]
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith(("LLAMA_","GGML_"))}
+    return [str(RUNTIME/"llama-server.exe"),"-m",str(model),"--host","127.0.0.1","--alias",name,
+            "-c","8192","-np","1","-ub","128","-t","8","-fa","on","--jinja","--no-mmproj",
+            "--no-webui","--offline",*args],env
+
+
 def identify(port, root, key, name):
     import http.client
     from contextlib import closing
@@ -119,6 +155,15 @@ def identify(port, root, key, name):
             with conn.getresponse() as response:
                 require(response.status==200,"backend unavailable")
                 return json.loads(response.read(65536))
+    if name in LLAMA_MODELS:
+        require(pid==root,"unexpected llama listener")
+        with closing(http.client.HTTPConnection("127.0.0.1",port,timeout=3)) as conn:
+            conn.request("POST","/v1/chat/completions",b"{}",{"Content-Type":"application/json"})
+            with conn.getresponse() as response:
+                require(response.status==401,"authentication disabled")
+        models=get("/v1/models",{"Authorization":"Bearer "+key})
+        require([m["id"] for m in models["data"]]==[name],"wrong llama alias")
+        return
     status=get("/health",{})
     require(status["pid"]==pid and status["model"]==name and status["status"]=="ok"
             and status["backend"]=="cuda" and status["max_seq"]==8192 and status["slots"]==1
@@ -169,7 +214,7 @@ def screen(output, model, port, key, deadline):
                     return dict(attempted=count, ledger=path.name)
                 try:
                     answer, metrics = local_completion(port,model,messages(group,replies),
-                        key=key,tokens=512,seconds=remaining)
+                        key=key,tokens=512,seconds=remaining,llama_b13718=model in LLAMA_MODELS)
                 except TimeoutError:
                     answer, metrics = "", dict(usable=False,timeout=True)
                 row = dict(id=group["id"], turn=len(replies), matrix=DIGEST,
@@ -186,25 +231,35 @@ def screen(output, model, port, key, deadline):
     return dict(attempted=count, ledger=path.name, complete=True)
 
 
-def neutrino_pilot(output, *, matrix=False):
+def candidate_window(output, name="neutrino-2", *, matrix=False):
     import socket
     from qa.sse_telemetry import local_completion
-    argv,env=fermion_command()
+    llama=name in LLAMA_MODELS
+    argv,env=llama_command(name) if llama else fermion_command()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]
-    name="neutrino-2"
     key=secrets.token_hex(32)
     with resource_window() as stats, (output/"backend.log").open("xb") as log:
         begin=time.monotonic()
-        proc=subprocess.Popen([*argv,"--port",str(port),"--api-key",key,"--served-model-name",name],
-                              env=env,cwd=output,stdout=log,stderr=subprocess.STDOUT,
+        proc=subprocess.Popen([*argv,"--port",str(port),"--api-key",key,*([] if llama else ["--served-model-name",name])],
+                              env=env,cwd=RUNTIME if llama else output,stdout=log,stderr=subprocess.STDOUT,
                               creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             while True:
                 require(proc.poll() is None and time.monotonic()-begin<55,"startup failed")
                 try:
                     with socket.create_connection(("127.0.0.1",port),timeout=.3):
+                        if llama:
+                            import http.client
+                            from contextlib import closing
+                            with closing(http.client.HTTPConnection("127.0.0.1",port,timeout=2)) as conn:
+                                conn.request("GET","/health")
+                                with conn.getresponse() as response:
+                                    if response.status==503:
+                                        time.sleep(.25)
+                                        continue
+                                    require(response.status==200,"unhealthy backend")
                         break
                 except OSError:
                     time.sleep(.25)
@@ -236,7 +291,9 @@ def worker(output):
     model=(output/"permit").read_text("ascii")
     (output/"permit").unlink()
     if model in ("neutrino-2","screen-neutrino"):
-        return neutrino_pilot(output, matrix=model=="screen-neutrino")
+        return candidate_window(output, matrix=model=="screen-neutrino")
+    if model in LLAMA_MODELS:
+        return candidate_window(output,model,matrix=True)
     require(model=="qwen","unknown candidate")
     groups = frozen()[:8]
     require(all(g["runner"]=="qa.blind_chat" for g in groups),"wrong adapter")
@@ -258,7 +315,11 @@ def launch(model="qwen"):
     frozen()
     require(not subprocess.check_output(["git","status","--porcelain"],cwd=TREE),"dirty tree")
     with exclusive(TREE/"state/qa-model-window.lock"):
+        if model in LLAMA_MODELS:
+            require(list(pending(frozen(),matrix_path(model))),"matrix already finished")
+            llama_command(model,verify=True)
         if model=="screen-neutrino":
+            require(not list((LAB/"results").glob("neutrino-2-512-*.jsonl")), "prior screen exists")
             require(list(pending(frozen(), matrix_path("neutrino-2"))), "matrix already finished")
         if model in ("neutrino-2","screen-neutrino"):
             fermion_config()
@@ -277,6 +338,8 @@ if __name__ == "__main__":
     if sys.argv[1:]==["--check-fermion"]:
         fermion_config()
         print("Offline assets verified; no inference")
+    elif len(sys.argv)==3 and sys.argv[1]=="--screen" and sys.argv[2] in LLAMA_MODELS:
+        launch(sys.argv[2])
     elif sys.argv[1:]==["--screen-neutrino"]:
         launch("screen-neutrino")
     elif sys.argv[1:]==["--pilot-neutrino"]:
