@@ -1,0 +1,218 @@
+{
+  "revision": "2dd9d41d40578bb59f057e3dc902f65af760b8723fd2b87192b53e0cbf5ed19b",
+  "passage_checks": {
+    "planned": 3,
+    "attempted": 3,
+    "exact_matches": 3,
+    "missing": 0
+  },
+  "length_controls": {
+    "planned": 3,
+    "attempted": 0,
+    "checks": [],
+    "content_verified": 0
+  },
+  "followup_stats": {
+    "failed_checks": 2,
+    "nonzero_entry_deltas": 0,
+    "expected_direct": {
+      "n": 4,
+      "effort_observed": 3,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 4,
+        "p50": 3277.0,
+        "p95": 3632,
+        "max": 3632
+      },
+      "host_first_ms": {
+        "n": 4,
+        "p50": 3272.0,
+        "p95": 3630,
+        "max": 3630
+      },
+      "elapsed_ms": {
+        "n": 4,
+        "p50": 4177.0,
+        "p95": 6186,
+        "max": 6186
+      },
+      "chars": {
+        "n": 4,
+        "p50": 43.0,
+        "p95": 145,
+        "max": 145
+      },
+      "protocol_first_ms": {
+        "n": 3,
+        "p50": 3492,
+        "p95": 3566,
+        "max": 3566
+      },
+      "decode_tokens_s": {
+        "n": 3,
+        "p50": 24.17,
+        "p95": 27.46,
+        "max": 27.46
+      },
+      "process_cpu_s": {
+        "n": 4,
+        "p50": 14.7035,
+        "p95": 22.469,
+        "max": 22.469
+      },
+      "rss_mib": {
+        "n": 4,
+        "p50": 10247.0,
+        "p95": 10502,
+        "max": 10502
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 4,
+            "p50": 83.5,
+            "p95": 93,
+            "max": 93
+          },
+          "used_mib": {
+            "n": 4,
+            "p50": 7018.0,
+            "p95": 7028,
+            "max": 7028
+          }
+        }
+      }
+    },
+    "expected_tool": {
+      "n": 10,
+      "effort_observed": 8,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 10,
+        "p50": 3435.0,
+        "p95": 4236,
+        "max": 4236
+      },
+      "host_first_ms": {
+        "n": 10,
+        "p50": 3431.0,
+        "p95": 4234,
+        "max": 4234
+      },
+      "elapsed_ms": {
+        "n": 10,
+        "p50": 4083.5,
+        "p95": 9187,
+        "max": 9187
+      },
+      "chars": {
+        "n": 10,
+        "p50": 26.0,
+        "p95": 35,
+        "max": 35
+      },
+      "protocol_first_ms": {
+        "n": 8,
+        "p50": 3370.5,
+        "p95": 3721,
+        "max": 3721
+      },
+      "decode_tokens_s": {
+        "n": 8,
+        "p50": 34.29,
+        "p95": 53.15,
+        "max": 53.15
+      },
+      "process_cpu_s": {
+        "n": 10,
+        "p50": 11.758,
+        "p95": 35.844,
+        "max": 35.844
+      },
+      "rss_mib": {
+        "n": 10,
+        "p50": 10223.5,
+        "p95": 10712,
+        "max": 10712
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 10,
+            "p50": 83.5,
+            "p95": 98,
+            "max": 98
+          },
+          "used_mib": {
+            "n": 10,
+            "p50": 7010.5,
+            "p95": 7082,
+            "max": 7082
+          }
+        }
+      }
+    },
+    "unexpected_proposals": 0,
+    "wrong_or_missing_tool": 2
+  },
+  "finished": false,
+  "routes": {
+    "planned": 18,
+    "missing": 4,
+    "blocked": 0,
+    "attempted": 14,
+    "done": 14,
+    "error": 0,
+    "route_trials": 14,
+    "route_matches": 12,
+    "executed": 0,
+    "verified": 0,
+    "first_ms": {
+      "n": 14,
+      "p50": 3408.5,
+      "p95": 4234,
+      "max": 4234
+    },
+    "elapsed_ms": {
+      "n": 14,
+      "p50": 4153.5,
+      "p95": 9187,
+      "max": 9187
+    }
+  },
+  "dialogue_remaining": 31,
+  "window_seconds": 111.11,
+  "failures": [
+    {
+      "index": 4,
+      "expected": "tasks.suggest_move",
+      "actual": null,
+      "diagnostics": {
+        "failure": "mixed_output"
+      }
+    },
+    {
+      "index": 9,
+      "expected": "web.search",
+      "actual": null,
+      "diagnostics": {
+        "failure": "mixed_output"
+      }
+    }
+  ],
+  "source_sha256": {
+    "62ffd94cf5834c3f80554933565b1837.jsonl": "333d6e34f2425331f4d2e62b0abe3efe826d23018ce3c0ee11f6ee9a0e388522",
+    "passages.json": "d6c7cabb8d3fe72ef0ad1718066163f54a4db222f941ab930e59733cc161d769"
+  },
+  "incomplete_group_attempts": [
+    {
+      "id": 15,
+      "expected": "web.search",
+      "actual": null,
+      "diagnostics": {
+        "failure": "mixed_output"
+      }
+    }
+  ]
+}
