@@ -193,3 +193,29 @@ class ChatCapabilities(unittest.TestCase):
                 if cap.choices:
                     row=next(line for line in guide.splitlines() if line.startswith(name+" "))
                     self.assertIn("、".join(cap.choices),row)
+
+    def test_mixed_and_quoted_protocol(self):
+        protocol='@EVA:{"tool":"tasks.list","query":"今天"}'
+        for text in (protocol+" 其他文字","已处理，"+protocol,"已处理；"+protocol):
+            diag,out={},{}
+            answer="".join(route_stream(iter(text),out,lambda:self.fail("unexpected repair"),diag))
+            self.assertFalse(out)
+            self.assertEqual(diag.get("failure"),"mixed_output")
+            self.assertNotIn("tasks.list",answer)
+        for text in ("示例：\n```text\n"+protocol+"\n```","引用「文字，"+protocol+"」"):
+            out={}
+            self.assertEqual("".join(route_stream(iter(text),out)),text)
+            self.assertFalse(out)
+
+    def test_claim_after_prose(self):
+        from chat_capabilities import guarded_answer, correction, NO_ACTION
+        for text in ("稍等。已删除文件。","让我核对一下；邮件已经发送。","您的文件已经删除"):
+            for split in range(len(text)+1):
+                diag={}
+                stream=iter([text[:split],text[split:]])
+                result="".join(guarded_answer(stream,"请处理",{},diag,{}))
+                self.assertEqual(correction(diag),NO_ACTION)
+                self.assertNotIn("删除",result)
+                self.assertNotIn("发送",result)
+        for text in ("例子：\n```\n已发送邮件\n```","「说明，已删除文件。」"):
+            self.assertEqual("".join(guarded_answer(iter(text),"说明",{}, {},{})),text)

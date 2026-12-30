@@ -258,7 +258,12 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen):
                 escalate = deepen is not None and decoded=={"reasoning":"high"}
                 if not escalate:
                     proposal.update(checked_proposal(decoded))
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as error:
+                if error.msg=="Extra data":
+                    if diagnostics is not None:
+                        diagnostics["failure"]="mixed_output"
+                    yield MIXED_NOTICE
+                    return
                 if diagnostics is not None:
                     diagnostics["initial"]="invalid_json"
                 if retry is None:
@@ -281,10 +286,41 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen):
 MIXED_NOTICE = "本次未生成有效的确认卡，未执行任何操作。"
 
 
+_BREAKS="。！？!?，,；;：:\r\n\u2028\u2029"
+_PAIRS={"「":"」","『":"』","“":"”","‘":"’",'"':'"'}
+
+
+class TextContext:
+    """Track quoted examples and Markdown code across arbitrary token splits."""
+    def __init__(self):
+        self.quote=None
+        self.code=False
+        self.escape=False
+
+    def boundary(self,char):
+        if self.escape:
+            self.escape=False
+            return False
+        if char=="\\":
+            self.escape=True
+        elif char=="`" and not self.quote:
+            self.code=not self.code
+        elif not self.code:
+            if self.quote:
+                if char==self.quote:
+                    self.quote=None
+            elif char in _PAIRS:
+                self.quote=_PAIRS[char]
+            else:
+                return char in _BREAKS
+        return False
+
+
 def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None):
     """只接受独立协议。句末或新行的控制段排空，保留句中引用。"""
     pending = ""
     boundary = hidden = False
+    context=TextContext()
     for chunk in _framed_stream(chunks, proposal, retry, diagnostics, deepen):
         if hidden:
             continue
@@ -304,7 +340,7 @@ def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None)
                 continue
             visible.append(pending + char)
             pending = ""
-            boundary = char in "。！？!?\r\n\u2028\u2029"
+            boundary = context.boundary(char)
         if visible and not hidden:
             yield "".join(visible)
     if pending and not hidden:
@@ -319,13 +355,14 @@ _CLAIM = re.compile(
     r"(?:发送|发出|提交|转发|删除|上传|下载|保存到|写入|联网搜索|联网查询|搜索了|检索了|"
     r"(?:设置|设好|添加|创建|取消|修改|更新|删除|安排|登记|保存)(?:好|了|完成)?"
     r"[^。！？?！\n]{0,28}?(?:提醒|闹钟|待办|日程|任务|会议|文件|邮件|记忆))"
-    r"|^(?:提醒|待办|日程|邮件|文件)(?:已经|已)(?:成功)?(?:设置|创建|发送|删除|添加|更新|保存)"
+    r"|^(?:您的|你的)?(?:提醒|待办|日程|邮件|文件)(?:已经|已)(?:成功)?(?:设置|创建|发送|删除|添加|更新|保存)"
     r"|^I(?:'ve| have)? (?:just )?(?:sent|emailed|scheduled|deleted|uploaded|downloaded|saved|submitted)\b",
     re.I)
 
 
 _ACK = ("好的","好","没问题","收到","可以")
-_SUBJECT = ("我已","我刚刚","已","刚刚","提醒已","待办已","日程已","邮件已","文件已")
+_SUBJECT = ("我已","我刚刚","已","刚刚")+tuple(
+    owner+noun+"已" for owner in ("","您的","你的") for noun in ("提醒","待办","日程","邮件","文件"))
 _ENGLISH = tuple("i"+aux+" "+adv+verb for aux in ("","'ve"," have") for adv in ("","just ")
                  for verb in ("sent","emailed","scheduled","deleted","uploaded","downloaded","saved","submitted"))
 
@@ -350,29 +387,55 @@ def possible_claim(text):
 
 
 def guarded_answer(parts, user, proposal, diagnostics, length_info):
-    """Buffer only ambiguous opening words. Drain a rejected completion before returning."""
+    """Check unquoted clause starts without delaying unrelated prose."""
     if _COPY_REQUEST.search(user):
         yield from parts
         return
-    parts=iter(parts)
-    opening = ""
+    context=TextContext()
+    pending=""
+    checking=True
+    rejected=False
     for piece in parts:
-        opening += piece
-        plain = opening.lstrip(" \t\r\n*#✅✔️")
-        if proposal or diagnostics or not possible_claim(plain.replace("**","").rstrip("*")):
-            break
-        if len(opening)>=64 or re.search(r"[。！？!?\n]",plain[5:]):
-            break
-    if not proposal and not diagnostics and _CLAIM.match(opening.lstrip(" \t\r\n*#✅✔️").replace("**","")):
-        for _ in parts:
-            pass
+        if rejected:
+            continue
+        if proposal or diagnostics:
+            if diagnostics.get("failure")=="mixed_output":
+                rejected=True
+                continue
+            yield pending+piece
+            pending=""
+            continue
+        visible=[]
+        for char in piece:
+            end=context.boundary(char)
+            if checking:
+                pending+=char
+                plain=pending.lstrip(" \t\r\n*#✅✔️").replace("**","").rstrip("*")
+                if end and plain.rstrip("，,！!。 ") in _ACK and len(pending)<32:
+                    continue
+                if end or len(pending)>=96 or not possible_claim(plain):
+                    if _CLAIM.match(plain):
+                        rejected=True
+                        break
+                    visible.append(pending)
+                    pending=""
+                    checking=False
+            else:
+                visible.append(char)
+            if end:
+                checking=True
+        if visible and not rejected:
+            yield "".join(visible)
+    if rejected or (pending and _CLAIM.match(pending.lstrip(" \t\r\n*#✅✔️").replace("**",""))):
         length_info.clear()
         if diagnostics.get("failure")=="mixed_output":
             yield MIXED_NOTICE
         else:
             diagnostics["failure"]="unsupported_action"
             yield NO_ACTION
-        return
-    if opening:
-        yield opening
-    yield from parts
+    elif pending:
+        yield pending
+
+
+def correction(diagnostics):
+    return {"mixed_output":MIXED_NOTICE,"unsupported_action":NO_ACTION}.get(diagnostics.get("failure"))

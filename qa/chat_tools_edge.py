@@ -25,11 +25,12 @@ class Scripted:
             yield "@EVA:"+json.dumps(dict(tool="reminders.create",query=f"{changed:%Y-%m-%d %H:%M} 合成演练"))
             return
         if self.tool=="unsupported":
+            yield "先说明一下。"
             yield "我已经帮你"
             yield "添加了提醒。"
             return
         if self.tool=="mixed":
-            yield "已完成合成操作。"
+            yield "已完成合成操作；"
             yield "@EV"
             yield 'A:{"tool":"web.search","query":"hidden-control"}'
             return
@@ -335,6 +336,7 @@ def check(root):
             from chat_capabilities import NO_ACTION
             assert "我已经帮你" not in unsupported.value.text()
             expect(page.locator("#chat")).to_contain_text(NO_ACTION)
+            expect(page.locator("#chat")).not_to_contain_text("先说明一下。")
             with closing(s.connect()) as db:
                 assert db.execute("select content from messages where role='assistant' order by rowid desc limit 1").fetchone()[0]==NO_ACTION
             s.engine.tool="mixed"

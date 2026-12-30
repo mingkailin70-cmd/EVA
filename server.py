@@ -1547,8 +1547,9 @@ class Handler(BaseHTTPRequestHandler):
             if first_ms is None:
                 first_ms = round((time.monotonic() - started) * 1000)
             # 失效后仍排空生成器，避免影响下一轮的单模型协议。
-            if diagnostics.get("failure")=="mixed_output":
-                withheld=not deliver({"replaceText":True,"text":chat_capabilities.MIXED_NOTICE})
+            correction=chat_capabilities.correction(diagnostics)
+            if correction:
+                withheld=not deliver({"replaceText":True,"text":correction})
             else:
                 withheld=not deliver({"text": piece})
 
@@ -1556,8 +1557,7 @@ class Handler(BaseHTTPRequestHandler):
             nonlocal withheld
             if withheld:
                 return
-            if diagnostics.get("failure")=="mixed_output":
-                answer=chat_capabilities.MIXED_NOTICE
+            answer=chat_capabilities.correction(diagnostics) or answer
             with closing(connect()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 if not session_memory.chat_valid(db,session,snapshot,datetime.now(timezone.utc)):
