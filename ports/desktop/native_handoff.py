@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import time
 from .selected_host import SelectedDesktop
 from .desktop_port import VerifyRequired
+from .readback_check import ReadbackCheck
 from host_run import HostRun
 
 
@@ -38,6 +39,7 @@ class NativePreviewHandoff:
         self.review = None
         self.offer = None
         self.writes = 0
+        self._readback = None
 
     def _check(self, binding):
         if tuple(binding) != self.binding or time.monotonic() >= self.end or self.current(*self.binding) is not True:
@@ -101,6 +103,7 @@ class NativePreviewHandoff:
                     preview = selection.port.preview_for_host()
                     if preview is None or type(preview.old) is not str or type(preview.new) is not str:
                         raise PermissionError('native_preview_unavailable')
+                    check = ReadbackCheck(selection)
                     spec = (dict(selection.identity), selection.pin, selection.port.root,
                             selection.port.target, preview.old, preview.new)
             with self.lock:
@@ -114,6 +117,7 @@ class NativePreviewHandoff:
                             if self.state != 'await_local_write' or self.offer is not offer:
                                 raise PermissionError('native_write_expired')
                     offer = LocalWriteConsent(spec[4], spec[5], lambda: self._native_write(binding, offer, spec), valid)
+                    self._readback = check
                     self.offer = offer
                     self.state = 'await_local_write'
                     return offer
@@ -171,6 +175,7 @@ class NativePreviewHandoff:
                 if self.state != 'writing':
                     raise VerifyRequired('native_write_cancelled_after_submit')
                 self.state = 'read_back'
+                self._readback = None
                 self.writes = 1
                 self.review = {'state':'read_back','writes':1}
             return {'state':'read_back','writes':1}
@@ -188,6 +193,20 @@ class NativePreviewHandoff:
                 with self.lock:
                     if self.selection is selection:self.selection = None
 
+    def native_readback(self, binding, fresh, *, local_confirmed=False):
+        # 结果未知时只允许另行授权读回。当前值相同也不能证明原写入成功。
+        with self.lock:
+            self._check(binding)
+            if self.state != 'write_uncertain' or self._readback is None:
+                raise PermissionError('no_uncertain_write')
+            check, self._readback = self._readback, None
+        result = check.verify(fresh, local_confirmed=local_confirmed)
+        with self.lock:
+            self._check(binding)
+            if self.state != 'write_uncertain':
+                raise PermissionError('readback_cancelled')
+            return result
+
     def status(self, binding):
         with self.lock:
             self._check(binding)
@@ -200,6 +219,7 @@ class NativePreviewHandoff:
             selection = self.selection
             self.review = None
             self.offer = None
+            self._readback = None
             self.state = 'cancelled'
             writes = self.writes
         if selection:
