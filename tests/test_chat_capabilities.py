@@ -321,6 +321,27 @@ class ChatCapabilities(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cards.revise_scope(owner,issue(),epoch,"今天",at=at)
 
+    def test_clarification_cannot_confirm_and_expires(self):
+        from datetime import datetime,timedelta
+        from chat_capabilities import BJ
+        now=datetime(2027,1,1,10,tzinfo=BJ)
+        pending={}
+        list(route_stream(['@EVA:{"tool":"tasks.list","query":"invalid"}'],{},clarification=pending))
+        self.assertEqual(pending,{"tool":"tasks.list"})
+        cards=PendingDrafts()
+        def issue():
+            return cards.issue("me",dict(pending,query=None),1,day=now.date())
+        self.assertEqual(cards.consume("me",issue(),1,at=now),{"clarify":"tasks.list"})
+        for owner,epoch,at in (("other",1,now),("me",2,now),("me",1,now+timedelta(days=1))):
+            with self.assertRaises(ValueError):
+                cards.revise_scope(owner,issue(),epoch,"今天",at=at)
+        for body in ('{"tool":"tasks.list","query":"invalid","confirm":true}',
+                     '{"tool":"tasks.list","query":"invalid"} trailing',
+                     '{"tool":"web.search","query":"https://private"}'):
+            pending={}
+            list(route_stream(["@EVA:"+body],{},clarification=pending))
+            self.assertFalse(pending)
+
     def test_claim_after_prose(self):
         from chat_capabilities import guarded_answer, correction, NO_ACTION
         for text in ("稍等。已删除文件。","让我核对一下；邮件已经发送。","您的文件已经删除"):

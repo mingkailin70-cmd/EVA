@@ -1359,7 +1359,7 @@ class Handler(BaseHTTPRequestHandler):
             previous=DRAFTS.validate(carried,preview_epoch,at=at)
             if not previous:
                 return self.output({"error":"提议已失效，请重新指定时间和事项。"},409)
-            if previous["tool"]==reminder_preview.TOOL:
+            if previous.get("tool")==reminder_preview.TOOL:
                 shifted=True
                 natural=reminder_intents.shift(user,*reminder_preview.fields(previous["query"]),at)
         if explicit or natural:
@@ -1474,6 +1474,8 @@ class Handler(BaseHTTPRequestHandler):
                 snapshot[:]=session_memory.chat_snapshot(db,session,memories,note,current["messages"],now)
                 if carried is not None:
                     draft=DRAFTS.validate(carried,snapshot[0],at=now)
+                    if draft and "clarify" in draft:
+                        draft=None
                     if draft is not None:
                         snapshot[2]=True
                 used[:]=memories
@@ -1529,7 +1531,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             send({"cancelToken": token, "ahead": ahead, "reasoning": effort})
 
-        proposal, diagnostics = {}, {}
+        proposal, diagnostics, clarification = {}, {}, {}
         def produce(stop):
             send({"starting": True})
             def retry():
@@ -1546,7 +1548,7 @@ class Handler(BaseHTTPRequestHandler):
                 send({"reasoning":"high"})
                 return port.stream(stop,lambda:next_input("high"))
             parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,retry,
-                                                diagnostics,deepen=deepen if automatic else None,excluded=excluded)
+                                                diagnostics,deepen=deepen if automatic else None,excluded=excluded,clarification=clarification)
             # The style becomes known only after the model lock loads the request.
             parts=response_length.short_body(iter(parts),
                 lambda:bool(style) and not (draft or proposal or diagnostics),length_info,diagnostics)
@@ -1618,14 +1620,19 @@ class Handler(BaseHTTPRequestHandler):
                 suggestion=SUGGEST.automatic(session,user)
             except sqlite3.Error:
                 logging.warning("Memory suggestion skipped")
-            if proposal:
+            clarification_token=None
+            if proposal or clarification:
                 lifetime=(datetime.fromisoformat(snapshot[1])-datetime.now(timezone.utc)).total_seconds() if snapshot[1] else 120
+            if clarification and not proposal:
+                clarification_token=DRAFTS.issue(session,dict(tool=clarification["tool"],query=None),
+                                                 snapshot[0],lifetime,day=reference_day)
+            if proposal:
                 proposal["contract"]=chat_capabilities.CATALOG[proposal["tool"]].contract()
                 if proposal["tool"] in chat_capabilities.DATED:
                     scope=proposal["query"]
                     proposal["dateLabel"]=chat_capabilities.date_label(reference_day,scope)
                 proposal["draftToken"]=DRAFTS.issue(session,proposal,snapshot[0],lifetime,day=reference_day)
-            if not deliver({"done": True, "toolProposal":proposal or None, "draftAccepted":draft is not None, "proposalDiagnostics":diagnostics, "lengthCheck":length_info or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
+            if not deliver({"done": True, "toolProposal":proposal or None, "draftAccepted":draft is not None, "clarificationToken":clarification_token, "proposalDiagnostics":diagnostics, "lengthCheck":length_info or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
                   "durationMs": round((time.monotonic() - started) * 1000)}):
                 send({"discard":True,"error":"授权状态已变化，已隐藏本轮结果，请刷新核对记录。"})
         except OSError:

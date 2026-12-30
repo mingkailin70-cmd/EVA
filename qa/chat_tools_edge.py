@@ -96,6 +96,9 @@ class Scripted:
                 assert '{"reasoning":"high"}' not in args[1]
                 yield "推理完成的合成答复"
             return
+        if self.tool=="scope_question":
+            yield '@EVA:{"tool":"tasks.conflicts","query":"invalid-scope"}'
+            return
         if self.tool=="plan.review":
             yield "@EVA:"+json.dumps(dict(tool=self.tool,query="今日"))
             return
@@ -289,6 +292,24 @@ def check(root):
             with page.expect_response("**/api/chat/discard"):
                 box.get_by_text("取消",exact=True).click()
             assert "default" not in s.DRAFTS.items
+            s.engine.tool="scope_question"
+            page.fill("#query","帮我查查待办冲突")
+            with page.expect_response("**/api/chat") as ask_scope:
+                page.click("#send")
+            asked=json.loads(ask_scope.value.text().splitlines()[-1])
+            assert asked["clarificationToken"] and not asked["toolProposal"]
+            assert "invalid-scope" not in ask_scope.value.text()
+            expect(box).to_have_count(0)
+            page.fill("#query","明日")
+            with page.expect_response("**/api/chat") as supply_scope:
+                page.click("#send")
+            supplied=json.loads(supply_scope.value.text().splitlines()[-1])
+            assert supplied["draftAccepted"] and supplied["toolProposal"]["tool"]=="tasks.conflicts"
+            assert supplied["toolProposal"]["query"]=="明天"
+            assert supplied["toolProposal"]["draftToken"]!=asked["clarificationToken"]
+            expect(box).to_have_count(1)
+            with page.expect_response("**/api/chat/discard"):
+                box.get_by_text("取消",exact=True).click()
             propose("tasks.conflicts")
             old_token=s.DRAFTS.items["default"][1]
             page.fill("#query","请把查询范围改为未来七天。")

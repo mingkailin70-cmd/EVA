@@ -827,6 +827,14 @@ el('ask').addEventListener('submit',async e=>{
         if(data.taskPlan)showPlan(data.taskPlan)
         if(data.done){
           if(el('access').checked)showContext(data,current)
+          if(data.clarificationToken&&!data.toolProposal&&current===session&&requestEpoch===toolEpoch&&sameTurn(current,turn)){
+            const draftToken=data.clarificationToken
+            pendingDraft=()=>sameTurn(current,turn)&&session===current?draftToken:undefined
+            disposeToolCard=keep=>{
+              if(!keep)fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
+                headers:{'Content-Type':'application/json'},body:JSON.stringify({session:current,draftToken})}).catch(()=>{})
+            }
+          }
           if(data.toolProposal&&current===session&&requestEpoch===toolEpoch){
             if(sameTurn(current,turn))showToolCard(data.toolProposal,current,turn)
             else target.textContent+=' 无法确认当前会话轮次，已取消提议。'

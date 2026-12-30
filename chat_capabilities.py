@@ -116,7 +116,13 @@ def checked_proposal(data):
     if type(name) is not str or name not in CATALOG:
         raise ProposalError("unknown_tool", "未知能力")
     capability = CATALOG[name]
-    result={"tool": name, "query": capability.normalize(query), "permission": capability.permission}
+    try:
+        normalized = capability.normalize(query)
+    except ProposalError as exc:
+        if exc.kind == "scope" and name in AGENDA:
+            exc.clarify = name
+        raise
+    result={"tool": name, "query": normalized, "permission": capability.permission}
     if name==reminder_preview.TOOL:
         result["reminder"]=reminder_preview.describe(result["query"])
     return result
@@ -152,6 +158,9 @@ _SCOPE_EDIT = re.compile(
 
 def scope_edit(text):
     """Parse only a standalone scope replacement, never infer a different task."""
+    plain = text.strip().rstrip("。！!")
+    if plain in (*SCOPES,"今日","明日","未来七天"):
+        return plain
     match = _SCOPE_EDIT.fullmatch(text.strip())
     if match:
         return match[1]
@@ -201,6 +210,9 @@ class PendingDrafts:
             return None
         if entry[5] and entry[5]!=reference_day(at or datetime.now(timezone.utc)):
             return None
+        if entry[4] is None:
+            # Deliberately incompatible with every confirmation endpoint.
+            return dict(clarify=entry[3])
         return dict(tool=entry[3], query=entry[4])
 
     def revise_scope(self, owner, token, epoch, scope, *, at):
@@ -214,7 +226,7 @@ class PendingDrafts:
             if not draft:
                 del self.items[owner]
                 raise ValueError("expired card")
-            tool = draft["tool"]
+            tool = draft.get("tool") or draft["clarify"]
             if tool not in AGENDA:
                 return None
             revised = checked_proposal(dict(tool=tool,query=scope))
@@ -326,7 +338,7 @@ def _mixed_reason(body, error):
     return None
 
 
-def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=False):
+def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=False, clarification=None):
     """只缓冲可能的控制前缀，普通回答继续流式传输。异常提议也要读完引擎。"""
     buf = ""
     plain = False
@@ -383,6 +395,8 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
                 if diagnostics["failure"] == "schema_or_limit":
                     diagnostics["schema_kind"] = (exc.kind if isinstance(exc, ProposalError)
                         else "duplicate_fields" if exc.args == ("duplicate_fields",) else "other")
+            if clarification is not None and getattr(exc,"clarify",None) in AGENDA:
+                clarification["tool"] = exc.clarify
             guidance = exc.guidance if isinstance(exc, ProposalError) else None
             yield "未能核对工具请求，未执行操作。" + (guidance or "请明确查询范围。")
             return
@@ -426,12 +440,12 @@ class TextContext:
         return False
 
 
-def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None, excluded=()):
+def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None, excluded=(), clarification=None):
     """只接受独立协议。句末或新行的控制段排空，保留句中引用。"""
     pending = ""
     boundary = hidden = False
     context=TextContext()
-    for chunk in _framed_stream(chunks, proposal, retry, diagnostics, deepen):
+    for chunk in _framed_stream(chunks, proposal, retry, diagnostics, deepen, clarification=clarification):
         if proposal and CATALOG[proposal["tool"]].adapter in excluded:
             proposal.clear()
             if diagnostics is not None:
