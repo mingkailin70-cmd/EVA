@@ -61,13 +61,14 @@ class Length(unittest.TestCase):
         self.assertFalse(prefers_brief("简单一点，限两百字"))
 
     def test_default_only_for_free_form_first_answers(self):
-        from response_length import answer_style, styled_request
+        from response_length import answer_style, style_instruction
         ordinary="水为什么会结冰？"
         def choose(q,auto=True,draft=None):
             return answer_style(q,automatic=auto,draft=draft,cap=limit(q),brief=False)
         self.assertEqual(choose(ordinary),"default")
-        self.assertIn("120字",styled_request(ordinary,choose(ordinary)))
+        self.assertEqual(style_instruction(choose(ordinary)),"")
+        self.assertIn("120字",style_instruction("requested"))
         for q in ("详细介绍水循环","写一篇论文","翻译成英文","给出三条建议","列出表格","简述，限五十字"):
-            self.assertEqual(styled_request(q,choose(q)),q)
+            self.assertIsNone(choose(q))
         self.assertIsNone(choose(ordinary,False))
         self.assertIsNone(choose(ordinary,draft={"tool":"web.search"}))

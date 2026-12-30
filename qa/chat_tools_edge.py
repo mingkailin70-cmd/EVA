@@ -34,7 +34,7 @@ class Scripted:
             yield 'A:{"tool":"web.search","query":"hidden-control"}'
             return
         if self.tool=="brief":
-            assert args[3].startswith("请简洁回答，说明风的成因") and "120字" in args[3]
+            assert args[3]=="请简洁回答，说明风的成因" and "直答请用一段话" in args[1]
             yield "空气流动形成风。"
             return
         if self.tool=="length":

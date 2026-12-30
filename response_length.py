@@ -91,13 +91,11 @@ def answer_style(user, *, automatic, draft, cap, brief):
     return None
 
 
-def styled_request(user,style):
+def style_instruction(style):
+    # Keep model-facing policy out of verbatim user text and tool arguments.
     if style=="requested":
-        return user+"\n直答请用一段话，尽量在120字内完成，不加标题或延伸阅读。保留必要条件和风险提示。"
-    if style=="default":
-        return user+("\n仅当这是日常问答且用户未另定格式时，用120字以内的自然短段落先答结论和可行做法。"
-                     "保留必要条件、风险和不确定性。工具提议按原协议，勿把本段作为参数。")
-    return user
+        return "\n直答请用一段话，尽量在120字内完成，不加标题或延伸阅读。保留必要条件和风险提示。"
+    return ""
 
 
 def track_brief(stream, eligible, info, stop, style="requested"):

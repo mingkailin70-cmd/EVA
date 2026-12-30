@@ -1467,9 +1467,9 @@ class Handler(BaseHTTPRequestHandler):
             if cap is not None:
                 profile+=response_length.instruction(cap)
             style=response_length.answer_style(user,automatic=automatic and not current["messages"],draft=draft,cap=cap,brief=brief)
-            request_text=response_length.styled_request(user,style)
+            profile+=response_length.style_instruction(style)
             prepared=ModelInput.prepare(effort, profile + guide, current["messages"],
-                                        chat_capabilities.followup_input(request_text,draft))
+                                        chat_capabilities.followup_input(user,draft))
             return prepared
 
         def next_input(strength):
@@ -1478,12 +1478,10 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect()) as db:
                 if not session_memory.chat_valid(db,session,snapshot,datetime.now(timezone.utc)):
                     raise PermissionError("context expired")
-            request_text=prepared.user
             if style=="default":
                 style=None
-                request_text=user
             return ModelInput(strength,prepared.profile.removesuffix(chat_capabilities.DEEP),
-                              prepared.history,request_text)
+                              prepared.history,prepared.user)
 
         started = time.monotonic()
         first_ms = None
