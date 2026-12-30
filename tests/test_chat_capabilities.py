@@ -221,6 +221,29 @@ class ChatCapabilities(unittest.TestCase):
             self.assertEqual("".join(route_stream(iter(text),out)),text)
             self.assertFalse(out)
 
+    def test_turn_exclusions_survive_repair_and_deepening(self):
+        from chat_capabilities import excluded_adapters, chat_guide
+        excluded = excluded_adapters("这次不要联网，也请保留原稿。不要读取本地文档。")
+        self.assertEqual(excluded,{"project","public"})
+        guide = chat_guide(True,excluded=excluded)
+        self.assertNotIn("web.search",guide)
+        self.assertNotIn("project.search_passages",guide)
+        self.assertIn("tasks.list",guide)
+        for user in ("请解释「例子，不要联网，结束」","如果不用联网会怎样？","搜索不联网的原因"):
+            self.assertFalse(excluded_adapters(user))
+        for tool in ("web.search","project.search_passages"):
+            frame = '@EVA:{"tool":"'+tool+'","query":"private"}'
+            for initial in (frame,"@EVA:{",'@EVA:{"reasoning":"high"}'):
+                out,diag={},{}
+                answer="".join(route_stream(iter(initial),out,lambda:[frame],diag,
+                                             deepen=lambda:[frame],excluded=excluded))
+                self.assertFalse(out)
+                self.assertEqual(diag["failure"],"excluded_capability")
+                self.assertNotIn("private",answer)
+        out={}
+        list(route_stream(['@EVA:{"tool":"tasks.list","query":"今天"}'],out,excluded=excluded))
+        self.assertEqual(out["tool"],"tasks.list")
+
     def test_claim_after_prose(self):
         from chat_capabilities import guarded_answer, correction, NO_ACTION
         for text in ("稍等。已删除文件。","让我核对一下；邮件已经发送。","您的文件已经删除"):

@@ -98,6 +98,11 @@ class Scripted:
         if self.tool in ("tasks.list","tasks.conflicts","tasks.suggest_move"):
             yield "@EVA:"+json.dumps(dict(tool=self.tool,query="明天"))
             return
+        if self.tool=="offline_turn":
+            assert "web.search " not in args[1] and "tasks.list " in args[1]
+            assert json.loads(args[3])["previous_unexecuted_proposal"]["tool"]=="web.search"
+            yield '@EVA:{"tool":"web.search","query":"blocked-query"}'
+            return
         if self.tool=="revise":
             body=json.loads(args[3])
             assert body=={"previous_unexecuted_proposal":{"tool":"web.search","query":"atlas"},
@@ -185,6 +190,16 @@ def check(root):
                 page.evaluate("window.dispatchEvent(new StorageEvent('storage',{key:'eva.accessChanged'}))")
             expect(box).to_have_count(0)
             assert not calls
+            propose("web.search")
+            s.engine.tool="offline_turn"
+            page.fill("#query","不要联网，直接说说原理。")
+            with page.expect_response("**/api/chat") as blocked:
+                page.click("#send")
+            end=json.loads(blocked.value.text().splitlines()[-1])
+            assert end["proposalDiagnostics"]["failure"]=="excluded_capability"
+            assert not end["toolProposal"] and "blocked-query" not in blocked.value.text()
+            expect(box).to_have_count(0)
+            assert not calls and "default" not in s.DRAFTS.items
             other=page.context.new_page()
             other.goto(page.url)
             propose("web.search")

@@ -190,10 +190,35 @@ def followup_input(user, draft):
 
 
 FOLLOWUP = "\nprevious_unexecuted_proposal 是未执行草稿，无授权。按 current_request 修改、取消或换题。"
-def model_catalog():
+_REFUSE = r"(?:这次|本次|现在)?(?:请)?(?:先)?(?:别|不要|不用|无需|不必|禁止|不允许|不)(?:再)?"
+_RESTRICTIONS = {
+    "public": re.compile(_REFUSE + r"(?:联网|上网|网搜|在线搜索|上网搜索|联网查询|联网搜索)(?:了|吧)?|(?:只用本地|仅限本地|保持离线)"),
+    "project": re.compile(_REFUSE + r"(?:读取|读|查阅|访问|搜索|检索)(?:我的)?(?:本地|项目)?(?:文件|文档|资料)(?:了|吧)?"),
+}
+
+
+def excluded_adapters(user):
+    """Only standalone, unquoted prohibitions for this turn. Never grants access."""
+    context = TextContext()
+    clauses = []
+    part = []
+    for char in user:
+        if context.boundary(char):
+            clauses.append("".join(part).strip())
+            part.clear()
+        else:
+            part.append(char)
+    clauses.append("".join(part).strip())
+    return frozenset(name for name, pattern in _RESTRICTIONS.items()
+                     if any(pattern.fullmatch(c) for c in clauses))
+
+
+def model_catalog(excluded=()):
     """Derive allowed scopes for initial routing and repair from the same contracts."""
     rows=[]
     for name,capability in CATALOG.items():
+        if capability.adapter in excluded:
+            continue
         spec=capability.description
         if capability.choices:
             spec+="；query 只能是"+"、".join(capability.choices)
@@ -208,13 +233,16 @@ GUIDE = (
     "\n直答遵循用户的篇幅与格式要求，保留风险与不确定性。缺必要信息只追问。"
     "\n需工具时只输出一行 " + PREFIX + '{"tool":"能力名","query":"范围或检索词"}'
     "，不加解释。结合上下文，最新事实或原文可提议检索。拒绝联网时禁搜，公开词不得包含隐私、记忆或凭据。"
-    + "\n"+model_catalog()+"\n"+SCOPE_RULE
+
 )
 DEEP = '\n仅复杂推导需要额外思考时只输出 '+PREFIX+'{"reasoning":"high"}，工具选择无需推导。'
 
 
-def chat_guide(has_draft, automatic=True):
-    return GUIDE + (FOLLOWUP if has_draft else "") + (DEEP if automatic else "")
+def chat_guide(has_draft, automatic=True, *, excluded=()):
+    guide = GUIDE + "\n" + model_catalog(excluded) + "\n" + SCOPE_RULE
+    if excluded:
+        guide += "\n本轮只可提议上列能力。遵守用户限制，能直接回答就只给正文。"
+    return guide + (FOLLOWUP if has_draft else "") + (DEEP if automatic else "")
 
 
 REPAIR = ("\n重新判断最后一轮的意图，结合上下文处理指代。能直接回答就用正文，信息不足只追问。"
@@ -345,12 +373,18 @@ class TextContext:
         return False
 
 
-def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None):
+def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None, excluded=()):
     """只接受独立协议。句末或新行的控制段排空，保留句中引用。"""
     pending = ""
     boundary = hidden = False
     context=TextContext()
     for chunk in _framed_stream(chunks, proposal, retry, diagnostics, deepen):
+        if proposal and CATALOG[proposal["tool"]].adapter in excluded:
+            proposal.clear()
+            if diagnostics is not None:
+                diagnostics["failure"] = "excluded_capability"
+            yield "这项提议与本轮限制冲突，已拦截，未执行。"
+            continue
         if hidden:
             continue
         visible = []
