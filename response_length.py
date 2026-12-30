@@ -103,50 +103,12 @@ def answer_style(user, *, automatic, draft, cap, brief):
     return None
 
 
-SHORT_PREFIX = "@简答:"
-
-
-def short_body(stream, enabled, info, diagnostics):
-    """Strip one optional direct-answer header after routing. Never reparse its body as a tool."""
-    pending = ""
-    marked = False
-    for piece in stream:
-        if not piece:
-            continue
-        if not enabled():
-            yield pending + piece
-            yield from stream
-            return
-        if not marked:
-            pending += piece
-            if SHORT_PREFIX.startswith(pending) and pending != SHORT_PREFIX:
-                continue
-            if not pending.startswith(SHORT_PREFIX):
-                yield pending
-                yield from stream
-                return
-            piece = pending[len(SHORT_PREFIX):]
-            pending = ""
-            marked = True
-        piece = piece.lstrip()
-        if piece:
-            info["shortHeader"] = True
-            yield piece
-            yield from stream
-            return
-    if marked:
-        diagnostics["failure"] = "empty_short_answer"
-        yield "没有收到完整答复，请重新提问。"
-    elif pending:
-        yield pending
-
-
 def style_instruction(style):
     # Keep model-facing policy out of verbatim user text and tool arguments.
     if style=="default":
-        return f"\n直答格式：{SHORT_PREFIX}结论和必要条件，最多120字，一段写完。工具提议不得加此前缀。"
+        return "\n普通直答用一段话，尽量120字内，先给结论，保留必要条件。"
     if style=="requested":
-        return f"\n直答请用一段话，格式：{SHORT_PREFIX}正文，尽量120字内，保留必要条件和风险。工具提议不得加此前缀。"
+        return "\n直答请用一段话，尽量在120字内完成，不加标题或延伸阅读。保留必要条件和风险提示。"
     return ""
 
 

@@ -17,40 +17,6 @@ class Length(unittest.TestCase):
         for source in ("解释『示例，限三字", "翻译‘原话，限七字", "解释`示例，限五字"):
             self.assertIsNone(limit(source))
 
-    def test_short_header_streams_and_preserves_original(self):
-        from response_length import short_body, SHORT_PREFIX
-        def stream():
-            yield from SHORT_PREFIX
-            yield " 首句"
-            self.fail("waited for full answer")
-        info={}
-        self.assertEqual(next(short_body(stream(),lambda:True,info,{})),"首句")
-        self.assertTrue(info["shortHeader"])
-        body="未经同意不得改期。"+"内容"*150
-        text=SHORT_PREFIX+body
-        for cut in range(len(text)+1):
-            result=short_body(iter([text[:cut],text[cut:]]),lambda:True,{},{})
-            self.assertEqual("".join(result),body)
-        for source in ("@简","@简讯:请核对","直接回答"):
-            self.assertEqual("".join(short_body(iter(source),lambda:True,{},{})),source)
-        self.assertEqual("".join(short_body(iter(text),lambda:False,{},{})),text)
-        diag={}
-        list(short_body(iter(SHORT_PREFIX),lambda:True,{},diag))
-        self.assertEqual(diag["failure"],"empty_short_answer")
-
-    def test_short_header_cannot_grant_tools_or_bypass_claim_check(self):
-        from response_length import short_body, SHORT_PREFIX
-        from chat_capabilities import route_stream, guarded_answer, correction
-        for body,reason in (('@EVA:{"tool":"tasks.list","query":"今天"}',"mixed_output"),
-                            ("已提交申请。","unsupported_action")):
-            info,proposal,diag={},{},{}
-            parts=route_stream(iter(SHORT_PREFIX+body),proposal,diagnostics=diag)
-            visible=short_body(parts,lambda:not diag,info,diag)
-            list(guarded_answer(visible,"帮我处理",proposal,diag,info))
-            self.assertFalse(proposal)
-            self.assertEqual(diag["failure"],reason)
-            self.assertTrue(correction(diag))
-
     def test_immediate(self):
         def stream():
             yield "a"
