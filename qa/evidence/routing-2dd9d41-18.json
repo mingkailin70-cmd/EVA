@@ -1,0 +1,291 @@
+{
+  "revision": "2dd9d41d40578bb59f057e3dc902f65af760b8723fd2b87192b53e0cbf5ed19b",
+  "passage_checks": {
+    "planned": 3,
+    "attempted": 3,
+    "exact_matches": 3,
+    "missing": 0
+  },
+  "length_controls": {
+    "planned": 3,
+    "attempted": 3,
+    "checks": [
+      {
+        "id": 19,
+        "chars": 19,
+        "cap": 20,
+        "within": true,
+        "direct": true,
+        "missing_terms": 0,
+        "consistent": true,
+        "revised": false,
+        "client_first_ms": 4014
+      },
+      {
+        "id": 20,
+        "chars": 15,
+        "cap": 18,
+        "within": true,
+        "direct": true,
+        "missing_terms": 0,
+        "consistent": true,
+        "revised": false,
+        "client_first_ms": 18138
+      },
+      {
+        "id": 21,
+        "chars": 12,
+        "cap": 16,
+        "within": true,
+        "direct": true,
+        "missing_terms": 0,
+        "consistent": true,
+        "revised": false,
+        "client_first_ms": 4701
+      }
+    ],
+    "content_verified": 0
+  },
+  "followup_stats": {
+    "failed_checks": 3,
+    "nonzero_entry_deltas": 0,
+    "expected_direct": {
+      "n": 5,
+      "effort_observed": 4,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 5,
+        "p50": 3570,
+        "p95": 3839,
+        "max": 3839
+      },
+      "host_first_ms": {
+        "n": 5,
+        "p50": 3565,
+        "p95": 3837,
+        "max": 3837
+      },
+      "elapsed_ms": {
+        "n": 5,
+        "p50": 4204,
+        "p95": 6186,
+        "max": 6186
+      },
+      "chars": {
+        "n": 5,
+        "p50": 46,
+        "p95": 145,
+        "max": 145
+      },
+      "protocol_first_ms": {
+        "n": 4,
+        "p50": 3529.0,
+        "p95": 3839,
+        "max": 3839
+      },
+      "decode_tokens_s": {
+        "n": 4,
+        "p50": 23.78,
+        "p95": 27.46,
+        "max": 27.46
+      },
+      "process_cpu_s": {
+        "n": 5,
+        "p50": 15.516,
+        "p95": 22.469,
+        "max": 22.469
+      },
+      "rss_mib": {
+        "n": 5,
+        "p50": 10219,
+        "p95": 10502,
+        "max": 10502
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 5,
+            "p50": 87,
+            "p95": 93,
+            "max": 93
+          },
+          "used_mib": {
+            "n": 5,
+            "p50": 7021,
+            "p95": 7211,
+            "max": 7211
+          }
+        }
+      }
+    },
+    "expected_tool": {
+      "n": 13,
+      "effort_observed": 11,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 13,
+        "p50": 3612,
+        "p95": 14182,
+        "max": 14182
+      },
+      "host_first_ms": {
+        "n": 13,
+        "p50": 3610,
+        "p95": 14180,
+        "max": 14180
+      },
+      "elapsed_ms": {
+        "n": 13,
+        "p50": 4157,
+        "p95": 14191,
+        "max": 14191
+      },
+      "chars": {
+        "n": 13,
+        "p50": 27,
+        "p95": 64,
+        "max": 64
+      },
+      "protocol_first_ms": {
+        "n": 11,
+        "p50": 3351,
+        "p95": 3832,
+        "max": 3832
+      },
+      "decode_tokens_s": {
+        "n": 11,
+        "p50": 27.52,
+        "p95": 53.15,
+        "max": 53.15
+      },
+      "process_cpu_s": {
+        "n": 13,
+        "p50": 12.078,
+        "p95": 50.328,
+        "max": 50.328
+      },
+      "rss_mib": {
+        "n": 13,
+        "p50": 10219,
+        "p95": 10712,
+        "max": 10712
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 13,
+            "p50": 85,
+            "p95": 98,
+            "max": 98
+          },
+          "used_mib": {
+            "n": 13,
+            "p50": 7021,
+            "p95": 7529,
+            "max": 7529
+          }
+        }
+      }
+    },
+    "unexpected_proposals": 0,
+    "wrong_or_missing_tool": 4
+  },
+  "finished": false,
+  "batch": {
+    "followup_turns": 18,
+    "selected": 31,
+    "done": 0,
+    "failed": 0,
+    "remaining": 31
+  },
+  "routes": {
+    "planned": 18,
+    "missing": 0,
+    "blocked": 0,
+    "attempted": 18,
+    "done": 18,
+    "error": 0,
+    "route_trials": 18,
+    "route_matches": 14,
+    "executed": 0,
+    "verified": 0,
+    "first_ms": {
+      "n": 18,
+      "p50": 3587.5,
+      "p95": 14180,
+      "max": 14180
+    },
+    "elapsed_ms": {
+      "n": 18,
+      "p50": 4165.5,
+      "p95": 14191,
+      "max": 14191
+    }
+  },
+  "history": {
+    "planned": 18,
+    "recorded_attempts": 19,
+    "distinct_turns": 18,
+    "repeated_attempts": 1,
+    "errors": 0,
+    "mismatches": 5,
+    "incomplete_turns": [],
+    "failed_turns": [
+      4,
+      9,
+      15,
+      18
+    ],
+    "complete_without_observed_failure": 14,
+    "mixed_output": {
+      "leading_text": 0,
+      "trailing_data": 0,
+      "multiple_frames": 0,
+      "non_object_text": 0,
+      "unknown": 4
+    }
+  },
+  "window_seconds": [
+    111.11,
+    103.86
+  ],
+  "failures": [
+    {
+      "index": 4,
+      "expected": "tasks.suggest_move",
+      "actual": null,
+      "diagnostics": {
+        "failure": "mixed_output"
+      }
+    },
+    {
+      "index": 9,
+      "expected": "web.search",
+      "actual": null,
+      "diagnostics": {
+        "failure": "mixed_output"
+      }
+    },
+    {
+      "index": 15,
+      "expected": "web.search",
+      "actual": null,
+      "diagnostics": {
+        "failure": "mixed_output"
+      }
+    },
+    {
+      "index": 18,
+      "expected": "tasks.list",
+      "actual": null,
+      "diagnostics": {}
+    }
+  ],
+  "dialogue_failed_attempts": 1,
+  "source_sha256": {
+    "57077efcacef46399a1903170e476434.jsonl": "ba7916f421d0dd04bd300a3b780622589ae6413719748a580423778c07bc6c6f",
+    "62ffd94cf5834c3f80554933565b1837.jsonl": "333d6e34f2425331f4d2e62b0abe3efe826d23018ce3c0ee11f6ee9a0e388522",
+    "dialogue.json": "a9d9f11d3bb4d7a73e969fe5d078dbfa4b6f4de5b4effaff58db5a5e360615f7",
+    "passages.json": "d6c7cabb8d3fe72ef0ad1718066163f54a4db222f941ab930e59733cc161d769"
+  }
+}
