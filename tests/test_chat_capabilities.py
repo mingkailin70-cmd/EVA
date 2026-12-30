@@ -196,7 +196,7 @@ class ChatCapabilities(unittest.TestCase):
 
     def test_unverified_opening_claims_drained(self):
         from chat_capabilities import guarded_answer, NO_ACTION
-        for answer in ("好的，**已帮你添加提醒**。","好的，已帮你设置了明早的提醒。", "我已经发送邮件。", "提醒已添加。", "I've scheduled it."):
+        for answer in ("好的，**已帮你添加提醒**。","好的，已帮你设置了明早的提醒。", "我已经发送邮件。", "提醒已添加。","您的提醒已经取消。","邮件已成功转发。","日程已修改。", "I've scheduled it."):
             for i in range(len(answer)+1):
                 stream=iter([answer[:i],answer[i:],"后续内容"])
                 diag,info={},{"withinLimit":True}
