@@ -5,6 +5,27 @@ import subprocess
 import time
 
 
+def completed_stream(events):
+    return bool(events and events[-1].get("done") is True and
+                not any(event.get(key) for event in events
+                        for key in ("error","discard","cancelled","canceled")))
+
+
+def continuation(events):
+    """Only a completed response can supply one ephemeral next-turn token."""
+    if not completed_stream(events):
+        return None, None
+    end = events[-1]
+    proposal = end.get("toolProposal")
+    clarification = end.get("clarificationToken")
+    if proposal and clarification:
+        return None, None
+    token = proposal.get("draftToken") if proposal else clarification
+    if not isinstance(token,str) or not token:
+        return None, None
+    return ("draft" if proposal else "clarification"), token
+
+
 def displayed_text(events):
     parts=[]
     for event in events:

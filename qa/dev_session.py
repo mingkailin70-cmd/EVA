@@ -81,6 +81,7 @@ def plan(directory, revision, *, attempts=None):
 
 def conversation_checks(suite, selected, attempts, dated):
     """Score evidence of continuity separately from name-only routing."""
+    selected = {i:r for i,r in selected.items() if i<=len(suite)}
     groups = defaultdict(list)
     needed = set()
     for i,(owner,_,_) in enumerate(suite,1):
@@ -112,6 +113,9 @@ def conversation_checks(suite, selected, attempts, dated):
                 draft_observed=len(observed),
                 draft_attached=sum(selected[i].get("draft_attached") is True for i in observed),
                 draft_accepted=sum(accepted(selected[i]) for i in observed),
+                clarification_issued=sum(r.get("clarification_issued") is True for r in selected.values()),
+                clarification_attached=sum(r.get("clarification_attached") is True for r in selected.values()),
+                clarification_accepted=sum(r.get("clarification_accepted") is True for r in selected.values()),
                 missing_context_ids=sorted(i for i in observed if not accepted(selected[i])))
 
 

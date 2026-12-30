@@ -10,7 +10,7 @@ import threading
 import time
 from urllib.request import build_opener, ProxyHandler, Request
 from uuid import uuid4
-from qa.decode_metrics import displayed_text, measure, read_events
+from qa.decode_metrics import continuation, displayed_text, measure, read_events
 from qa.eva_metrics import route_manifest, summarize
 
 # 评审数据只存在于 QA。可选合成回执，不授权任何联网或真实项目读写。
@@ -229,8 +229,9 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                         if owner=="reminder" and reminder_turn==0:
                             reminder_day=day
                     request=dict(session=prefix+owner,text=question)
-                    if owner in pending:
-                        request["draftToken"]=pending.pop(owner)
+                    prior_kind, prior_token = pending.pop(owner,(None,None))
+                    if prior_token:
+                        request["draftToken"]=prior_token
                     body=json.dumps(request).encode()
                     req=Request(base+"/api/chat",body,{"Origin":base,"Content-Type":"application/json"})
                     try:
@@ -247,8 +248,9 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                         break
                     end=events[-1]
                     proposal=end.get("toolProposal") or {}
-                    if followups and proposal.get("draftToken"):
-                        pending[owner]=proposal["draftToken"]
+                    next_kind,next_token=continuation(events)
+                    if followups and next_token:
+                        pending[owner]=(next_kind,next_token)
                     text=displayed_text(events)
                     row=dict(id=index,status="done" if end.get("done") else "error",
                              actual=proposal.get("tool"),first_ms=end.get("firstMs"),
@@ -277,7 +279,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                             previous=request.get("draftToken")
                             if row["actual"]!=expected or row["status"]!="done":
                                 row["date_audit"]="wrong_route"
-                            elif index>1 and suite[index-2][0]==owner and not previous:
+                            elif index>1 and suite[index-2][0]==owner and prior_kind!="draft":
                                 row["date_audit"]="missing_draft"
                             else:
                                 row["date_audit"]=date_audit(EXPECTED_SCOPES[index],day,proposal,previous)
@@ -286,8 +288,11 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                             row.update(fixtures.verify(client,base,prefix+owner,proposal))
                         except (OSError,ValueError,KeyError,PermissionError) as exc:
                             row["receipt_error"]=type(exc).__name__
-                    row["draft_attached"]="draftToken" in request
-                    row["draft_accepted"]=end.get("draftAccepted") is True
+                    row["draft_attached"]=prior_kind=="draft"
+                    row["draft_accepted"]=prior_kind=="draft" and end.get("draftAccepted") is True
+                    row["clarification_attached"]=prior_kind=="clarification"
+                    row["clarification_accepted"]=prior_kind=="clarification" and end.get("draftAccepted") is True
+                    row["clarification_issued"]=next_kind=="clarification"
                     issued=proposal.get("draftToken")
                     row["fresh_card"]=bool(isinstance(issued,str) and issued and issued!=request.get("draftToken"))
                     if owner=="reminder":

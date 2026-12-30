@@ -11,6 +11,7 @@ from urllib.request import Request
 from uuid import uuid4
 
 from qa.native_chat_batch import batch
+from qa.decode_metrics import completed_stream, continuation, displayed_text
 
 
 class Blind:
@@ -66,7 +67,7 @@ class Blind:
                     worker.join()
 
     def group(self, client, base, deadline, key, turns, secret):
-        session, token = uuid4().hex, None
+        session, token, kind = uuid4().hex, None, None
         for index, question in enumerate(turns, 1):
             remaining = deadline - time.monotonic()
             if remaining < 5:
@@ -82,15 +83,16 @@ class Blind:
                 with client.open(request, timeout=min(35, remaining)) as stream:
                     events = [json.loads(line) for line in stream]
                 end = events[-1] if events else {}
-                proposal = dict(end.get("toolProposal") or {})
-                token = proposal.pop("draftToken", None)
-                record.update(answer="".join(e.get("text","") for e in events),
-                              proposal=proposal, firstMs=end.get("firstMs"),
-                              model=end.get("model"), tools=end.get("tools", []),
-                              diagnostics=end.get("proposalDiagnostics"))
-                if end.get("done") and not any(e.get("error") or e.get("discard")
-                                               or e.get("cancelled") for e in events):
-                    record["status"] = "done"
+                if completed_stream(events):
+                    proposal = dict(end.get("toolProposal") or {})
+                    proposal.pop("draftToken", None)
+                    record.update(status="done", answer=displayed_text(events),
+                                  replaced=any(e.get("replaceText") is True for e in events),
+                                  priorContext=kind, contextAccepted=end.get("draftAccepted") is True,
+                                  proposal=proposal, firstMs=end.get("firstMs"),
+                                  model=end.get("model"), tools=end.get("tools", []),
+                                  diagnostics=end.get("proposalDiagnostics"))
+                    kind, token = continuation(events)
             except (OSError, ValueError) as exc:
                 record["status"] = type(exc).__name__
             record["elapsedMs"] = round((time.monotonic()-start)*1000)

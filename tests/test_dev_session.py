@@ -93,6 +93,11 @@ class Checkpoints(unittest.TestCase):
         def report(row, previous=()):
             return conversation_checks(self.suite,{1:first,2:row},[*previous,first,row],{1})
         self.assertEqual(report(second)["clean_groups"],1)
+        clarified=dict(second,draft_attached=False,draft_accepted=False,
+                       clarification_attached=True,clarification_accepted=True)
+        self.assertEqual(report(clarified)["clean_groups"],0)
+        self.assertEqual(report(clarified)["clarification_accepted"],1)
+        self.assertEqual(report(clarified)["draft_accepted"],0)
         stale=dict(second,draft_accepted=False)
         self.assertEqual(report(stale)["missing_context_ids"],[2])
         for prior in (stale,dict(first,date_audit="wrong_scope"),dict(second,entries_changed=True),

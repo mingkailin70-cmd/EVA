@@ -34,6 +34,32 @@ assert "synthetic_marker" in rows[1]["answer"]
 assert "synthetic_marker" not in rows[2]["answer"]
 """], env=env, check=True, timeout=30)
 
+    def test_clarification_replacement_and_discard(self):
+        bodies=[]
+        replies=iter([
+            b'{"text":"hidden"}\n{"replaceText":true,"text":"ask"}\n{"done":true,"clarificationToken":"private"}\n',
+            b'{"done":true,"draftAccepted":true,"toolProposal":{"draftToken":"next-secret"}}\n',
+            b'{"text":"revoked"}\n{"discard":true,"error":"stop"}\n'])
+        class Client:
+            def open(self,request,timeout):
+                bodies.append(json.loads(request.data))
+                return io.BytesIO(next(replies))
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/"synthetic.jsonl"
+            source.write_text('{"id":"s","turns":["a","b","c","d"]}')
+            output=io.StringIO()
+            runner=Blind(source,output)
+            runner.group(Client(),"http://localhost",time.monotonic()+10,"s",runner.groups["s"],"secret")
+            records=list(map(json.loads,output.getvalue().splitlines()))
+            self.assertEqual([r.get("draftToken") for r in bodies],[None,"private","next-secret"])
+            self.assertEqual(records[0]["answer"],"ask")
+            self.assertTrue(records[0]["replaced"])
+            self.assertEqual(records[1]["priorContext"],"clarification")
+            self.assertTrue(records[1]["contextAccepted"])
+            self.assertEqual(records[2]["status"],"incomplete")
+            for term in ("hidden","private","next-secret","revoked"):
+                self.assertNotIn(term,output.getvalue())
+
     def test_unconfirmed_draft(self):
         class Client:
             def open(self, request, timeout):
