@@ -230,6 +230,10 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     if followups and (not (proposal or text.strip()) or any(
                             e.get(k) for e in events for k in ("discard","cancelled","canceled","error"))):
                         row["diagnostics"].setdefault("failure","invalid_return")
+                    handler = end.get("model")
+                    row["handler"] = ("model" if handler == engine.NAME else
+                                      "local" if handler in ("本机提醒预览","本机提议管理","本机提醒回执")
+                                      else "unknown")
                     row.update(client_first_ms=first,metrics=metrics,chars=len(text),length_check=end.get("lengthCheck"),
                                effort=[e["reasoning"] for e in events if "reasoning" in e])
                     if "cpu_s" in metrics:

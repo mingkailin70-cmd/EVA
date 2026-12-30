@@ -36,11 +36,45 @@ def mixed_counts(rows):
     return counts
 
 
+def route_source(row):
+    """Corroborate the response handler with the isolated engine trace."""
+    metrics = row.get("metrics") or {}
+    passes, tokens = metrics.get("passes"), metrics.get("protocol_tokens")
+    if (type(passes) is not int or type(tokens) is not int
+            or metrics.get("unfinished") is not False):
+        return "unknown"
+    if 1 <= passes <= 2 and tokens >= passes and row.get("effort"):
+        return "model" if row.get("handler","model") == "model" else "unknown"
+    if passes == tokens == 0 and row.get("effort") == []:
+        # Older snapshots did not record the handler. Never infer local success.
+        return "local" if row.get("handler") == "local" else "unknown"
+    return "unknown"
+
+
+def routes_by_source(rows):
+    groups = {"local": [], "model": [], "unknown": []}
+    for row in rows:
+        groups[route_source(row)].append(row)
+
+    def counts(items):
+        def matches(row):
+            return (row.get("status") == "done" and "actual" in row
+                    and not (row.get("diagnostics") or {}).get("failure")
+                    and row["expected"] == row["actual"])
+        tools = [r for r in items if r["expected"] is not None]
+        return dict(turns=len(items), route_matches=sum(matches(r) for r in items),
+                    tool_trials=len(tools), tool_matches=sum(matches(r) for r in tools),
+                    unexpected_proposals=sum(r["expected"] is None and bool(r.get("actual")) for r in items),
+                    client_first_ms=latency(r["client_first_ms"] for r in items
+                                            if r.get("client_first_ms") is not None))
+    return {name: counts(items) for name, items in groups.items()}
+
+
 def routing(rows):
     rows=list(rows)
     tools=[r for r in rows if r["expected"] is not None]
     plain=[r for r in rows if r["expected"] is None]
-    return dict(mixed_output=mixed_counts(rows),
+    return dict(by_source=routes_by_source(rows), mixed_output=mixed_counts(rows),
                 failed_checks=sum(bool(r.get("diagnostics",{}).get("failure")) for r in rows),
                 nonzero_entry_deltas=sum(bool(r.get("entry_delta")) for r in rows),
                 expected_direct=performance(plain), expected_tool=performance(tools),

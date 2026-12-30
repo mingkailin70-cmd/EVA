@@ -1,0 +1,43 @@
+{
+  "revision": "2dd9d41d40578bb59f057e3dc902f65af760b8723fd2b87192b53e0cbf5ed19b",
+  "source_report_sha256": "e1248dc40da3e91f521d5105bd368d632ff4e4eb98c6ed404067b34272ba8d6d",
+  "complete_groups_only": {
+    "local": {
+      "turns": 0,
+      "route_matches": 0,
+      "tool_trials": 0,
+      "tool_matches": 0,
+      "unexpected_proposals": 0,
+      "client_first_ms": {
+        "n": 0
+      }
+    },
+    "model": {
+      "turns": 15,
+      "route_matches": 11,
+      "tool_trials": 11,
+      "tool_matches": 7,
+      "unexpected_proposals": 0,
+      "client_first_ms": {
+        "n": 15,
+        "p50": 3632,
+        "p95": 14182,
+        "max": 14182
+      }
+    },
+    "unknown": {
+      "turns": 3,
+      "route_matches": 3,
+      "tool_trials": 2,
+      "tool_matches": 2,
+      "unexpected_proposals": 0,
+      "client_first_ms": {
+        "n": 3,
+        "p50": 23,
+        "p95": 27,
+        "max": 27
+      }
+    }
+  },
+  "legacy_handler_missing": true
+}

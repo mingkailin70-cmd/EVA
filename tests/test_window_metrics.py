@@ -44,6 +44,27 @@ class Acceptance(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PassageChecks(tmp,"other")
 
+    def test_route_sources_require_agreeing_telemetry(self):
+        local = dict(expected="agenda",actual="agenda",status="done",handler="local",
+                     metrics=dict(passes=0,protocol_tokens=0,unfinished=False),effort=[],client_first_ms=8)
+        model = dict(local,handler="model",effort=["off"],
+                     metrics=dict(passes=1,protocol_tokens=22,unfinished=False),client_first_ms=900)
+        legacy = dict(local)
+        del legacy["handler"]
+        rows = [local, model, dict(model,diagnostics=dict(failure="mixed_output")),
+                dict(model,expected=None), legacy, dict(local,handler="model"),
+                dict(model,metrics=dict(model["metrics"],unfinished=True)),
+                dict(model,handler="private"),dict(local,metrics={})]
+        report = routing(rows)["by_source"]
+        self.assertEqual(report["local"]["turns"],1)
+        self.assertEqual(report["local"]["tool_matches"],1)
+        self.assertEqual(report["model"]["tool_trials"],2)
+        self.assertEqual(report["model"]["tool_matches"],1)
+        self.assertEqual(report["model"]["unexpected_proposals"],1)
+        self.assertEqual(report["model"]["client_first_ms"]["p50"],900)
+        self.assertEqual(report["unknown"]["turns"],5)
+        self.assertNotIn("private",json.dumps(report))
+
     def test_no_mixing_or_missing_as_zero(self):
         rows=[dict(expected="web.search",actual=None,client_first_ms=20200,
                    effort=["off","high"],text="private"),
