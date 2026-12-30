@@ -89,12 +89,14 @@ def _entry_label(db,eid,text):
 
 
 def _active(db, session):
-    # Read authorization and entries in one snapshot, including the empty case.
+    # 纠正会原地更新，id 保持不变。按实际确认时间排列，旧库无来源的记录再按 id 排序。
+    # 来源时间统一由 memory_origin.record 以 UTC ISO 格式写入。
     rows = db.execute(f"""
         SELECT e.id,e.content,e.review_at,c.slot,c.entry_id FROM memory_access AS a
         LEFT JOIN entries AS e ON e.kind='memory'
         LEFT JOIN profile_current AS c ON c.slot=({_slot_sql('e.content')})
-        WHERE a.session=? ORDER BY e.id DESC
+        LEFT JOIN memory_origin AS o ON o.entry_id=e.id
+        WHERE a.session=? ORDER BY o.confirmed_at DESC,e.id DESC
     """, (session,))
     now = datetime.now(timezone.utc)
     allowed, result = False, []

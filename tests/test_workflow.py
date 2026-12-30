@@ -6,6 +6,45 @@ import release_plan as p
 import server
 
 
+class ObservationHandoff(unittest.TestCase):
+    def test_resume_exposes_only_verified_inputs_and_missing_edges(self):
+        import json
+        from tool_run import ToolRun
+        from workflow import advance
+
+        def no_replay():
+            self.fail("valid checkpoint was replayed")
+
+        source = {"count":3, "covered":False, "detail":"private", "conflicts":"private"}
+        updated = {"count":True, "covered":"private", "conflicts":1, "raw":{"note":"private"}}
+        checkpoint = {"a":source, "b":{"count":99}, "join":"stale", "other":{"count":-1}}
+        steps = {"join":(("a","b"), lambda a,b:(a,b)), "free":((), lambda:0),
+                 "a":((), no_replay), "b":((), lambda:updated), "other":((), no_replay)}
+        run = ToolRun(steps, steps, lambda:None)
+        frames = []
+
+        def infer(prompt, raw):
+            self.assertNotIn("private", raw)
+            frame = json.loads(raw)
+            frames.append(frame)
+            if frame["waitingFor"]:
+                return frame["waitingFor"]["join"][0]
+            return "join" if frame["observations"]["b"]["conflicts"] else "free"
+
+        result = advance(run, infer, checkpoint, valid=lambda name,value:name!="b")
+        first, second = frames
+        self.assertEqual(first["retained"], ["a","other"])
+        self.assertEqual(first["observations"], {"a":{"count":3,"covered":False}})
+        self.assertEqual(first["inputs"], {"join":["a"]})
+        self.assertEqual(first["waitingFor"], {"join":["b"]})
+        self.assertNotIn("join", first["available"])
+        self.assertEqual(second["inputs"], {"join":["a","b"]})
+        self.assertEqual(second["waitingFor"], {})
+        self.assertEqual(second["observations"]["b"], {"conflicts":1})
+        self.assertEqual(result["decisions"], ["b","join"])
+        self.assertEqual(result["results"]["join"], (source,updated))
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()

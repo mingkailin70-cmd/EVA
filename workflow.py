@@ -44,6 +44,32 @@ def select(question, infer):
     raise ValueError("无法安全规划，请明确要查询的版本、配置、目标或日程。")
 
 
+def _decision_frame(run, ready, retained):
+    # 授权图决定依赖关系；工具返回的任意字符串或嵌套对象不能变成规划指令。
+    signals = {}
+    for name, value in run.results.items():
+        if not isinstance(value, dict):
+            continue
+        safe = {key:value[key] for key in ("count", "conflicts")
+                if type(value.get(key)) is int and 0 <= value[key] < 2**63}
+        if type(value.get("covered")) is bool:
+            safe["covered"] = value["covered"]
+        if safe:
+            signals[name] = safe
+    inputs, waiting = {}, {}
+    for name, (deps, _) in run.steps.items():
+        if name in run.results:
+            continue
+        seen = [dep for dep in deps if dep in run.results]
+        missing = [dep for dep in deps if dep not in run.results]
+        if seen:
+            inputs[name] = seen
+        if missing:
+            waiting[name] = missing
+    return dict(available=ready, completed=list(run.results), retained=retained,
+                observations=signals, inputs=inputs, waitingFor=waiting)
+
+
 def advance(run, infer, checkpoint, *, valid=lambda name, value: True):
     # 保存的只有本次进程内已完成的只读结果，不重试写入。
     if checkpoint:
@@ -56,12 +82,10 @@ def advance(run, infer, checkpoint, *, valid=lambda name, value: True):
         name=ready[0]
         if len(ready)>1:
             run.guard()
-            # 仅反馈结构化信号，不回传原文、设备名称或个人条目。
-            signals={n:{k:v for k,v in value.items() if k in ("covered","count","conflicts")}
-                     for n,value in run.results.items() if isinstance(value,dict)}
-            frame=dict(available=ready,completed=list(run.results),observations=signals)
-            raw=infer('决定下一步。根据已完成的步骤和统计结果优先选择能解锁后续步骤的工具。仅输出 available 中一个工具名，不能提供参数。',
-                      json.dumps(frame))
+            frame=_decision_frame(run, ready, retained)
+            raw=infer('根据 observations 和已满足的输入 inputs 决定下一步。retained 是复核后复用的结果，'
+                      'waitingFor 是尚缺的依赖。优先解锁后续步骤。只输出 available 中一个工具名，不带参数。',
+                      json.dumps(frame, separators=(",", ":")))
             candidate=raw.strip().strip('"`')
             if candidate in ready:
                 name=candidate

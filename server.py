@@ -1415,6 +1415,7 @@ class Handler(BaseHTTPRequestHandler):
                       {"done":True,"firstMs":0,"model":"本机行动建议","tools":advice["tools"]}]
             return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
                                kind="application/x-ndjson")
+        goals = ()
         if intent in ("今日简报","今天的简报","晚间回顾","今日总结","今天的安排"):
             with closing(connect()) as db:
                 db.execute("BEGIN")
@@ -1424,8 +1425,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             local = self.local_intent(user)
         if local is not None:
-            with closing(connect()) as db, db:
-                db.executemany("INSERT INTO messages(role,content,session) VALUES (?,?,?)", [("user",user,session),("assistant",local,session)])
+            # 含个人目标的简报不留在普通历史，防止到期后重新进入上下文。
+            if not goals:
+                with closing(connect()) as db, db:
+                    db.executemany("INSERT INTO messages(role,content,session) VALUES (?,?,?)", [("user",user,session),("assistant",local,session)])
             return self.output((json.dumps({"text":local},ensure_ascii=False)+"\n"+json.dumps({"done":True,"firstMs":0,"model":"本地待办与记忆"})+"\n").encode(),kind="application/x-ndjson")
 
         port = model_port()

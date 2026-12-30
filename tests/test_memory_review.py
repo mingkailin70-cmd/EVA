@@ -1,3 +1,5 @@
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import sqlite3
 import tempfile
 import unittest
@@ -73,6 +75,27 @@ class MemoryReviewTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(self.review.decide("a",token,"confirm")[1],409)
         self.assertIsNone(self.review.automatic("a",self.text))
+
+    def test_corrected_older_goal_reaches_next_day_brief_after_reopen(self):
+        import profile_local
+
+        first = self.text
+        self.db.execute("INSERT INTO memory_access VALUES('b')")
+        for self.text in (first, "我的健身目标是游泳", "我的求职目标是做设计师", "我的学习目标是绘画"):
+            item = self.say()
+            result,status = self.review.decide("a",item["token"],"confirm")
+            self.assertEqual(status,200)
+        self.assertEqual(item["previous"],first)
+        with closing(self.connect()) as db, patch.object(profile_local, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.now(timezone.utc) + timedelta(days=1)
+            self.assertEqual(life.goals(db,"b"),[self.text, "我的求职目标是做设计师"])
+            goals = next(g["items"] for g in profile_local.profile(db,"b")["groups"] if g["label"]=="当前目标")
+            self.assertEqual(goals[0]["text"],self.text)
+            self.assertEqual(life.goals(db,None),[])
+            db.execute("DELETE FROM entries WHERE id=?",(result["id"],))
+            self.assertEqual(life.goals(db,"b"),["我的求职目标是做设计师", "我的健身目标是游泳"])
+            clock.now.return_value += timedelta(days=30)
+            self.assertEqual(life.goals(db,"b"),[])
 
     def test_expiration_during_review(self):
         item = self.say()
