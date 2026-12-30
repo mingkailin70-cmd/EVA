@@ -353,3 +353,6 @@ qa/evidence/p7-pilot-qwen-428e105.json。正式恢复81.2秒复核33488/47672空
 
 ### 12-30 21:23 候选运行库就绪，未加载推理
 会话84893及44645已退出。Fermion 0.3.46、cuBLAS 12.9.2.10、NVRTC 12.9.86 隔离安装，pip check通过；cuBLAS两DLL均与后端锁定SHA一致。Fermion官方解析器识别本地server.weights，compact与8192解析为4bit/8192，非实际显存结论。llama.cpp b13718 CUDA12.4目录28个文件均按inventory核实大小和SHA。无下载待重启。下一步接独占控制器的候选启动和退出归属检查，优先Neutrino；正式服务最近21:17已恢复，勿频繁切换。
+
+### 12-30 21:24 Neutrino 离线预检
+qa.p7_window --check-fermion 通过，停服务前独立重算 SHA，禁自动下载、禁草稿模型，后端自身 ensure_weights 和 cuBLAS、4bit/8192 解析通过。只生成基础参数，尚需独占端口和请求鉴权、后端进程归属与释放核对，不可直接运行。正式服务33488/47672健康空闲。

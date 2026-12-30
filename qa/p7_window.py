@@ -1,6 +1,7 @@
 """Frozen development matrix; only the host controller may open a model window."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -17,6 +18,37 @@ from qa.window_metrics import resource_window
 LAB = Path("D:/codex/EVA/p7-model-lab")
 MATRIX = LAB / "results/frozen-30.json"
 DIGEST = "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e"
+
+
+def fermion_config():
+    """只核对本地候选，不加载模型，不写入正式环境。"""
+    runtime = LAB / "runtime/fermion"
+    home = LAB / "runtime/fermion-home"
+    env = dict(os.environ, FERMION_HOME=str(home), HF_HOME=str(home/"hf"),
+               HF_HUB_OFFLINE="1", FERMION_BACKEND="cuda", PYTHONNOUSERSITE="1")
+    weights = LAB / "weights/FermionResearch/Neutrino-2/1c3d929300a9c4629a469b33ca6c247f81939990/neutrino-2-server.weights"
+    require(weights.resolve()==weights and weights.stat().st_size==4795427584, "invalid weights")
+    # 哈希核验在正式服务停机前完成。
+    with weights.open("rb") as stream:
+        require(hashlib.file_digest(stream,"sha256").hexdigest()==
+                "6829da9862772172c0b299a882e1529d4fbdf615f32700a428912c63bdeac7be", "weights changed")
+    check = """
+from importlib.metadata import version
+from pathlib import Path
+import sys
+from fermion._neutrino2.profiles import ensure_weights, resolve_effective_kv_and_ctx
+from fermion._neutrino2.cuda_fetch import cublas_status
+assert version("fermion-research")=="0.3.46"
+assert cublas_status()[0]=="pip"
+model,draft=ensure_weights(model_override=sys.argv[1],need_spec=False,auto_download=False)
+assert model.resolve()==Path(sys.argv[1]) and draft is None
+assert resolve_effective_kv_and_ctx(kv_arg="compact",kv_mode_hidden=None,ctx_arg="8192")==("4bit",8192)
+"""
+    subprocess.run([runtime/"Scripts/python.exe","-I","-B","-c",check,str(weights)],
+                   env=env,cwd=runtime,timeout=30,check=True)
+    return [str(runtime/"Scripts/fermion.exe"),"serve","--model",str(weights),
+            "--backend","cuda","--kv","compact","--ctx","8192","--parallel","1",
+            "--no-spec","--host","127.0.0.1"],env
 
 
 def frozen():
@@ -85,7 +117,10 @@ def launch():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:]==["--pilot-qwen"]:
+    if sys.argv[1:]==["--check-fermion"]:
+        fermion_config()
+        print("Offline assets verified; no inference")
+    elif sys.argv[1:]==["--pilot-qwen"]:
         launch()
     elif len(sys.argv)==3 and sys.argv[1]=="--worker":
         worker(Path(sys.argv[2]))
