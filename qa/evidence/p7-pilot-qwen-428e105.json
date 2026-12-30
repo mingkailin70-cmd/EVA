@@ -1,0 +1,81 @@
+{
+  "groups": 8,
+  "completed": 1,
+  "turns": 1,
+  "model": "qwen",
+  "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+  "scored": false,
+  "setup_seconds": 16.859,
+  "resources": {
+    "samples": 59,
+    "cpu_percent": {
+      "n": 59,
+      "mean": 26.907,
+      "max": 36.136
+    },
+    "ram_used_mib": {
+      "n": 60,
+      "mean": 27211.379,
+      "max": 29627.836
+    },
+    "devices": {
+      "0": {
+        "utilization_percent": {
+          "n": 59,
+          "mean": 55.0,
+          "max": 99.0
+        },
+        "used_mib": {
+          "n": 59,
+          "mean": 6783.085,
+          "max": 7632.0
+        },
+        "power_w": {
+          "n": 59,
+          "mean": 39.319,
+          "max": 56.99
+        }
+      }
+    },
+    "elapsed_s": 59.3965
+  },
+  "revision": "428e105",
+  "window_seconds": 81.2,
+  "production_recovered": true,
+  "telemetry": {
+    "id": "DEV-01",
+    "completed": true,
+    "decode": {
+      "passes": 1,
+      "unfinished": false,
+      "protocol_tokens": 956,
+      "first_protocol_ms": 4474,
+      "decode_tokens_s": 26.08,
+      "generation_stages": [
+        {
+          "input_tokens": 372,
+          "submitted_ms": 22,
+          "engine_first_ms": 4452
+        }
+      ],
+      "cpu_s": 177.438,
+      "rss_mib": 9367,
+      "peak_mib": 10007,
+      "gpu_after": [
+        {
+          "index": 0,
+          "utilization_percent": 93,
+          "used_mib": 7101
+        }
+      ]
+    }
+  },
+  "first_visible_ms": 4587,
+  "elapsed_ms": 41106,
+  "answer_chars": 1358,
+  "source_sha256": {
+    "answers.jsonl": "25149a50302a00de3f4bdd4315ae516235969e0fc1d7102aeabc677fb9d1621b",
+    "metrics.jsonl": "59a1669c0fe10755b8638c66140087a54dbd9646ea7a035f864fcea95f76f7c4",
+    "summary.json": "f0c28ab814183c26ad4024dae4c4524ce8974fba9156759419cd4760bc5b4e2a"
+  }
+}
