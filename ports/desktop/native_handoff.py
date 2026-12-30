@@ -22,6 +22,8 @@ class LocalReadObservation:
     # The value stays inside the native controller; no browser/model projection.
     text: str
     valid: object
+    # Host only: user explicitly chooses to share this one selected value with EVA.
+    share_with_agent: object = None
 
 
 class NativePreviewHandoff:
@@ -84,7 +86,26 @@ class NativePreviewHandoff:
                             self._check(binding)
                             if self.state != 'complete' or self.review != {'state':'read_only','writes':0}:
                                 raise PermissionError('native_read_expired')
-                    result=LocalReadObservation(observed['text'],valid)
+                    # No second native read, no window enumeration, no new authorization.
+                    # The native controller must show the exact value and obtain a separate
+                    # local confirmation before invoking this closure. Never bind to HTTP.
+                    text = observed['text']
+                    shared = False
+                    def share_with_agent(request_binding, *, local_confirmed=False):
+                        nonlocal shared
+                        with self.lock:
+                            self._check(request_binding)
+                            valid()
+                            if local_confirmed is not True or shared:
+                                raise PermissionError('native_agent_share_not_confirmed_or_consumed')
+                            value = text
+                            if len(value) > 4096 or '\0' in value:
+                                raise PermissionError('native_agent_value_out_of_scope')
+                            shared = True
+                            return {'state':'read_only','writes':0,
+                                    'source':'explicit_native_control',
+                                    'text':value}
+                    result=LocalReadObservation(text,valid,share_with_agent)
                     with self.lock:
                         guard()
                         self.review={'state':'read_only','writes':0}
