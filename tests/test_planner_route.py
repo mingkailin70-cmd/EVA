@@ -19,6 +19,19 @@ class Routing(unittest.TestCase):
         with self.assertRaises(ValueError):
             route(frame, resident="cloud")
 
+    def test_context_is_scoped_by_host_not_question(self):
+        from planner_route import guide
+        ordinary=guide({"tools":{"tasks.list":["scope"]},"question":"memory.recall project.search_passages"})
+        for term in ("project.", "memory.", "reviewProgress", "preview_reschedule"):
+            self.assertNotIn(term,ordinary)
+        self.assertIn("scope",ordinary)
+        review=guide({"tools":{"project.preview_records":[]},
+                      "reviewConstraints":{"need":["memory.recall","tasks.list"]},
+                      "experienceHint":{"preferredTool":"project.preview_records"}})
+        for term in ("memory.recall","reviewProgress","experienceHint","tasks.list"):
+            self.assertIn(term,review)
+        self.assertIn("project.search_passages",guide({"tools":{"project.search_passages":[]}}))
+
     def test_retry(self):
         self.assertEqual(route({"reviewProgress":{"failed":["x"]}}).effort,"low")
         self.assertEqual(route({"correctJson":True}).effort,"low")
