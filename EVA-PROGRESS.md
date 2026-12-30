@@ -338,3 +338,6 @@ ToolRun.restore 在宿主检查前后校验授权，按拓扑保留仍有效的�
 
 ### 12-30 20:29 P7 正式并行，保留正式 Qwen
 统一使用 D:/codex/EVA/p7-model-lab，复用 Dot 3份已校验权重，manifest-dot.json 哈希已核。Neutrino-2 固定1c3d929300a9c4629a469b33ca6c247f81939990，官方社区许可1.1个人使用，展示归属要求。Windows NVIDIA server.weights 4795427584字节。分块下载已启动，tokenizer SHA通过，查询 manifest-codex.json 和 PID、锁后才能续传。Fermion 0.3.46 独立venv安装已启动，需查 pip check、包版本和报告。会话13002下载、66256安装。未加载候选。Dot 多轮来源及文件观察补丁待集成。30题首轮待冻结，仍需统一接口与监控。不以进程退出或下载完成替代推理成功。
+
+### 12-30 20:57 P7 首轮文本集冻结及安装恢复
+D:/codex/EVA/p7-model-lab/results/frozen-30.json SHA256 059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e。已核8源、30组唯一ID、43轮。长上下文代理不算真实长输入，视觉另测。按哈希导入Dot SSE辅助，4项离线验证通过，尚未接实机。原pip会话66256下载中断，已转为install-wheels.py按PyPI报告逐包验证SHA后离线安装，会话93915。权重会话13002仍运行，已收2902458368字节，遇分块超时仍有进展，勿双开。未更换或加载模型。
