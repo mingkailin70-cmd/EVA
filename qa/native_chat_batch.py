@@ -60,24 +60,47 @@ def entry_snapshot(server):
         return tuple(tuple(row) for row in db.execute("SELECT * FROM entries ORDER BY id"))
 
 
-FOLLOWUPS = [
+_FOLLOWUP_CASES = [
     *REMINDER_DIALOGUE,
-    ("n","明天的提醒如果撞在一起，能不能先给我一个错开时间的方案，先别动原来的安排？","tasks.suggest_move"),
-    ("n","不用调整了，我只想知道明天有没有冲突。","tasks.conflicts"),
-    ("o","我打算下周分三次复习，帮我调出可以自己选时间的地方。","plan.week_slots"),
+    ("n","明天的提醒如果撞在一起，能不能先给我一个错开时间的方案，先别动原来的安排？","tasks.suggest_move","明天"),
+    ("n","不用调整了，我只想知道明天有没有冲突。","tasks.conflicts","明天"),
+    ("o","我打算下周分三次复习，帮我调出可以自己选时间的地方。","plan.week_slots","下周"),
     ("o","先不排了。用一句话解释什么是间隔复习。",None),
     ("i","帮我上网查一下自然博物馆的参观公告，地点是杭州。","web.search"),
     ("i","地点换成成都，只看官网。","web.search"),
     ("i","先别搜了，也不用找替代网站。",None),
-    ("j","明天有哪些已经定了时间的事等着我？","tasks.list"),
-    ("j","我更在意有没有定到同一分钟的，还是明天。","tasks.conflicts"),
+    ("j","明天有哪些已经定了时间的事等着我？","tasks.list","明天"),
+    ("j","我更在意有没有定到同一分钟的，还是明天。","tasks.conflicts","明天"),
     ("k","请从本机登记的文档里搜采购清单。","project.search_passages"),
     ("k","换个话题，把“采购清单”译成英文。",None),
     ("l","搜一下最新版 Blender 的发布说明。","web.search"),
     ("l","不要联网，也不要读文件。用一句话解释什么叫开源。",None),
-    ("m","把我的未来7天已经定时的事项按先后列出来。","tasks.list"),
-    ("m","范围缩到今天剩下的时间。","tasks.list"),
+    ("m","把我的未来7天已经定时的事项按先后列出来。","tasks.list","未来7天"),
+    ("m","范围缩到今天剩下的时间。","tasks.list","今天"),
 ]
+
+
+FOLLOWUPS = [case[:3] for case in _FOLLOWUP_CASES]
+EXPECTED_SCOPES = {i:case[3] for i,case in enumerate(_FOLLOWUP_CASES,1) if len(case)==4}
+
+
+def date_audit(scope, day, proposal, previous_token):
+    """Independent QA calendar oracle, not the production formatter."""
+    if proposal.get("query") != scope:
+        return "wrong_scope"
+    token = proposal.get("draftToken")
+    if not isinstance(token,str) or not token or token == previous_token:
+        return "invalid_card"
+    if scope == "下周":
+        start = day + timedelta(days=7-day.weekday())
+    elif scope in ("今天","未来7天","明天"):
+        start = day + timedelta(days=int(scope=="明天"))
+    else:
+        raise ValueError("unknown expected scope")
+    label = str(start)
+    if scope in ("下周","未来7天"):
+        label += " 至 " + str(start+timedelta(days=6))
+    return "matched" if proposal.get("dateLabel")==label else "wrong_date"
 
 
 # Independent development controls, excluded from the follow-up routing denominator.
@@ -199,9 +222,12 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     remaining = started+80-time.monotonic()
                     if remaining <= 0 or (followups and not group_fits(suite,index,remaining)):
                         break
-                    if owner=="reminder" and reminder_turn==0:
-                        reminder_day=datetime.now(BJ).date()
-                        initial_entries=entry_snapshot(s)
+                    if followups:
+                        day=datetime.now(BJ).date()
+                        if owner!="reminder" or reminder_turn==0:
+                            initial_entries=entry_snapshot(s)
+                        if owner=="reminder" and reminder_turn==0:
+                            reminder_day=day
                     request=dict(session=prefix+owner,text=question)
                     if owner in pending:
                         request["draftToken"]=pending.pop(owner)
@@ -241,6 +267,20 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                                    model_peak_mib=metrics["peak_mib"])
                     if text and not proposal and end.get("done") and not row["diagnostics"]:
                         row["visible_tokens_per_wall_s"]=round(len(s.engine.tok.encode(text).ids)/elapsed,2)
+                    if followups:
+                        current_entries=entry_snapshot(s)
+                        row.update(entry_delta=len(current_entries)-len(initial_entries),
+                                   entries_changed=current_entries!=initial_entries,reference_day=day.isoformat())
+                        if row["entries_changed"]:
+                            row["diagnostics"].setdefault("failure","unexpected_write")
+                        if index in EXPECTED_SCOPES:
+                            previous=request.get("draftToken")
+                            if row["actual"]!=expected or row["status"]!="done":
+                                row["date_audit"]="wrong_route"
+                            elif index>1 and suite[index-2][0]==owner and not previous:
+                                row["date_audit"]="missing_draft"
+                            else:
+                                row["date_audit"]=date_audit(EXPECTED_SCOPES[index],day,proposal,previous)
                     if receipts and expected and row["status"]=="done" and row["actual"]==expected:
                         try:
                             row.update(fixtures.verify(client,base,prefix+owner,proposal))
@@ -248,10 +288,6 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                             row["receipt_error"]=type(exc).__name__
                     row["draft_attached"]="draftToken" in request
                     if owner=="reminder":
-                        current_entries=entry_snapshot(s)
-                        row["entry_delta"]=len(current_entries)-len(initial_entries)
-                        row["entries_changed"]=current_entries!=initial_entries
-                        row["reference_day"]=reminder_day.isoformat()
                         issue=reminder_audit(reminder_turn,reminder_day,proposal,row["draft_attached"],row["entries_changed"])
                         reminder_turn+=1
                         if issue:

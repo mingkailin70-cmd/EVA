@@ -7,7 +7,7 @@ from uuid import uuid4
 from qa.dialogue_matrix import Matrix
 from qa import window_metrics
 from qa.eva_metrics import route_manifest, summarize
-from qa.native_chat_batch import FOLLOWUPS, DEV_TURNS, length_summary
+from qa.native_chat_batch import FOLLOWUPS, DEV_TURNS, length_summary, EXPECTED_SCOPES
 from qa.passage_checks import PassageChecks
 
 SCOPE = "synthetic-development"
@@ -79,12 +79,21 @@ def plan(directory, revision, *, attempts=None):
     return selected,matrix
 
 
+def date_summary(selected):
+    results = {i:selected[i].get("date_audit") for i in EXPECTED_SCOPES if i in selected}
+    return dict(planned=len(EXPECTED_SCOPES),completed=len(results),
+                matched=sum(v=="matched" for v in results.values()),
+                failed_ids=[i for i,v in results.items() if v!="matched"],
+                missing_ids=[i for i in EXPECTED_SCOPES if i not in results])
+
+
 def summary(directory,revision):
     attempts = []
     selected,matrix = plan(directory,revision,attempts=attempts)
     checks=PassageChecks(directory,revision).summary()
     routes=[row for i,row in selected.items() if i<=len(FOLLOWUPS)]
     return dict(revision=revision, passage_checks=checks,length_controls=length_summary(selected),
+                date_checks=date_summary(selected),
                 followup_stats=window_metrics.routing(routes),
                 followup_history=route_history(FOLLOWUPS,attempts,selected),
                 dialogue_stats=window_metrics.dialogue(matrix),

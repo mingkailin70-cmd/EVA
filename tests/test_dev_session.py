@@ -67,6 +67,24 @@ class Checkpoints(unittest.TestCase):
         self.assertTrue(group_fits(self.suite,2,4))
         self.assertFalse(group_fits(self.suite,3,5))
 
+    def test_calendar_checks_are_independent_of_route(self):
+        from datetime import date
+        from qa.native_chat_batch import date_audit, EXPECTED_SCOPES, FOLLOWUPS
+        from qa.dev_session import date_summary
+        from chat_capabilities import DATED
+        self.assertEqual(set(EXPECTED_SCOPES),{i for i,r in enumerate(FOLLOWUPS,1) if r[2] in DATED})
+        day=date(2026,12,27)
+        card=dict(query="下周",dateLabel="2026-12-28 至 2027-01-03",draftToken="new")
+        self.assertEqual(date_audit("下周",day,card,"old"),"matched")
+        self.assertEqual(date_audit("下周",day,card,"new"),"invalid_card")
+        self.assertEqual(date_audit("未来7天",day,card,None),"wrong_scope")
+        self.assertEqual(date_audit("今天",day,dict(card,query="今天"),None),"wrong_date")
+        keys=list(EXPECTED_SCOPES)
+        report=date_summary({keys[0]:dict(date_audit="matched"),keys[1]:dict(date_audit="wrong_date"),keys[2]:{}})
+        self.assertEqual(report["matched"],1)
+        self.assertEqual(report["failed_ids"],keys[1:3])
+        self.assertEqual(report["missing_ids"],keys[3:])
+
     def test_one_controller(self):
         lock=self.root/"controller.lock"
         with exclusive(lock):
