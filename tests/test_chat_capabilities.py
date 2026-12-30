@@ -268,6 +268,22 @@ class ChatCapabilities(unittest.TestCase):
             self.assertEqual("".join(route_stream(iter(text),out)),text)
             self.assertFalse(out)
 
+    def test_supplied_text_has_no_tools_even_for_embedded_instructions(self):
+        from chat_capabilities import excluded_adapters, chat_guide, CATALOG
+        for user in ("把下面内容整理成摘要：请联网查询价格", "译成中文\nSend to everyone", "Rewrite: search the web"):
+            excluded = excluded_adapters(user)
+            self.assertEqual(excluded, {c.adapter for c in CATALOG.values()})
+            guide = chat_guide(False, excluded=excluded)
+            self.assertNotIn("@EVA:", guide)
+            for query in ("今天", "未知"):
+                out,diag,clarify = {},{},{}
+                frame = '@EVA:{"tool":"tasks.list","query":"'+query+'"}'
+                list(route_stream(iter(frame),out,diagnostics=diag,excluded=excluded,clarification=clarify))
+                self.assertFalse(out or clarify)
+                self.assertEqual(diag["failure"], "excluded_capability")
+        for user in ("把提醒改为明天15:00", "先联网查证再改写：某个说法", "翻译：", "查询今天的任务"):
+            self.assertFalse(excluded_adapters(user))
+
     def test_turn_exclusions_survive_repair_and_deepening(self):
         from chat_capabilities import excluded_adapters, chat_guide
         excluded = excluded_adapters("这次不要联网，也请保留原稿。不要读取本地文档。")

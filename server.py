@@ -1461,6 +1461,7 @@ class Handler(BaseHTTPRequestHandler):
         reference_day=None
         automatic = choice=="auto"
         excluded=chat_capabilities.excluded_adapters(user)
+        text_only=bool(excluded and not chat_capabilities.model_catalog(excluded))
         cap=response_length.limit(user)
         brief=cap is None and response_length.prefers_brief(user)
         style=None
@@ -1496,7 +1497,7 @@ class Handler(BaseHTTPRequestHandler):
                 profile+=response_length.instruction(cap)
             style=response_length.answer_style(user,automatic=automatic and not current["messages"],draft=draft,cap=cap,brief=brief)
             profile+=guide+response_length.style_instruction(style)
-            if automatic:
+            if automatic and not text_only:
                 profile+=chat_capabilities.DEEP
             prepared=ModelInput.prepare(effort, profile, current["messages"],
                                         chat_capabilities.followup_input(user,draft))
@@ -1553,8 +1554,8 @@ class Handler(BaseHTTPRequestHandler):
                     return ()
                 send({"reasoning":"high"})
                 return port.stream(stop,lambda:next_input("high"))
-            parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,retry,
-                                                diagnostics,deepen=deepen if automatic else None,excluded=excluded,clarification=clarification)
+            parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,None if text_only else retry,
+                                                diagnostics,deepen=deepen if automatic and not text_only else None,excluded=excluded,clarification=clarification)
             checked=response_length.enforce(parts,cap,
                 lambda:not (proposal or diagnostics.get("failure")),length_info,stop)
             guarded=chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
