@@ -238,6 +238,7 @@ class AgentLoop:
         tool_errors=[]
         selected=set()
         repeat_feedback=None
+        missing_feedback=None
         experience_hint,experience_display=None,None
         steps=6 if personal else (5 if review else MAX_STEPS)
 
@@ -291,13 +292,13 @@ class AgentLoop:
                         experience_hint,experience_display=experience.recall(db,session,binding)
                     with guard():active()
             result = None
-            for _ in range(steps):
+            for step_index in range(steps):
                 active()
                 if project:
                     with guard():active()
                 frame={"question":question.strip(),"scope":scope,"mode":mode,
                        "tools":{k:v for k,v in catalog.items() if k not in selected} if review else catalog.copy(),
-                       "requiredObservations":list(required),"stepsLeft":steps-_,
+                       "requiredObservations":list(required),"stepsLeft":steps - step_index,
                        "observations":observations.copy(),"correctJson":not retry}
                 if review:
                     frame["reviewConstraints"]={"need":(["memory.recall"] if personal else [])+[pp.SUMMARY,pp.PREVIEW],"oneOf":list(AGENDA_READ),
@@ -318,6 +319,10 @@ class AgentLoop:
                     }
                     if repeat_feedback is not None:
                         frame["reviewProgress"]["correction"]=repeat_feedback.copy()
+                if missing_feedback:
+                    # 模型过早结束时仅返回缺失的观察，不扩大授权或重放已读工具。
+                    frame["missingObservations"]=missing_feedback
+                    frame["tools"]={k:catalog[k] for k in missing_feedback}
                 if experience_hint and experience_hint["preferredTool"] in frame["tools"]:
                     frame["experienceHint"]=experience_hint
                 raw=self._planner(frame,stop)
@@ -334,6 +339,10 @@ class AgentLoop:
                         if not review_ready():raise Rejected("review_evidence_missing")
                         result=review_result();break
                     if required and not all(name in observations for name in required):
+                        missing=[k for k in required if k not in observations]
+                        if not project and missing_feedback is None and steps - step_index - 1 >= len(missing):
+                            missing_feedback=missing
+                            continue
                         raise Rejected("required_observations_missing")
                     if not any(name.startswith("tasks.") for name in observations):
                         raise Rejected("no_task_observation")
@@ -383,7 +392,7 @@ class AgentLoop:
                             continue
                     with guard():active()
                     observations[name]=ob;trail.append({"tool":name,"data":display})
-                    if review_ready() and (_==steps-1 or set(catalog)<=selected):
+                    if review_ready() and (step_index == steps - 1 or set(catalog)<=selected):
                         result=review_result();break
                     continue
                 if project:
@@ -410,7 +419,9 @@ class AgentLoop:
                               if proposal else finish("read_only", note=display["text"]))
                     break
                 trail.append({"tool": name, "data": display})
-                if required and (ob.get("truncated") is True or ob.get("coverageComplete") is False):
+                if missing_feedback:
+                    missing_feedback=[k for k in missing_feedback if k not in observations]
+                if ob.get("truncated") is True or ob.get("coverageComplete") is False:
                     result = finish("read_incomplete", note="只读数据超出显示或检查上限，未完成全量核对。请缩小时间范围。")
                     break
                 # 仅在页面明确选「待办和提醒冲突」时，以两项已执行的观察结束。

@@ -7,6 +7,32 @@ import tempfile,server
 from pathlib import Path
 
 class Policy(unittest.TestCase):
+    def test_early_finish_gets_only_missing_read(self):
+        from agent_loop import AgentLoop
+        frames=[]
+        answers=iter(['{"tool":"tasks.list","args":{"scope":"今天"}}',
+                      '{"finish":true}', '{"tool":"tasks.conflicts","args":{"scope":"今天"}}'])
+        def plan(frame,stop):
+            frames.append(frame)
+            return next(answers)
+        loop=AgentLoop(None,plan)
+        with patch.object(loop._tools,"_agenda_views",return_value={
+                "tasks.list":({"listed":0},{}),"tasks.conflicts":({"coverageComplete":True},{})}) as read:
+            result,code=loop.run("a","early_finish_01","核对待办与冲突","inspect","今天","agenda-read")
+        self.assertEqual(code,200)
+        self.assertEqual(result["completion"],"verified_agenda_goal")
+        self.assertEqual(list(frames[-1]["tools"]),["tasks.conflicts"])
+        self.assertEqual(frames[-1]["observations"]["tasks.list"]["listed"],0)
+        read.assert_called_once()
+
+    def test_partial_read_cannot_claim_success(self):
+        from agent_loop import AgentLoop
+        loop=AgentLoop(None,lambda *_:'{"tool":"tasks.list","args":{"scope":"今天"}}')
+        with patch.object(loop._tools,"call",return_value=({"truncated":True},{})):
+            result,_=loop.run("a","partial_read_01","查看待办","inspect","今天")
+        self.assertEqual(result["state"],"read_incomplete")
+        self.assertEqual(result["writes"],0)
+
     def test_catalog(self):
         self.assertEqual(len(TOOLS),17)
         self.assertEqual(len(permitted('agenda')),3)

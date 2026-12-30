@@ -16,7 +16,13 @@ SLOTS=("我最喜欢的饮品是","我最喜欢的饮料是","我的饮食偏好
 CONSTRAINTS=("我的预算是","我的时间限制是","我的饮食限制是","我只能","我不能")
 
 def latest(db,session):
- row=db.execute("SELECT id,content FROM messages WHERE session=? AND role='user' ORDER BY id DESC LIMIT 1",(session,)).fetchone()
+ # 历史列表仍可见，但已隔离或过期的原话不能重新送入提取模型。
+ now=datetime.now(timezone.utc).isoformat()
+ row=db.execute("""SELECT id,content FROM messages WHERE session=? AND role='user'
+   AND id>coalesce((SELECT last_id FROM history_floor WHERE session=?),0)
+   AND NOT EXISTS(SELECT 1 FROM working_notes WHERE session=? AND expires<=?)
+   AND NOT EXISTS(SELECT 1 FROM context_expiry WHERE session=? AND expires<=?)
+   ORDER BY id DESC LIMIT 1""",(session,session,session,now,session,now)).fetchone()
  return tuple(row) if row else None
 
 def direct(text):
@@ -38,6 +44,18 @@ def target(db,text):
                    WHERE c.slot=? AND e.kind='memory'""",(slot,)).fetchone()
  return tuple(row) if row else None
 
+def active_matches(db,session,proposals):
+ # 仅当前可召回记录参与去重。用户重新陈述旧值后仍需单独确认。
+ active=profile_local.active_ids(db,session)
+ matches=[]
+ for p in proposals:
+  old=target(db,p.text) if p.eligible_for_profile else None
+  if old and old[0] not in active:old=None
+  duplicate=any(r[0] in active for r in db.execute(
+      "SELECT id FROM entries WHERE kind='memory' AND content=?",(p.text,)))
+  matches.append((old,duplicate))
+ return matches
+
 def read_state(db,session):
  return latest(db,session),session_memory.epoch(db,session)
 
@@ -53,14 +71,12 @@ class Suggestions:
   with closing(self.connect()) as db:
    db.execute("BEGIN")
    if read_state(db,session)!=(source,epoch) or not epoch[1]:return None
-   previous=[target(db,p.text) if p.eligible_for_profile else None for p in proposals]
-   duplicates=[bool(db.execute("SELECT 1 FROM entries WHERE kind='memory' AND content=?",(p.text,)).fetchone())
-               for p in proposals]
+   matches=active_matches(db,session,proposals)
   items=[]
   with self.lock:
    if self.generation.get(session,0)!=generation:return None
    now=time.monotonic();self.items={k:v for k,v in self.items.items() if v[0]>now and v[1]!=session}
-   for p,old,duplicate in zip(proposals,previous,duplicates):
+   for p,(old,duplicate) in zip(proposals,matches):
     # Do not make an identical confirmed value confirmable. A differing slot can
     # only be replaced with an explicitly displayed old value.
     if p.eligible_for_profile and (duplicate and (not old or old[1]==p.text)):continue
@@ -75,7 +91,7 @@ class Suggestions:
   with self.lock:generation=self.generation.get(session,0)
   source,epoch=self._read(session)
   if not epoch[1]:return {"error":"当前会话未授权提取长期记忆。请先允许读取。"},403
-  if not source or source[1]!=selected:return {"error":"只允许检查本会话最近一条已保存的用户消息。请刷新后重试。"},409
+  if not source or source[1]!=selected:return {"error":"只允许检查当前有效上下文中最近一条用户消息。请刷新或重新说明。"},409
   raw=make_input(source[1],**SOURCE)
   if not raw:return {"items":[],"text":"这条内容不适合提取，未保存。","diagnostic":"source_blocked","source":"none"},200
   proposals,reason=assess(source[1],infer(PROMPT,raw),**SOURCE)
@@ -114,8 +130,9 @@ class Suggestions:
    if invalidated:return {"error":"提议已撤回，请重新核对。"},409
    if expires<=time.monotonic() or not epoch[1] or read_state(db,session)!=(source,epoch):
     return {"error":"消息、记忆版本或授权已变更，或建议已过期，请重新提取。"},409
-   if target(db,p.text)!=old:return {"error":"原记忆已变动，请重新核对。"},409
-   if db.execute("SELECT 1 FROM entries WHERE kind='memory' AND content=?",(p.text,)).fetchone() and (not old or old[1]==p.text):
+   current,duplicate=active_matches(db,session,[p])[0]
+   if current!=old:return {"error":"原记忆已变动，请重新核对。"},409
+   if duplicate and (not old or old[1]==p.text):
     return {"error":"已有相同记忆，请直接检查原条目。"},409
    until=(datetime.now(timezone.utc)+timedelta(days=p.expires_in_days)).isoformat() if p.expires_in_days else None
    if old:

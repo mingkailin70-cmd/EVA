@@ -2,6 +2,8 @@
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import re
 import secrets
 import sqlite3
@@ -90,6 +92,28 @@ def inspect_rows(rows, scope):
     return view, None
 
 
+def _digest(*parts):
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).digest()
+
+
+def _snapshot(db, task_id, token):
+    row = db.execute("SELECT content, due, created FROM entries "
+                     "WHERE id=? AND kind='task' AND done=0", (task_id,)).fetchone()
+    return _digest(token, task_id, *row) if row else None
+
+
+def _record_move(db, session, token, task_id, now):
+    # 只保存已提交操作的核对依据，不持久化确认权限、提议明文或任务正文。
+    db.execute("""CREATE TABLE IF NOT EXISTS task_move_receipts(
+        receipt BLOB PRIMARY KEY, task_id INTEGER NOT NULL,
+        snapshot BLOB NOT NULL, expires REAL NOT NULL)""")
+    db.execute("DELETE FROM task_move_receipts WHERE expires<=?", (now,))
+    db.execute("INSERT INTO task_move_receipts VALUES(?,?,?,?)",
+               (_digest(session, token), task_id, _snapshot(db, task_id, token), now + 86400))
+    db.execute("DELETE FROM task_move_receipts WHERE rowid IN "
+               "(SELECT rowid FROM task_move_receipts ORDER BY rowid DESC LIMIT -1 OFFSET 256)")
+
+
 class TaskLoop:
     def __init__(self, connect, clock=time.monotonic, now=lambda: datetime.now(UTC)):
         self.connect, self.clock, self.now = connect, clock, now
@@ -112,6 +136,24 @@ class TaskLoop:
                 view["proposal"] = key
         return view
 
+    def _lookup_move(self, session, token):
+        # 断线后相同请求只能查回执，不能重新执行；两次读使用同一快照。
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                              "AND name='task_move_receipts'").fetchone():
+                return None
+            row = db.execute("SELECT task_id,snapshot FROM task_move_receipts "
+                             "WHERE receipt=? AND expires>?",
+                             (_digest(session, token), self.now().timestamp())).fetchone()
+            if row is None:
+                return None
+            if _snapshot(db, row[0], token) != row[1]:
+                return {"state": "changed_since_commit", "writes": 0,
+                        "error": "此前改期已提交，当前记录已变化。本次未重复修改，请刷新待办核对。"}
+            return {"state": "already_verified", "writes": 0,
+                    "error": "此前改期已提交，当前记录与提交结果一致。本次未重复修改。"}
+
     def decide(self, session, token, action):
         if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{48}", token):
             raise ValueError("token")
@@ -119,9 +161,11 @@ class TaskLoop:
             raise ValueError("action")
         with self.lock:
             item = self.pending.get(token)
-            if not item or item[1] != session:
-                return {"error": "方案不存在或已处理，请刷新待办核对。"}, 409
-            expires, _, scope, move = self.pending.pop(token)
+            if item and item[1] == session:
+                expires, _, scope, move = self.pending.pop(token)
+        if not item or item[1] != session:
+            receipt = self._lookup_move(session, token) if action == "confirm" else None
+            return receipt or {"error": "方案不存在或已处理，请刷新待办核对。"}, 409
         if action == "dismiss":
             return {"state": "dismissed", "text": "已取消这份建议，未修改待办。"}, 200
 
@@ -139,6 +183,7 @@ class TaskLoop:
             """, (move.target, move.who, move.title, move.due)).rowcount
             if n != 1 or not self._matches(db, move):
                 raise sqlite3.IntegrityError("reschedule verification failed")
+            _record_move(db, session, token, move.who, self.now().timestamp())
 
         with closing(self.connect()) as db:
             if not self._matches(db, move):

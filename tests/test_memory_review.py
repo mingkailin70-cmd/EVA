@@ -1,0 +1,82 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import life
+import memory_review
+import session_memory
+
+
+class MemoryReviewTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.connect = lambda: sqlite3.connect(Path(tmp.name) / "test.sqlite")
+        self.db = self.connect()
+        self.db.row_factory = sqlite3.Row
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT,content TEXT,review_at TEXT,done INTEGER);
+            CREATE TABLE messages(id INTEGER PRIMARY KEY,session TEXT,role TEXT,content TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);
+        """)
+        life.initialize(self.db)
+        session_memory.initialize(self.db)
+        self.db.execute("INSERT INTO memory_access VALUES('a')")
+        self.review = memory_review.Suggestions(self.connect)
+        self.text = "我的学习目标是摄影"
+
+    def say(self):
+        self.db.execute("INSERT INTO messages(session,role,content) VALUES('a','user',?)", (self.text,))
+        self.db.commit()
+        return self.review.automatic("a", self.text)
+
+    def test_forgotten_source_stays_out_until_explicit_restatement(self):
+        item = self.say()
+        result, status = self.review.decide("a",item["token"],"confirm")
+        self.assertEqual(status,200)
+        self.db.execute("DELETE FROM entries WHERE id=?", (result["id"],))
+        self.db.commit()
+        review = memory_review.Suggestions(self.connect)
+        self.assertIsNone(review.automatic("a",self.text))
+        _,status = review.suggest("a",self.text,lambda *_: self.fail("stale input sent"))
+        self.assertEqual(status,409)
+        self.assertIsNotNone(self.say())
+        self.assertFalse(self.db.execute("SELECT 1 FROM entries").fetchone())
+
+    def test_expired_value_needs_fresh_confirmation(self):
+        self.db.execute("INSERT INTO entries(kind,content,review_at) VALUES('memory',?,'2001-01-01T00:00:00+00:00')",(self.text,))
+        item = self.say()
+        self.assertIsNone(item["previous"])
+        with patch.object(life.semantic_local,"scores",return_value={}):
+            self.assertFalse(life.recall(self.db,"a","学习目标"))
+            self.assertEqual(self.review.decide("a",item["token"],"confirm")[1],200)
+            self.assertEqual(life.recall(self.db,"a","学习目标"),[self.text])
+            self.assertFalse(life.recall(self.db,"b","学习目标"))
+            self.assertIsNone(self.say())
+
+    def test_correction_invalidates_older_source_and_pending_token(self):
+        first = self.say()
+        self.assertEqual(self.review.decide("a",first["token"],"confirm")[1],200)
+        original = self.text
+        self.text = "我的学习目标是绘画"
+        edit = self.say()
+        self.assertEqual(edit["previous"],original)
+        self.assertEqual(self.review.decide("a",edit["token"],"confirm")[1],200)
+        with patch.object(life.semantic_local,"scores",return_value={}):
+            self.assertEqual(life.recall(self.db,"a","学习目标"),[self.text])
+        self.text = original
+        token = self.say()["token"]
+        self.db.execute("DELETE FROM memory_access WHERE session='a'")
+        self.db.execute("INSERT INTO memory_access VALUES('a')")
+        self.db.commit()
+        self.assertEqual(self.review.decide("a",token,"confirm")[1],409)
+        self.assertIsNone(self.review.automatic("a",self.text))
+
+    def test_expiration_during_review(self):
+        item = self.say()
+        self.db.execute("INSERT INTO context_expiry VALUES('a','2001-01-01T00:00:00+00:00')")
+        self.db.commit()
+        self.assertEqual(self.review.decide("a",item["token"],"confirm")[1],409)
+        self.assertIsNone(self.review.automatic("a",self.text))

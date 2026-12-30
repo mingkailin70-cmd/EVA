@@ -117,11 +117,19 @@ def _build(db, session, now):
             tools.append("当前目标")
             goal = next((item["text"] for group in profile["groups"] if group["label"] == "当前目标"
                          for item in group["items"]), None)
-    if goal or brief["open"]:
+    watch = _watch_focus(db, now)
+    action = None
+    if watch:
+        ranked.append(watch)
+        action = _watch_action(db, session, now, watch[2], notes)
+    if action or goal or brief["open"]:
         window = _window(now, window_slots)
         tools.append("提醒间隔")
         title = "推进个人目标" if goal else "整理未定时间的待办"
         reason = _short(goal) if goal else f"还有 {brief['open']} 项未定时间，可先挑一项确定下一步"
+        if action:
+            tools.append("目标复查")
+            title, reason = action
         if window:
             add(f"{window} · {title}", reason + "。这段时间未见已登记的提醒，实际是否有空请自行确认。")
         else:
@@ -142,9 +150,6 @@ def _build(db, session, now):
             "kind":"conflict","title":f"核对 {t:%H:%M} 的提醒",
             "reason":"、".join(labels[:2])+suffix+" 在同一分钟。请核实是否需要改期。"+order_note(t),
             "refs":refs[t][:3],"sourceCount":len(refs[t])}))
-    watch=_watch_focus(db,now)
-    if watch:
-        ranked.append(watch)
     focus=[x[2] for x in sorted(ranked,key=lambda x:(x[0],x[1]))[:3]]
     # 仅为已展示的冲突来源附上实际目标归属，不推测项目关系。
     for card in focus:
@@ -158,6 +163,33 @@ def _build(db, session, now):
     if not focus:
         focus=[{"kind":"none","title":"暂无需要立即关注的登记提醒或目标复查","reason":"可以继续查看下方日常建议；未核对外部日历。","refs":[],"sourceCount":0}]
     return {"summary": summary, "steps": steps, "tools": tools,"focus":focus}
+
+
+def _watch_action(db, session, now, card, notes):
+    """只建议跟踪中且有个人授权的实际待办，项目另走项目权限。"""
+    gid = card["refs"][0]["id"]
+    watch = goal_watch.view(db, gid)
+    if not watch or watch["state"] != goal_watch.ACTIVE or not card["sourceIds"]:
+        return None
+    try:
+        if goal_watch.utc(datetime.fromisoformat(watch["expires"])) <= now:
+            return None
+        detail = goal_watch.attention(db, session, gid, now)
+    except (PermissionError, ValueError, TypeError):
+        return None
+    # 有明确前序的步骤留待协调，避免建议跳过仍未完成的前序。
+    item = next((p for p in detail["priorities"] if p["id"] not in notes), None)
+    if not item:
+        return None
+    reason = item["reason"]
+    if reason == "undated":
+        suggestion = "这一步还没定时间，先确认下一步和合适的时段"
+    else:
+        due = datetime.fromisoformat(item["due"]).astimezone(life.BJ)
+        advice = "已过登记时间，先核对是否已完成或需要改期" if reason == "overdue" else "先检查需要准备的事项"
+        suggestion = f"登记时间 {due:%m-%d %H:%M}，{advice}"
+    return (f"跟进目标 #{gid} · 待办 #{item['id']}",
+            f"{_short(detail['title'], 32)} → {_short(item['title'])}。{suggestion}")
 
 
 def _watch_focus(db,now):
