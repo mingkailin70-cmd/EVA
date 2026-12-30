@@ -105,3 +105,74 @@ class SSETelemetry:
             cache_state="unknown" if cached is None else "reused" if cached else "no_reuse",
             invalid_fields=sorted(self._invalid), **values,
         )
+
+
+def read_completion(lines, start, deadline, *, clock, llama_b13718=False):
+    """仅用于隔离评测。保留用量尾包，不把推理、工具片段或中断当正文。"""
+    import json
+    meter = SSETelemetry(start, llama_b13718=llama_b13718)
+    text = []
+    complete = False
+    size = 0
+    for line in lines:
+        now = clock()
+        if now >= deadline:
+            raise TimeoutError("generation_deadline")
+        size += len(line)
+        if size > 4 * 1024 * 1024:
+            raise ValueError("stream_size")
+        line = line.strip()
+        if not line or line.startswith(b":"):
+            continue
+        if not line.startswith(b"data:"):
+            raise ValueError("invalid_stream_frame")
+        data = line[5:].strip()
+        if data == b"[DONE]":
+            complete = True
+            break
+        chunk = json.loads(data)
+        meter.observe(chunk, now)
+        if not isinstance(chunk, dict) or chunk.get("error") is not None:
+            raise ValueError("backend_error")
+        for item in chunk.get("choices", []):
+            delta = item.get("delta")
+            if not isinstance(delta, dict):
+                raise ValueError("invalid_delta")
+            if delta.get("tool_calls") or delta.get("function_call"):
+                raise ValueError("unexpected_native_tool")
+            content = delta.get("content")
+            if content is not None:
+                if not isinstance(content, str):
+                    raise ValueError("invalid_content")
+                text.append(content)
+    result = meter.finish(clock(), stream_complete=complete)
+    answer = "".join(text)
+    result["empty"] = not answer.strip()
+    result["usable"] = result["stream_complete"] and result["finish_reason"] == "stop" and not result["empty"]
+    return answer if result["usable"] else "", result
+
+
+def local_completion(port, model, messages, *, key, tokens, seconds, llama_b13718=False):
+    """仅限独占窗口创建的回环进程。HTTPConnection 不使用环境代理或跳转。"""
+    import http.client
+    import json
+    import time
+    if (type(port) is not int or not 1024 <= port <= 65535 or port == 38117
+            or not key or type(tokens) is not int or not 1 <= tokens <= 3072
+            or not 0 < seconds <= 90):
+        raise ValueError("invalid_window_config")
+    body = json.dumps(dict(model=model, messages=messages, stream=True,
+                           stream_options={"include_usage": True}, max_tokens=tokens,
+                           temperature=0), ensure_ascii=False).encode()
+    start = time.monotonic()
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=seconds)
+    try:
+        client.request("POST", "/v1/chat/completions", body,
+                       {"Content-Type":"application/json", "Authorization":"Bearer "+key})
+        with client.getresponse() as response:
+            if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
+                raise ValueError("invalid_backend_response")
+            return read_completion(response, start, start+seconds, clock=time.monotonic,
+                                   llama_b13718=llama_b13718)
+    finally:
+        client.close()

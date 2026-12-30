@@ -7,6 +7,23 @@ def choice(delta=None, reason=None):
 
 
 class Tests(unittest.TestCase):
+    def test_stream_transport(self):
+        import json
+        from qa.sse_telemetry import read_completion
+        def run(reason, end=True):
+            chunks=[choice({"reasoning_content":"private"}),choice({"content":"ok"}),
+                    choice({},reason),{"choices":[],"usage":{"completion_tokens":5}}]
+            data=[b"data: "+json.dumps(v).encode() for v in chunks]
+            if end:
+                data.append(b"data: [DONE]")
+            return read_completion(data,0,1,clock=lambda:0.25)
+        answer,metrics=run("stop")
+        self.assertEqual((answer,metrics["completion_tokens"]),("ok",5))
+        self.assertEqual(run("length")[0],"")
+        self.assertEqual(run("stop",False)[0],"")
+        with self.assertRaises(TimeoutError):
+            read_completion([b"data: [DONE]"],0,1,clock=lambda:1)
+
     def test_empty_choices_usage_and_reasoning(self):
         r = SSETelemetry(1, llama_b13718=True)
         r.observe(choice({"reasoning_content": "reason"}), 1.1)
