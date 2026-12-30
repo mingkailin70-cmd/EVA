@@ -422,7 +422,9 @@ class Handler(BaseHTTPRequestHandler):
         try:self.wfile.write(frame[1:])
         except OSError:self.close_connection=True
 
-    def plan_review(self, owner, *, evening=False, attention_goal=None, at=None):
+    def plan_review(self, owner, *, evening=False, attention_goal=None, at=None, chat_scope=None):
+        if chat_scope is not None and chat_scope!="今天":
+            raise ValueError("仅支持今日复盘")
         import secrets
         task=secrets.token_urlsafe(24)
         with GOAL_HOST.lock:
@@ -444,6 +446,8 @@ class Handler(BaseHTTPRequestHandler):
             body=dict(state="preview_only",writes=0,tool="plan.review",
                       note=host_note(snapshot), focus=snapshot["daily"]["focus"],
                       cards=len(snapshot["proactive"]["cards"]))
+            if chat_scope is not None:
+                body["scope"]=chat_scope
         else:
             body=dict(state="preview_only",writes=0,tool="plan.review",
                       goal_attention=snapshot["goal_attention"],quiet=snapshot["quiet"],captured=snapshot["captured"])
@@ -583,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
                         if draft["tool"]=="plan.review":
                             db.rollback()
                             try:
-                                return self.plan_review(owner,at=at)
+                                return self.plan_review(owner,at=at,chat_scope=draft["query"])
                             except (Denied,PermissionError,ValueError):
                                 return self.output({"error":"无法核对复盘授权，请重新确认。"},409)
                         if draft["tool"]=="plan.week_slots":
@@ -1586,7 +1590,7 @@ class Handler(BaseHTTPRequestHandler):
                 lifetime=(datetime.fromisoformat(snapshot[1])-datetime.now(timezone.utc)).total_seconds() if snapshot[1] else 120
                 proposal["contract"]=chat_capabilities.CATALOG[proposal["tool"]].contract()
                 if proposal["tool"] in chat_capabilities.DATED:
-                    scope="今天" if proposal["tool"]=="plan.review" else proposal["query"]
+                    scope=proposal["query"]
                     proposal["dateLabel"]=chat_capabilities.date_label(reference_day,scope)
                 proposal["draftToken"]=DRAFTS.issue(session,proposal,snapshot[0],lifetime,day=reference_day)
             if not deliver({"done": True, "toolProposal":proposal or None, "proposalDiagnostics":diagnostics, "lengthCheck":length_info or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,

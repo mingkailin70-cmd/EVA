@@ -53,6 +53,9 @@ class Scripted:
                 assert '{"reasoning":"high"}' not in args[1]
                 yield "推理完成的合成答复"
             return
+        if self.tool=="plan.review":
+            yield "@EVA:"+json.dumps(dict(tool=self.tool,query="今日"))
+            return
         if self.tool=="plan.week_slots":
             yield "@EVA:"+json.dumps(dict(tool=self.tool,query="下周"))
             return
@@ -220,7 +223,7 @@ def check(root):
             with page.expect_response("**/api/chat/agenda") as pending:
                 run.click()
             review=pending.value.json()
-            assert review["state"]=="preview_only" and review["writes"]==0
+            assert review["state"]=="preview_only" and review["writes"]==0 and review["scope"]=="今天"
             assert review["note"] and "目标进度" in review["note"]
             expect(box.locator("p").first).to_have_text(review["note"])
             propose("tasks.list")

@@ -61,7 +61,7 @@ class ChatCapabilities(unittest.TestCase):
 
     def test_one_retry_only_after_syntax_error(self):
         from unittest.mock import Mock
-        retry=Mock(return_value='{"tool":"plan.review","query":"进度"}')
+        retry=Mock(return_value='{"tool":"plan.review","query":"今日"}')
         data,diag={},{}
         list(route_stream(["@EVA:{"],data,retry,diag))
         retry.assert_called_once_with()
@@ -181,3 +181,15 @@ class ChatCapabilities(unittest.TestCase):
                 yield from phrase
                 self.fail("waited past a clear non-action prefix")
             self.assertTrue(phrase.startswith(next(guarded_answer(stream(),"说明",{},{},{}))))
+
+    def test_daily_review_scope_bound_to_catalog(self):
+        from chat_capabilities import checked_proposal, CATALOG, chat_guide, repair_prompt
+        for bad in ("明日","未来七天","下周","任意内容"):
+            with self.assertRaises(ValueError):
+                checked_proposal(dict(tool="plan.review",query=bad))
+        self.assertEqual(checked_proposal(dict(tool="plan.review",query="今日"))["query"],"今天")
+        for guide in (chat_guide(False),repair_prompt()):
+            for name,cap in CATALOG.items():
+                if cap.choices:
+                    row=next(line for line in guide.splitlines() if line.startswith(name+" "))
+                    self.assertIn("、".join(cap.choices),row)

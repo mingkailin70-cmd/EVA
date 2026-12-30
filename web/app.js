@@ -723,7 +723,7 @@ function showToolCard(p,owner,turn){
           }
         }
       }else{
-        if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0||((agenda||week)&&r.scope!==p.query))throw Error('未核实本次只读结果。')
+        if(r.state!=='preview_only'||r.tool!==p.tool||r.writes!==0||r.scope!==p.query)throw Error('未核实本次只读结果。')
         if(week)openWeekSettings()
         if(p.tool==='tasks.suggest_move'){
           if(!r.plan||r.plan.text!==r.note)throw Error('改期建议与回执不符。')

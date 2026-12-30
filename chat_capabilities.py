@@ -33,6 +33,8 @@ class Capability:
         if type(query) is not str or not query.isprintable():
             raise ValueError("请明确查询内容")
         query = query.strip()
+        if self.choices:
+            query={"今日":"今天","明日":"明天","未来七天":"未来7天","下星期":"下周"}.get(query,query)
         if self.adapter == "reminder":
             reminder_preview.fields(query)
         if self.adapter == "public":
@@ -61,7 +63,7 @@ CATALOG = MappingProxyType({
     "project.search_passages": Capability("在已登记项目中查找原文", "选择项目及范围", "本地只读", "核对版本与出处",
                                           "project", ("completion","observations"), maximum=80),
     "plan.review": Capability("查询日程和目标进展", "确认复盘范围", "本地只读", "核对有效时间范围",
-                              "review", ("state","tool","writes","note")),
+                              "review", ("state","tool","scope","writes","note"), choices=("今天",)),
     "tasks.list": Capability("列出指定时段尚未到期的定时待办", "确认时段", "本地只读", "核对日期与待办",
                              "agenda", ("state","tool","scope","writes","note"), choices=SCOPES),
     "tasks.conflicts": Capability("检查定时待办同一分钟的提醒冲突", "确认时段", "本地只读", "核对提醒时间",
@@ -188,12 +190,25 @@ def followup_input(user, draft):
 
 
 FOLLOWUP = "\nprevious_unexecuted_proposal 是未执行草稿，无授权。按 current_request 修改、取消或换题。"
-SCOPE_RULE = ("reminders.create 的 query 为北京时间 YYYY-MM-DD HH:MM 事项，缺时间或事项先问，不支持周期提醒。tasks.* 的query仅今天、明天、未来7天，缺范围先问；plan.review仅今日，plan.week_slots仅下周。")
+def model_catalog():
+    """Derive allowed scopes for initial routing and repair from the same contracts."""
+    rows=[]
+    for name,capability in CATALOG.items():
+        spec=capability.description
+        if capability.choices:
+            spec+="；query 只能是"+"、".join(capability.choices)
+        elif capability.adapter=="reminder":
+            spec+="；query 为北京时间 YYYY-MM-DD HH:MM 事项，不支持周期提醒"
+        rows.append(name+" "+spec)
+    return "\n".join(rows)
+
+
+SCOPE_RULE = "缺时间、事项或必要范围时先询问。"
 GUIDE = (
     "\n直答先说结论，默认120字内，按用户要求展开，保留风险与不确定性。缺必要信息只追问。"
     "\n需工具时只输出一行 " + PREFIX + '{"tool":"能力名","query":"范围或检索词"}'
     "，不加解释。结合上下文，最新事实或原文可提议检索。拒绝联网时禁搜，公开词不得包含隐私、记忆或凭据。"
-    + "\n".join([""]+[k+" "+v.description for k,v in CATALOG.items()])+"\n"+SCOPE_RULE
+    + "\n"+model_catalog()+"\n"+SCOPE_RULE
 )
 DEEP = '\n仅复杂推导需要额外思考时只输出 '+PREFIX+'{"reasoning":"high"}，工具选择无需推导。'
 
@@ -206,7 +221,7 @@ def repair_prompt():
     return ("重新根据用户原始请求选择一个工具。仅返回 JSON 对象，恰好包含 tool 和 query 两个字符串字段，"
             "不要前缀、注释或代码围栏。不确定、用户拒绝或不能安全处理时返回 {}。"
             "公开检索不得包含个人信息或凭据。工具名与用途："
-            + json.dumps({k:v.description for k,v in CATALOG.items()}, ensure_ascii=False) + SCOPE_RULE)
+            + "\n"+model_catalog()+"\n"+SCOPE_RULE)
 
 
 def parse_proposal(raw):
