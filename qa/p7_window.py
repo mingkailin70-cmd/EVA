@@ -127,7 +127,66 @@ def identify(port, root, key, name):
     require([m["id"] for m in models["data"]]==[name],"unexpected model")
 
 
-def neutrino_pilot(output):
+def matrix_path(model):
+    # 不同执行器版本隔离；恢复时只接续同配置、同组的可见回复。
+    files = ("p7_dialog.py", "sse_telemetry.py", "p7_window.py")
+    digest = hashlib.sha256(DIGEST.encode())
+    for file in files:
+        digest.update((TREE/"qa"/file).read_bytes())
+    return LAB/"results"/f"{model}-512-{digest.hexdigest()}.jsonl"
+
+
+def pending(groups, path):
+    previous = path.read_text("utf8").splitlines() if path.exists() else []
+    cursor = iter(previous)
+    for group in groups:
+        replies = []
+        for turn in range(len(group["turns"])):
+            line = next(cursor, None)
+            if line is None:
+                yield group, replies
+                break
+            row = json.loads(line)
+            require((row["id"],row["turn"],row["matrix"])==(group["id"],turn,DIGEST),
+                    "checkpoint mismatch")
+            if not row["metrics"]["usable"]:
+                break
+            replies.append(row["reply"])
+    require(next(cursor, None) is None, "unexpected checkpoint data")
+
+
+def screen(output, model, port, key, deadline):
+    from qa.p7_dialog import messages, scope
+    from qa.sse_telemetry import local_completion
+    path = matrix_path(model)
+    queue = list(pending(frozen(), path))
+    count = 0
+    with path.open("a", encoding="utf8") as stream:
+        for group, replies in queue:
+            while len(replies) < len(group["turns"]):
+                remaining = deadline-time.monotonic()
+                if remaining < 16:
+                    return dict(attempted=count, ledger=path.name)
+                try:
+                    answer, metrics = local_completion(port,model,messages(group,replies),
+                        key=key,tokens=512,seconds=remaining)
+                except TimeoutError:
+                    answer, metrics = "", dict(usable=False,timeout=True)
+                row = dict(id=group["id"], turn=len(replies), matrix=DIGEST,
+                           window=output.name, model=model, tokens=512, **scope(group),
+                           reply=answer, metrics=metrics)
+                stream.write(json.dumps(row,ensure_ascii=False)+"\n")
+                stream.flush()
+                count += 1
+                if metrics.get("timeout"):
+                    return dict(attempted=count, ledger=path.name, timed_out=True)
+                if not metrics["usable"]:
+                    break
+                replies.append(answer)
+    return dict(attempted=count, ledger=path.name, complete=True)
+
+
+def neutrino_pilot(output, *, matrix=False):
     import socket
     from qa.sse_telemetry import local_completion
     argv,env=fermion_command()
@@ -151,9 +210,12 @@ def neutrino_pilot(output):
                     time.sleep(.25)
             ready=time.monotonic()
             identify(port,proc.pid,key,name)
-            budget=min(40,83-(time.monotonic()-begin))
-            _,metrics=local_completion(port,name,[{"role":"user","content":"用一句中文解释为什么天空是蓝色的。"}],
-                                       key=key,tokens=512,seconds=budget)
+            if matrix:
+                metrics=screen(output,name,port,key,begin+83)
+            else:
+                budget=min(40,83-(time.monotonic()-begin))
+                _,metrics=local_completion(port,name,[{"role":"user","content":"用一句中文解释为什么天空是蓝色的。"}],
+                                           key=key,tokens=512,seconds=budget)
         finally:
             if proc.poll() is None:
                 subprocess.run(["taskkill","/F","/T","/PID",str(proc.pid)],timeout=4,
@@ -173,8 +235,8 @@ def worker(output):
             and (output/"permit").is_file(), "missing controller")
     model=(output/"permit").read_text("ascii")
     (output/"permit").unlink()
-    if model=="neutrino-2":
-        return neutrino_pilot(output)
+    if model in ("neutrino-2","screen-neutrino"):
+        return neutrino_pilot(output, matrix=model=="screen-neutrino")
     require(model=="qwen","unknown candidate")
     groups = frozen()[:8]
     require(all(g["runner"]=="qa.blind_chat" for g in groups),"wrong adapter")
@@ -196,7 +258,9 @@ def launch(model="qwen"):
     frozen()
     require(not subprocess.check_output(["git","status","--porcelain"],cwd=TREE),"dirty tree")
     with exclusive(TREE/"state/qa-model-window.lock"):
-        if model=="neutrino-2":
+        if model=="screen-neutrino":
+            require(list(pending(frozen(), matrix_path("neutrino-2"))), "matrix already finished")
+        if model in ("neutrino-2","screen-neutrino"):
             fermion_config()
         hardware_idle()
         output=LAB/"results"/("pilot-"+secrets.token_hex(8))
@@ -213,6 +277,8 @@ if __name__ == "__main__":
     if sys.argv[1:]==["--check-fermion"]:
         fermion_config()
         print("Offline assets verified; no inference")
+    elif sys.argv[1:]==["--screen-neutrino"]:
+        launch("screen-neutrino")
     elif sys.argv[1:]==["--pilot-neutrino"]:
         launch("neutrino-2")
     elif sys.argv[1:]==["--pilot-qwen"]:
