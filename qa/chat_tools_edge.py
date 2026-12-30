@@ -382,6 +382,7 @@ def check(root):
             from chat_capabilities import MIXED_NOTICE
             events=[json.loads(line) for line in mixed.value.text().splitlines()]
             assert displayed_text(events)==MIXED_NOTICE and not events[-1]["toolProposal"]
+            assert events[-1]["proposalDiagnostics"]["mixed_kind"]=="leading_text"
             assert "hidden-control" not in mixed.value.text()
             expect(page.locator("#chat")).to_contain_text(MIXED_NOTICE)
             expect(page.locator("#chat")).not_to_contain_text("已完成合成操作")

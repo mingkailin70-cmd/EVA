@@ -20,7 +20,7 @@ class ChatCapabilities(unittest.TestCase):
             out,diagnostics={},{}
             response="".join(route_stream(chunks,out,lambda:self.fail("unexpected retry"),diagnostics))
             self.assertEqual(out,{})
-            self.assertEqual(diagnostics,{"failure":"mixed_output"})
+            self.assertEqual(diagnostics,{"failure":"mixed_output","mixed_kind":"leading_text"})
             self.assertNotIn("@EVA",response)
             self.assertNotIn("private",response)
             self.assertIn("未执行",response)
@@ -33,7 +33,7 @@ class ChatCapabilities(unittest.TestCase):
             answer="".join(route_stream(source,proposal,diagnostics=diag))
             self.assertEqual(list(source),[])
             self.assertFalse(proposal)
-            self.assertEqual(diag,{"failure":"mixed_output"})
+            self.assertEqual(diag,{"failure":"mixed_output","mixed_kind":"leading_text"})
             self.assertTrue(answer.endswith("未执行任何操作。"))
             self.assertNotIn("secret",answer)
             self.assertNotIn("@EVA",answer)
@@ -74,6 +74,20 @@ class ChatCapabilities(unittest.TestCase):
             list(route_stream(["@EVA:"+malformed],data,retry))
             self.assertFalse(data)
         retry.assert_not_called()
+
+    def test_multiple_or_trailing_frames_cannot_trigger_repair(self):
+        frame = '@EVA:{"tool":"tasks.list","query":"今天"}'
+        for text,kind in ((frame+frame,"multiple_frames"), ("@EVA:{"+frame,"multiple_frames"),
+                          ('@EVA:{"x":} 请继续',"trailing_data"), (frame+" 尾注","trailing_data"),
+                          ("@EVA:说明文字","non_object_text")):
+            for split in range(len(text)+1):
+                source = iter([text[:split],text[split:]])
+                out, diag = {}, {}
+                reply = "".join(route_stream(source,out,lambda:self.fail("unexpected repair"),diag))
+                self.assertFalse(out)
+                self.assertEqual(diag,dict(failure="mixed_output",mixed_kind=kind))
+                self.assertNotIn("tasks.list",reply)
+                self.assertEqual(list(source),[])
 
     def test_invalid_retry_is_closed(self):
         data,diag={},{}

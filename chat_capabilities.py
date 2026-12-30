@@ -221,6 +221,34 @@ REPAIR = ("\n重新判断最后一轮的意图，结合上下文处理指代。�
           "仅在确实需要工具时按上述协议返回一行合法提议，不要夹带正文。")
 
 
+def _mixed_reason(body, error):
+    """Only an isolated broken object is eligible for syntax repair."""
+    if error.msg == "Extra data":
+        return "multiple_frames" if body[error.pos:].startswith(PREFIX) else "trailing_data"
+    body = body.lstrip()
+    if PREFIX in body:
+        return "multiple_frames"
+    if not body.startswith("{"):
+        return "non_object_text"
+    depth = 0
+    quoted = escaped = False
+    for index, char in enumerate(body):
+        if escaped:
+            escaped = False
+        elif quoted and char == chr(92):
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    return "trailing_data" if body[index+1:].strip() else None
+    return None
+
+
 def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=False):
     """只缓冲可能的控制前缀，普通回答继续流式传输。异常提议也要读完引擎。"""
     buf = ""
@@ -258,9 +286,10 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
                 if not escalate:
                     proposal.update(checked_proposal(decoded))
             except json.JSONDecodeError as error:
-                if error.msg=="Extra data":
+                reason = _mixed_reason(buf[len(PREFIX):], error)
+                if reason:
                     if diagnostics is not None:
-                        diagnostics["failure"]="mixed_output"
+                        diagnostics.update(failure="mixed_output", mixed_kind=reason)
                     yield MIXED_NOTICE
                     return
                 if diagnostics is not None:
@@ -334,7 +363,7 @@ def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None)
                 if pending == PREFIX:
                     hidden = True
                     if diagnostics is not None:
-                        diagnostics["failure"] = "mixed_output"
+                        diagnostics.update(failure="mixed_output", mixed_kind="leading_text")
                     yield MIXED_NOTICE
                     break
                 continue

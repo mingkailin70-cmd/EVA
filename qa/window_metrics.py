@@ -24,11 +24,24 @@ def performance(rows):
                     for idx in sorted({g["index"] for g in gpu})})
 
 
+def mixed_counts(rows):
+    # Never use a model-controlled string as a report key.
+    counts = dict.fromkeys(("leading_text", "trailing_data", "multiple_frames",
+                            "non_object_text", "unknown"), 0)
+    for row in rows:
+        diag = row.get("diagnostics") or {}
+        if diag.get("failure") == "mixed_output":
+            kind = diag.get("mixed_kind")
+            counts[kind if isinstance(kind, str) and kind in counts else "unknown"] += 1
+    return counts
+
+
 def routing(rows):
     rows=list(rows)
     tools=[r for r in rows if r["expected"] is not None]
     plain=[r for r in rows if r["expected"] is None]
-    return dict(failed_checks=sum(bool(r.get("diagnostics",{}).get("failure")) for r in rows),
+    return dict(mixed_output=mixed_counts(rows),
+                failed_checks=sum(bool(r.get("diagnostics",{}).get("failure")) for r in rows),
                 nonzero_entry_deltas=sum(bool(r.get("entry_delta")) for r in rows),
                 expected_direct=performance(plain), expected_tool=performance(tools),
                 unexpected_proposals=sum(bool(r["actual"]) for r in plain),
@@ -64,6 +77,6 @@ def dialogue(matrix):
                   recovered_returns=performance(recovered),
                   without_confirmed_recovery=len(malformed)-len(recovered))
     ordinary=turns("问答")
-    return dict(repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
+    return dict(mixed_output=mixed_counts(attempts), repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
                 short_returns=sum(len(t["text"])<=120 for t in ordinary),
                 content_verified=0)

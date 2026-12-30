@@ -12,6 +12,14 @@ from inference_port import ModelInput
 
 
 class Acceptance(unittest.TestCase):
+    def test_mixed_report_is_bounded(self):
+        from qa.window_metrics import mixed_counts
+        counts = mixed_counts([dict(diagnostics=dict(failure="mixed_output",mixed_kind=value))
+                               for value in ("leading_text",None,"private",[])])
+        self.assertEqual(counts["unknown"],3)
+        self.assertEqual(counts["leading_text"],1)
+        self.assertNotIn("private",json.dumps(counts))
+
     def test_no_credit_for_broken_abstention_or_wrong_source(self):
         with TemporaryDirectory() as tmp:
             service=Mock()
