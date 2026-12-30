@@ -376,3 +376,8 @@ qa.p7_window --check-fermion 通过，停服务前独立重算 SHA，禁自动�
 - 续跑26轮，首17行SHA d8491eb2…未变，累计30组43轮均正常stop、有正文，0空答0超时。首字中位158.589ms，整答中位1771.297ms，最慢6600.946ms，6118输出token/93.768秒请求总耗时，端到端约65.25 token/s（含预填充，不等于纯解码）。两窗整机峰7303MiB显存、85.94W。第二窗口85.61秒，恢复Qwen 10764/22852并独立复核健康空闲。见 qa/evidence/neutrino-f140eb2-02.json。直连同预算此项已完成，禁止重跑。
 - Dot 03:16第一批可比文本7/8，时间推理等仍有错误，03:27已交接后16组独立评分，完整正确率待回。后续接 Ornith 独占控制及 Qwen 同条件直连，保留原始账本；P1 不改原评判，按协议失败及澄清恢复分开追踪。
 - 5293381 接入首包22FAED9E的 project_content_relations.py、project_table_profile.py 及对应测试，6项隔离通过，尚需宿主接线。后续排除已合8文件。正式未发布。
+
+### 12-31 03:59 P7 独立评分和 Ornith CUDA 试跑
+- Dot full-score.json 核哈希 CED87004…，Neutrino 严格可比文本14/18（77.8%），简洁且保真0/3，12组依赖宿主未评分。不是30组整体准确率。
+- 90ca95f 已接三款 GGUF 统一回环鉴权、独占和账本，核实 b13718 运行时及 Ornith 权重。Ornith Q4 默认模板实机首4组全部达到512上限，2轮无可见正文，2轮有正文但截断，0完整。启动20.134秒、显存峰6844MiB、功耗峰106.39W。窗口92.24秒，正式Qwen 18760/23844恢复健康空闲。保留 qa/evidence/ornith-90ca95f-01.json，不与其他配置混算。
+- 读取本地GGUF嵌入模板确认 enable_thinking=false 分支及本机 CLI 参数支持。下一窗口 --screen ornith-q4 另开关闭思考档与 Neutrino none 对齐，尚未运行。Muse --screen muse-iq3 或 muse-iq2 仍未实测。继续 P0/P1 同版本对话和 P4 集成，避免连续切换。

@@ -1,0 +1,157 @@
+{
+  "model": "ornith-q4",
+  "scored": false,
+  "setup_seconds": 20.134,
+  "resources": {
+    "samples": 71,
+    "cpu_percent": {
+      "n": 71,
+      "mean": 8.549,
+      "max": 18.251
+    },
+    "ram_used_mib": {
+      "n": 72,
+      "mean": 23751.019,
+      "max": 24484.023
+    },
+    "devices": {
+      "0": {
+        "utilization_percent": {
+          "n": 71,
+          "mean": 48.028,
+          "max": 98.0
+        },
+        "used_mib": {
+          "n": 71,
+          "mean": 6452.268,
+          "max": 6844.0
+        },
+        "power_w": {
+          "n": 71,
+          "mean": 54.396,
+          "max": 106.39
+        }
+      }
+    },
+    "elapsed_s": 71.0636
+  },
+  "decode": {
+    "attempted": 4,
+    "ledger": "ornith-q4-512-1ccf6e8730885f27e95498e7755d43156572bfb453ae9cedd711a3d1c867e350.jsonl"
+  },
+  "rows": [
+    {
+      "id": "DEV-01",
+      "turn": 0,
+      "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+      "window": "pilot-89d86138b4fa58f6",
+      "model": "ornith-q4",
+      "tokens": 512,
+      "mode": "text_only",
+      "host_required": false,
+      "host_equivalent": false,
+      "text_comparable": true,
+      "metrics": {
+        "stream_complete": true,
+        "finish_reason": "length",
+        "first_visible_ms": 18035.535,
+        "first_complete_tool_ms": null,
+        "elapsed_ms": 20908.645,
+        "cache_state": "no_reuse",
+        "invalid_fields": [],
+        "prompt_tokens": 21,
+        "completion_tokens": 512,
+        "cache_n": 0,
+        "prompt_n": 21,
+        "predicted_n": 512,
+        "empty": false,
+        "usable": false
+      }
+    },
+    {
+      "id": "DEV-02",
+      "turn": 0,
+      "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+      "window": "pilot-89d86138b4fa58f6",
+      "model": "ornith-q4",
+      "tokens": 512,
+      "mode": "text_only",
+      "host_required": false,
+      "host_equivalent": false,
+      "text_comparable": true,
+      "metrics": {
+        "stream_complete": true,
+        "finish_reason": "length",
+        "first_visible_ms": 4560.914,
+        "first_complete_tool_ms": null,
+        "elapsed_ms": 8872.72,
+        "cache_state": "no_reuse",
+        "invalid_fields": [],
+        "prompt_tokens": 19,
+        "completion_tokens": 512,
+        "cache_n": 0,
+        "prompt_n": 19,
+        "predicted_n": 512,
+        "empty": false,
+        "usable": false
+      }
+    },
+    {
+      "id": "DEV-03",
+      "turn": 0,
+      "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+      "window": "pilot-89d86138b4fa58f6",
+      "model": "ornith-q4",
+      "tokens": 512,
+      "mode": "text_only",
+      "host_required": false,
+      "host_equivalent": false,
+      "text_comparable": true,
+      "metrics": {
+        "stream_complete": true,
+        "finish_reason": "length",
+        "first_visible_ms": null,
+        "first_complete_tool_ms": null,
+        "elapsed_ms": 8913.214,
+        "cache_state": "no_reuse",
+        "invalid_fields": [],
+        "prompt_tokens": 19,
+        "completion_tokens": 512,
+        "cache_n": 0,
+        "prompt_n": 19,
+        "predicted_n": 512,
+        "empty": true,
+        "usable": false
+      }
+    },
+    {
+      "id": "DEV-04",
+      "turn": 0,
+      "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+      "window": "pilot-89d86138b4fa58f6",
+      "model": "ornith-q4",
+      "tokens": 512,
+      "mode": "text_only",
+      "host_required": false,
+      "host_equivalent": false,
+      "text_comparable": true,
+      "metrics": {
+        "stream_complete": true,
+        "finish_reason": "length",
+        "first_visible_ms": null,
+        "first_complete_tool_ms": null,
+        "elapsed_ms": 8883.459,
+        "cache_state": "no_reuse",
+        "invalid_fields": [],
+        "prompt_tokens": 19,
+        "completion_tokens": 512,
+        "cache_n": 0,
+        "prompt_n": 19,
+        "predicted_n": 512,
+        "empty": true,
+        "usable": false
+      }
+    }
+  ],
+  "sha256": "51800af909566dc3432ac1a9362c878891510890e95ba026efd4ab786a88dd80"
+}

@@ -130,6 +130,9 @@ def llama_command(name, *, verify=False):
         "--fit","on","--fit-target","1536","--fit-ctx","8192","-b","512","-tb","16",
         "--reasoning-effort","low","--spec-type","none"]
     env={k:v for k,v in os.environ.items() if not k.upper().startswith(("LLAMA_","GGML_"))}
+    if name=="ornith-q4":
+        # 内嵌模板默认开启思考；与 Neutrino effort none 对齐，独立账本保留默认档失败。
+        args.extend(["--chat-template-kwargs",'{"enable_thinking":false}'])
     return [str(RUNTIME/"llama-server.exe"),"-m",str(model),"--host","127.0.0.1","--alias",name,
             "-c","8192","-np","1","-ub","128","-t","8","-fa","on","--jinja","--no-mmproj",
             "--no-webui","--offline",*args],env
