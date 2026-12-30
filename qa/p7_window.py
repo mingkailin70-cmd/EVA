@@ -11,7 +11,7 @@ import time
 
 from qa.blind_chat import Blind
 from qa.decode_metrics import measure
-from qa.model_window import TREE, exclusive, execute, require
+from qa.model_window import TREE, exclusive, execute, require, powershell
 from qa.native_chat_batch import batch, process_stats
 from qa.window_metrics import resource_window
 
@@ -20,7 +20,7 @@ MATRIX = LAB / "results/frozen-30.json"
 DIGEST = "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e"
 
 
-def fermion_config():
+def fermion_command():
     """只核对本地候选，不加载模型，不写入正式环境。"""
     runtime = LAB / "runtime/fermion"
     home = LAB / "runtime/fermion-home"
@@ -28,6 +28,15 @@ def fermion_config():
                HF_HUB_OFFLINE="1", FERMION_BACKEND="cuda", PYTHONNOUSERSITE="1")
     weights = LAB / "weights/FermionResearch/Neutrino-2/1c3d929300a9c4629a469b33ca6c247f81939990/neutrino-2-server.weights"
     require(weights.resolve()==weights and weights.stat().st_size==4795427584, "invalid weights")
+    return [str(runtime/"Scripts/python.exe"),"-I","-B","-m","fermion.cli","serve","--effort","none","--model",str(weights),
+            "--backend","cuda","--kv","compact","--ctx","8192","--parallel","1",
+            "--no-spec","--host","127.0.0.1"],env
+
+
+def fermion_config():
+    argv,env=fermion_command()
+    runtime=LAB/"runtime/fermion"
+    weights=Path(argv[argv.index("--model")+1])
     # 哈希核验在正式服务停机前完成。
     with weights.open("rb") as stream:
         require(hashlib.file_digest(stream,"sha256").hexdigest()==
@@ -46,9 +55,6 @@ assert resolve_effective_kv_and_ctx(kv_arg="compact",kv_mode_hidden=None,ctx_arg
 """
     subprocess.run([runtime/"Scripts/python.exe","-I","-B","-c",check,str(weights)],
                    env=env,cwd=runtime,timeout=30,check=True)
-    return [str(runtime/"Scripts/fermion.exe"),"serve","--model",str(weights),
-            "--backend","cuda","--kv","compact","--ctx","8192","--parallel","1",
-            "--no-spec","--host","127.0.0.1"],env
 
 
 def frozen():
@@ -78,6 +84,86 @@ class Pilot(Blind):
         return ok
 
 
+def hardware_idle():
+    import ctypes as c
+    last = (c.c_uint32 * 2)(8, 0)
+    require(c.windll.user32.GetLastInputInfo(c.byref(last)) and
+            (c.windll.kernel32.GetTickCount() - last[1]) % 2**32 >= 120000, "desktop active")
+    powershell("""
+    if(Get-Process -Name 'llama-server','fermion','ollama' -ErrorAction SilentlyContinue){throw 'busy'}
+    if(Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+       Where-Object CommandLine -Match 'fermion.*serve|llama_cpp.server'){throw 'other inference'}
+    """)
+    gpu=subprocess.check_output(["nvidia-smi","--query-gpu=utilization.gpu",
+                                 "--format=csv,noheader,nounits"],timeout=4,text=True)
+    require(int(gpu)<15,"GPU active")
+
+
+def identify(port, root, key, name):
+    import http.client
+    from contextlib import closing
+    # 不向抢占端口的无关进程发送令牌。
+    pid=int(powershell(f"""
+    $l=@(Get-NetTCPConnection -LocalPort {port} -State Listen)
+    if($l.Count -ne 1 -or $l[0].LocalAddress -ne '127.0.0.1'){{throw 'binding'}}
+    $owner=$l[0].OwningProcess
+    for($i=0;$i -lt 5 -and $owner -ne {root};$i++){{
+        $owner=(Get-CimInstance Win32_Process -Filter "ProcessId=$owner").ParentProcessId
+    }}
+    if($owner -ne {root}){{throw 'wrong tree'}}
+    $l[0].OwningProcess
+    """))
+    def get(route, headers):
+        with closing(http.client.HTTPConnection("127.0.0.1",port,timeout=3)) as conn:
+            conn.request("GET",route,headers=headers)
+            with conn.getresponse() as response:
+                require(response.status==200,"backend unavailable")
+                return json.loads(response.read(65536))
+    status=get("/health",{})
+    require(status["pid"]==pid and status["model"]==name and status["status"]=="ok"
+            and status["backend"]=="cuda" and status["max_seq"]==8192 and status["slots"]==1
+            and status["auth_required"] and not status["spec_enabled"],"backend mismatch")
+    models=get("/v1/models",{"Authorization":"Bearer "+key})
+    require([m["id"] for m in models["data"]]==[name],"unexpected model")
+
+
+def neutrino_pilot(output):
+    import socket
+    from qa.sse_telemetry import local_completion
+    argv,env=fermion_command()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port=sock.getsockname()[1]
+    name="neutrino-2"
+    key=secrets.token_hex(32)
+    with resource_window() as stats, (output/"backend.log").open("xb") as log:
+        begin=time.monotonic()
+        proc=subprocess.Popen([*argv,"--port",str(port),"--api-key",key,"--served-model-name",name],
+                              env=env,cwd=output,stdout=log,stderr=subprocess.STDOUT,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            while True:
+                require(proc.poll() is None and time.monotonic()-begin<55,"startup failed")
+                try:
+                    with socket.create_connection(("127.0.0.1",port),timeout=.3):
+                        break
+                except OSError:
+                    time.sleep(.25)
+            ready=time.monotonic()
+            identify(port,proc.pid,key,name)
+            budget=min(40,83-(time.monotonic()-begin))
+            _,metrics=local_completion(port,name,[{"role":"user","content":"用一句中文解释为什么天空是蓝色的。"}],
+                                       key=key,tokens=512,seconds=budget)
+        finally:
+            if proc.poll() is None:
+                subprocess.run(["taskkill","/F","/T","/PID",str(proc.pid)],timeout=4,
+                               check=True,stdout=subprocess.DEVNULL)
+            proc.wait(timeout=3)
+            powershell(f"if(Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue){{throw 'still listening'}}")
+    info=dict(model=name,scored=False,setup_seconds=round(ready-begin,3),resources=stats,decode=metrics)
+    (output/"summary.json").write_text(json.dumps(info,indent=2),"utf8")
+
+
 def worker(output):
     import ctypes
     # 只在控制器建立的 Windows Job 中运行，不接受外部问题或任意数据路径。
@@ -85,7 +171,11 @@ def worker(output):
     require(ctypes.windll.kernel32.IsProcessInJob(ctypes.c_void_p(-1),None,ctypes.byref(inside))
             and inside.value and output.parent==LAB/"results" and output.name.startswith("pilot-")
             and (output/"permit").is_file(), "missing controller")
+    model=(output/"permit").read_text("ascii")
     (output/"permit").unlink()
+    if model=="neutrino-2":
+        return neutrino_pilot(output)
+    require(model=="qwen","unknown candidate")
     groups = frozen()[:8]
     require(all(g["runner"]=="qa.blind_chat" for g in groups),"wrong adapter")
     with tempfile.TemporaryDirectory() as folder, (output/"answers.jsonl").open("x",encoding="utf8") as answers, (output/"metrics.jsonl").open("x",encoding="utf8") as metrics:
@@ -102,13 +192,16 @@ def worker(output):
         (output/"summary.json").write_text(json.dumps(info,indent=2),"utf8")
 
 
-def launch():
+def launch(model="qwen"):
     frozen()
     require(not subprocess.check_output(["git","status","--porcelain"],cwd=TREE),"dirty tree")
     with exclusive(TREE/"state/qa-model-window.lock"):
+        if model=="neutrino-2":
+            fermion_config()
+        hardware_idle()
         output=LAB/"results"/("pilot-"+secrets.token_hex(8))
         output.mkdir()
-        (output/"permit").touch(exist_ok=False)
+        (output/"permit").write_text(model,"ascii")
         print(output,flush=True)
         try:
             execute(TREE,None,output,p7=True)
@@ -120,6 +213,8 @@ if __name__ == "__main__":
     if sys.argv[1:]==["--check-fermion"]:
         fermion_config()
         print("Offline assets verified; no inference")
+    elif sys.argv[1:]==["--pilot-neutrino"]:
+        launch("neutrino-2")
     elif sys.argv[1:]==["--pilot-qwen"]:
         launch()
     elif len(sys.argv)==3 and sys.argv[1]=="--worker":
