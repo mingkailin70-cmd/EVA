@@ -1509,10 +1509,12 @@ class Handler(BaseHTTPRequestHandler):
             send({"starting": True})
             def retry():
                 if stop.is_set():
-                    raise ValueError()
-                # 只重读本轮用户请求，不把旧的记忆、模型输出或权限带入重试。
-                request=ModelInput("off",chat_capabilities.repair_prompt(),(),user,128)
-                return "".join(port.stream(stop,lambda: request))
+                    return ()
+                def load_retry():
+                    current=next_input("off")
+                    return ModelInput("off",current.profile+chat_capabilities.REPAIR,
+                                      current.history,current.user)
+                return port.stream(stop,load_retry)
             def deepen():
                 if stop.is_set():
                     return ()
@@ -1521,7 +1523,7 @@ class Handler(BaseHTTPRequestHandler):
             parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,retry,
                                                 diagnostics,deepen=deepen if automatic else None)
             checked=response_length.enforce(parts,cap,
-                lambda:not (proposal or diagnostics),length_info,stop)
+                lambda:not (proposal or diagnostics.get("failure")),length_info,stop)
             guarded=chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
             if brief or (automatic and cap is None):
                 return response_length.track_brief(guarded,

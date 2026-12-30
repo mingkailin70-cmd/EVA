@@ -1,0 +1,562 @@
+{
+  "revision": "e6a60ec5ba60fc0ddf3bf64040ed9cc60e9d3fa8fa897193555c0666d003864b",
+  "scope": "synthetic-development-dialogue",
+  "window_s": 88.33,
+  "restored": true,
+  "batch": {
+    "followup_turns": 18,
+    "selected": 31,
+    "done": 21,
+    "failed": 1,
+    "remaining": 9
+  },
+  "stats": {
+    "ordinary": {
+      "n": 17,
+      "effort_observed": 17,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 17,
+        "p50": 1264,
+        "p95": 3871,
+        "max": 3871
+      },
+      "host_first_ms": {
+        "n": 17,
+        "p50": 1263,
+        "p95": 3860,
+        "max": 3860
+      },
+      "elapsed_ms": {
+        "n": 17,
+        "p50": 7514,
+        "p95": 13692,
+        "max": 13692
+      },
+      "chars": {
+        "n": 17,
+        "p50": 510,
+        "p95": 944,
+        "max": 944
+      },
+      "protocol_first_ms": {
+        "n": 17,
+        "p50": 1197,
+        "p95": 3805,
+        "max": 3805
+      },
+      "decode_tokens_s": {
+        "n": 17,
+        "p50": 61.24,
+        "p95": 76.56,
+        "max": 76.56
+      },
+      "process_cpu_s": {
+        "n": 17,
+        "p50": 44.031,
+        "p95": 74.469,
+        "max": 74.469
+      },
+      "rss_mib": {
+        "n": 17,
+        "p50": 11319,
+        "p95": 11422,
+        "max": 11422
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 17,
+            "p50": 72,
+            "p95": 85,
+            "max": 85
+          },
+          "used_mib": {
+            "n": 17,
+            "p50": 7453,
+            "p95": 7610,
+            "max": 7610
+          }
+        }
+      }
+    },
+    "multi_turn": {
+      "n": 8,
+      "effort_observed": 8,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 8,
+        "p50": 844.5,
+        "p95": 4319,
+        "max": 4319
+      },
+      "host_first_ms": {
+        "n": 8,
+        "p50": 834.5,
+        "p95": 4317,
+        "max": 4317
+      },
+      "elapsed_ms": {
+        "n": 8,
+        "p50": 4651.5,
+        "p95": 9048,
+        "max": 9048
+      },
+      "chars": {
+        "n": 8,
+        "p50": 204.5,
+        "p95": 488,
+        "max": 488
+      },
+      "protocol_first_ms": {
+        "n": 8,
+        "p50": 824.0,
+        "p95": 4113,
+        "max": 4113
+      },
+      "decode_tokens_s": {
+        "n": 8,
+        "p50": 41.42,
+        "p95": 79.29,
+        "max": 79.29
+      },
+      "process_cpu_s": {
+        "n": 8,
+        "p50": 21.859499999999997,
+        "p95": 42.297,
+        "max": 42.297
+      },
+      "rss_mib": {
+        "n": 8,
+        "p50": 10332.5,
+        "p95": 11275,
+        "max": 11275
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 8,
+            "p50": 79.0,
+            "p95": 86,
+            "max": 86
+          },
+          "used_mib": {
+            "n": 8,
+            "p50": 7090.5,
+            "p95": 7259,
+            "max": 7259
+          }
+        }
+      }
+    },
+    "short_returns": 0,
+    "content_verified": 0
+  },
+  "sha256": "9687ddf241c0416dddeee9452424bb85abb380056be3936cdf72afa4cd0391ca",
+  "groups": [
+    {
+      "id": "问答-1",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 944,
+          "client_first_ms": 1198,
+          "elapsed_ms": 13692,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-2",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 604,
+          "client_first_ms": 1902,
+          "elapsed_ms": 8442,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-3",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 604,
+          "client_first_ms": 2686,
+          "elapsed_ms": 12181,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-4",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 510,
+          "client_first_ms": 2524,
+          "elapsed_ms": 7514,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-5",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 689,
+          "client_first_ms": 1577,
+          "elapsed_ms": 7661,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-6",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 499,
+          "client_first_ms": 1217,
+          "elapsed_ms": 7406,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-7",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 271,
+          "client_first_ms": 1264,
+          "elapsed_ms": 4237,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-8",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 500,
+          "client_first_ms": 1137,
+          "elapsed_ms": 5957,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-9",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 277,
+          "client_first_ms": 1210,
+          "elapsed_ms": 3583,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-10",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 260,
+          "client_first_ms": 1111,
+          "elapsed_ms": 3443,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-11",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 863,
+          "client_first_ms": 1234,
+          "elapsed_ms": 10592,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-12",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 445,
+          "client_first_ms": 3871,
+          "elapsed_ms": 11589,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-13",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 701,
+          "client_first_ms": 2715,
+          "elapsed_ms": 10621,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-14",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 325,
+          "client_first_ms": 1930,
+          "elapsed_ms": 5006,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-15",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 513,
+          "client_first_ms": 1102,
+          "elapsed_ms": 5776,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-16",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 885,
+          "client_first_ms": 1262,
+          "elapsed_ms": 11135,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "问答-17",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 479,
+          "client_first_ms": 1909,
+          "elapsed_ms": 6504,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "多轮-1",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 143,
+          "client_first_ms": 1179,
+          "elapsed_ms": 2206,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        },
+        {
+          "chars": 224,
+          "client_first_ms": 192,
+          "elapsed_ms": 2278,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "多轮-2",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 116,
+          "client_first_ms": 4319,
+          "elapsed_ms": 7399,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        },
+        {
+          "chars": 248,
+          "client_first_ms": 510,
+          "elapsed_ms": 4518,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "多轮-3",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 165,
+          "client_first_ms": 3585,
+          "elapsed_ms": 6223,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        },
+        {
+          "chars": 185,
+          "client_first_ms": 231,
+          "elapsed_ms": 3104,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "多轮-4",
+      "status": "done",
+      "turns": [
+        {
+          "chars": 488,
+          "client_first_ms": 2867,
+          "elapsed_ms": 9048,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        },
+        {
+          "chars": 327,
+          "client_first_ms": 284,
+          "elapsed_ms": 4785,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        }
+      ]
+    },
+    {
+      "id": "多轮-5",
+      "status": "error",
+      "turns": [
+        {
+          "chars": 214,
+          "client_first_ms": 2577,
+          "elapsed_ms": 4825,
+          "effort": [
+            "off"
+          ],
+          "tool": null,
+          "diagnostics": {}
+        },
+        {
+          "chars": 23,
+          "client_first_ms": 9514,
+          "elapsed_ms": 9524,
+          "effort": [
+            "off"
+          ],
+          "tool": "plan.review",
+          "diagnostics": {
+            "initial": "invalid_json"
+          }
+        }
+      ]
+    }
+  ]
+}

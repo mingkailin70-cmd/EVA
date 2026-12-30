@@ -44,6 +44,16 @@ class Scripted:
             yield "未经批准不得"
             yield "搬走十五箱物资。"
             return
+        if self.tool=="context_retry":
+            self.passes.append(args[0])
+            if len(self.passes)==1:
+                self.original=args[2:]
+                yield "@EVA:{"
+            else:
+                assert args[2:]==self.original and args[2] and args[2][-1]["content"]=="未经批准不得搬走十五箱物资。"
+                assert "重新判断" in args[1] and "@EVA:{" not in args[3]
+                yield "需要先获得批准。"
+            return
         if self.tool=="adaptive":
             self.passes.append(args[0])
             if args[0]=="off":
@@ -373,6 +383,15 @@ def check(root):
             expect(page.locator("#metric")).to_contain_text("已保留完整答复")
             with closing(s.connect()) as db:
                 assert db.execute("select count(*) from messages where content=?",(original,)).fetchone()[0]==1
+            s.engine.tool="context_retry"
+            s.engine.passes=[]
+            page.fill("#query","那要先做什么？")
+            with page.expect_response("**/api/chat") as recovered:
+                page.click("#send")
+            events=[json.loads(line) for line in recovered.value.text().splitlines()]
+            assert s.engine.passes==["off","off"] and not events[-1]["toolProposal"]
+            assert displayed_text(events)=="需要先获得批准。"
+            assert events[-1]["proposalDiagnostics"]=={"initial":"invalid_json"}
             s.engine.tool="adaptive"
             s.engine.passes=[]
             page.fill("#query","比较多个约束对计划的影响，限6字。")

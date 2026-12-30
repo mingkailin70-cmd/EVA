@@ -217,24 +217,18 @@ def chat_guide(has_draft, automatic=True):
     return GUIDE + (FOLLOWUP if has_draft else "") + (DEEP if automatic else "")
 
 
-def repair_prompt():
-    return ("重新根据用户原始请求选择一个工具。仅返回 JSON 对象，恰好包含 tool 和 query 两个字符串字段，"
-            "不要前缀、注释或代码围栏。不确定、用户拒绝或不能安全处理时返回 {}。"
-            "公开检索不得包含个人信息或凭据。工具名与用途："
-            + "\n"+model_catalog()+"\n"+SCOPE_RULE)
+REPAIR = ("\n重新判断最后一轮的意图，结合上下文处理指代。能直接回答就用正文，信息不足只追问。"
+          "仅在确实需要工具时按上述协议返回一行合法提议，不要夹带正文。")
 
 
-def parse_proposal(raw):
-    if len(raw)>1024:
-        raise ValueError("oversize")
-    return checked_proposal(json.loads(raw,object_pairs_hook=strict_object))
-
-
-def _framed_stream(chunks, proposal, retry, diagnostics, deepen):
+def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=False):
     """只缓冲可能的控制前缀，普通回答继续流式传输。异常提议也要读完引擎。"""
     buf = ""
     plain = False
+    unframed=False
     for chunk in chunks:
+        if unframed:
+            continue
         if not chunk:
             continue
         if plain:
@@ -243,8 +237,13 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen):
         buf = (buf + chunk).lstrip()[:1025] if buf.startswith(PREFIX) else (buf + chunk).lstrip()
         if buf.startswith(PREFIX) or PREFIX.startswith(buf):
             continue
+        if recovering and buf.startswith(("{","[")):
+            unframed=True
+            continue
         plain = True
         yield buf
+    if unframed:
+        raise ValueError("unframed recovery")
     if not plain and buf:
         if not buf.startswith(PREFIX):
             yield buf
@@ -268,8 +267,9 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen):
                     diagnostics["initial"]="invalid_json"
                 if retry is None:
                     raise
-                # 首次生成已经排空。只允许一次重新提议，不修补原文、不重放任何工具。
-                proposal.update(parse_proposal(retry()))
+                # Drain first. Never feed malformed output back or permit a third pass.
+                yield from _framed_stream(retry(),proposal,None,diagnostics,None,recovering=True)
+                return
         except (ValueError, RecursionError) as exc:
             if diagnostics is not None:
                 diagnostics["failure"]=("invalid_json" if isinstance(exc,json.JSONDecodeError)
@@ -398,7 +398,7 @@ def guarded_answer(parts, user, proposal, diagnostics, length_info):
     for piece in parts:
         if rejected:
             continue
-        if proposal or diagnostics:
+        if proposal or diagnostics.get("failure"):
             if diagnostics.get("failure")=="mixed_output":
                 rejected=True
                 continue

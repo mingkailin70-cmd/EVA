@@ -61,7 +61,7 @@ class ChatCapabilities(unittest.TestCase):
 
     def test_one_retry_only_after_syntax_error(self):
         from unittest.mock import Mock
-        retry=Mock(return_value='{"tool":"plan.review","query":"今日"}')
+        retry=Mock(return_value=['@EVA:{"tool":"plan.review","query":"今日"}'])
         data,diag={},{}
         list(route_stream(["@EVA:{"],data,retry,diag))
         retry.assert_called_once_with()
@@ -77,7 +77,7 @@ class ChatCapabilities(unittest.TestCase):
 
     def test_invalid_retry_is_closed(self):
         data,diag={},{}
-        reply="".join(route_stream(["@EVA:{"],data,lambda:"[]",diag))
+        reply="".join(route_stream(["@EVA:{"],data,lambda:["[]"],diag))
         self.assertFalse(data)
         self.assertIn("未执行",reply)
         self.assertEqual(diag["failure"],"schema_or_limit")
@@ -183,12 +183,12 @@ class ChatCapabilities(unittest.TestCase):
             self.assertTrue(phrase.startswith(next(guarded_answer(stream(),"说明",{},{},{}))))
 
     def test_daily_review_scope_bound_to_catalog(self):
-        from chat_capabilities import checked_proposal, CATALOG, chat_guide, repair_prompt
+        from chat_capabilities import checked_proposal, CATALOG, chat_guide, REPAIR
         for bad in ("明日","未来七天","下周","任意内容"):
             with self.assertRaises(ValueError):
                 checked_proposal(dict(tool="plan.review",query=bad))
         self.assertEqual(checked_proposal(dict(tool="plan.review",query="今日"))["query"],"今天")
-        for guide in (chat_guide(False),repair_prompt()):
+        for guide in (chat_guide(False),chat_guide(False,False)+REPAIR):
             for name,cap in CATALOG.items():
                 if cap.choices:
                     row=next(line for line in guide.splitlines() if line.startswith(name+" "))
@@ -219,3 +219,15 @@ class ChatCapabilities(unittest.TestCase):
                 self.assertNotIn("发送",result)
         for text in ("例子：\n```\n已发送邮件\n```","「说明，已删除文件。」"):
             self.assertEqual("".join(guarded_answer(iter(text),"说明",{}, {},{})),text)
+
+    def test_recovery_can_answer_without_proposing_or_escalating(self):
+        from chat_capabilities import guarded_answer, NO_ACTION
+        for text,answer in (("可以缩短介绍。","可以缩短介绍。"),("已删除文件。",NO_ACTION)):
+            out,diag={},{}
+            stream=route_stream(["@EVA:{"],out,lambda:iter(text),diag)
+            self.assertEqual("".join(guarded_answer(stream,"继续",out,diag,{})),answer)
+            self.assertFalse(out)
+        out,diag={},{}
+        list(route_stream(["@EVA:{"],out,lambda:['@EVA:{"reasoning":"high"}'],diag,
+                          deepen=lambda:self.fail("third pass")))
+        self.assertEqual(diag["failure"],"schema_or_limit")
