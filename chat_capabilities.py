@@ -15,6 +15,14 @@ from agent_loop import strict_object
 SCOPES = ("今天", "明天", "未来7天")
 
 
+class ProposalError(ValueError):
+    """Only host-defined failure categories and public guidance cross the chat boundary."""
+    def __init__(self, kind, message, guidance=None):
+        super().__init__(message)
+        self.kind = kind
+        self.guidance = guidance
+
+
 @dataclass(frozen=True)
 class Capability:
     description: str
@@ -32,18 +40,24 @@ class Capability:
 
     def normalize(self, query):
         if type(query) is not str or not query.isprintable():
-            raise ValueError("请明确查询内容")
+            raise ProposalError("query_type", "请明确查询内容")
         query = query.strip()
         if self.choices:
             query={"今日":"今天","明日":"明天","未来七天":"未来7天","下星期":"下周"}.get(query,query)
         if self.adapter == "reminder":
-            reminder_preview.fields(query)
+            try:
+                reminder_preview.fields(query)
+            except ValueError as exc:
+                raise ProposalError("reminder_fields", "提醒参数无效", "请说明有效日期、具体时间和提醒事项。") from exc
         if self.adapter == "public":
             if "://" in query:
-                raise ValueError("请使用公开检索词")
+                raise ProposalError("public_url", "请使用公开检索词", "请提供公开检索词，不要附网址或私人信息。")
             query = " ".join(query.split())
-        if not self.minimum <= len(query) <= self.maximum or self.choices and query not in self.choices:
-            raise ValueError("查询范围不支持")
+        if not self.minimum <= len(query) <= self.maximum:
+            raise ProposalError("query_length", "查询范围不支持")
+        if self.choices and query not in self.choices:
+            options = "、".join(self.choices)
+            raise ProposalError("scope", "查询范围不支持", f"可选时间范围为{options}。请指定需要的范围。")
         return query
 
     def contract(self):
@@ -97,10 +111,10 @@ def date_label(day, scope):
 def checked_proposal(data):
     """拒绝额外参数、授权票据和未注册工具，提议不具有执行权限。"""
     if type(data) is not dict or set(data) != {"tool", "query"}:
-        raise ValueError("无法识别提议")
+        raise ProposalError("fields", "无法识别提议")
     name, query = data["tool"], data["query"]
     if type(name) is not str or name not in CATALOG:
-        raise ValueError("未知能力")
+        raise ProposalError("unknown_tool", "未知能力")
     capability = CATALOG[name]
     result={"tool": name, "query": capability.normalize(query), "permission": capability.permission}
     if name==reminder_preview.TOOL:
@@ -257,7 +271,7 @@ def model_catalog(excluded=()):
             continue
         spec=capability.route_label or capability.description
         if capability.choices:
-            spec+="；限"+"、".join(capability.choices)
+            spec+="；query仅填"+"、".join(capability.choices)
         elif capability.adapter=="reminder":
             spec+="；北京时间 YYYY-MM-DD HH:MM 事项，限单次"
         rows.append(name+" "+spec)
@@ -334,7 +348,7 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
         plain = True
         yield buf
     if unframed:
-        raise ValueError("unframed recovery")
+        raise ProposalError("unframed", "unframed recovery")
     if not plain and buf:
         if not buf.startswith(PREFIX):
             yield buf
@@ -342,7 +356,7 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
         escalate = False
         try:
             if len(buf) > 1024:
-                raise ValueError()
+                raise ProposalError("frame_length", "oversized frame")
             try:
                 decoded=json.loads(buf[len(PREFIX):],object_pairs_hook=strict_object)
                 escalate = deepen is not None and decoded=={"reasoning":"high"}
@@ -366,7 +380,11 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
             if diagnostics is not None:
                 diagnostics["failure"]=("invalid_json" if isinstance(exc,json.JSONDecodeError)
                                         else "schema_or_limit")
-            yield "未能核对工具请求，未执行操作。请明确查询范围。"
+                if diagnostics["failure"] == "schema_or_limit":
+                    diagnostics["schema_kind"] = (exc.kind if isinstance(exc, ProposalError)
+                        else "duplicate_fields" if exc.args == ("duplicate_fields",) else "other")
+            guidance = exc.guidance if isinstance(exc, ProposalError) else None
+            yield "未能核对工具请求，未执行操作。" + (guidance or "请明确查询范围。")
             return
         if escalate:
             # Drain first, then allow one pass with no retry or further escalation.

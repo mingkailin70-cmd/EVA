@@ -29,6 +29,18 @@ def performance(rows):
                     for idx in sorted({g["index"] for g in gpu})})
 
 
+def schema_counts(rows):
+    kinds = ("query_type","query_length","scope","reminder_fields","public_url","fields",
+             "unknown_tool","unframed","frame_length","duplicate_fields","other","unknown")
+    counts = dict.fromkeys(kinds,0)
+    for row in rows:
+        diag = row.get("diagnostics") or {}
+        if diag.get("failure") == "schema_or_limit":
+            kind = diag.get("schema_kind")
+            counts[kind if isinstance(kind,str) and kind in counts else "unknown"] += 1
+    return counts
+
+
 def mixed_counts(rows):
     # Never use a model-controlled string as a report key.
     counts = dict.fromkeys(("leading_text", "trailing_data", "multiple_frames",
@@ -79,7 +91,7 @@ def routing(rows):
     rows=list(rows)
     tools=[r for r in rows if r["expected"] is not None]
     plain=[r for r in rows if r["expected"] is None]
-    return dict(by_source=routes_by_source(rows), mixed_output=mixed_counts(rows),
+    return dict(schema_errors=schema_counts(rows),by_source=routes_by_source(rows), mixed_output=mixed_counts(rows),
                 failed_checks=sum(bool(r.get("diagnostics",{}).get("failure")) for r in rows),
                 nonzero_entry_deltas=sum(bool(r.get("entry_delta")) for r in rows),
                 expected_direct=performance(plain), expected_tool=performance(tools),
@@ -118,6 +130,6 @@ def dialogue(matrix):
                   recovered_returns=performance(recovered),
                   without_confirmed_recovery=len(malformed)-len(recovered))
     ordinary=turns("问答")
-    return dict(mixed_output=mixed_counts(attempts), repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
+    return dict(schema_errors=schema_counts(attempts),mixed_output=mixed_counts(attempts), repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
                 short_returns=sum(len(t["text"])<=120 for t in ordinary),
                 content_verified=0)

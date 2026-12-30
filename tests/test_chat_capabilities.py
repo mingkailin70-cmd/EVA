@@ -122,6 +122,34 @@ class ChatCapabilities(unittest.TestCase):
             self.assertFalse(out)
             self.assertIn("未执行",answer)
 
+    def test_closed_proposals_have_bounded_diagnostics(self):
+        from qa.window_metrics import schema_counts
+        rows=[]
+        for kind,body in (
+                ("scope",'{"tool":"tasks.list","query":"private"}'),
+                ("query_type",'{"tool":"tasks.list","query":false}'),
+                ("query_length",'{"tool":"web.search","query":"a"}'),
+                ("public_url",'{"tool":"web.search","query":"https://private"}'),
+                ("reminder_fields",'{"tool":"reminders.create","query":"private"}'),
+                ("fields",'{"tool":"tasks.list","query":"明天","confirm":true}'),
+                ("unknown_tool",'{"tool":"private","query":"今天"}'),
+                ("duplicate_fields",'{"tool":"private","tool":"tasks.list","query":"今天"}'),
+                ("frame_length","x"*1025)):
+            proposal,diag={},{}
+            reply="".join(route_stream(iter("@EVA:"+body),proposal,lambda:self.fail("retry"),diag))
+            self.assertEqual(diag,dict(failure="schema_or_limit",schema_kind=kind))
+            self.assertFalse(proposal)
+            self.assertIn("未执行",reply)
+            self.assertNotIn("private",reply)
+            if kind=="scope":
+                self.assertIn("今天、明天、未来7天",reply)
+            rows.append(dict(diagnostics=diag))
+        rows.append(dict(diagnostics=dict(failure="schema_or_limit",schema_kind="private")))
+        counts=schema_counts(rows)
+        self.assertEqual(sum(counts.values()),len(rows))
+        self.assertEqual(counts["unknown"],1)
+        self.assertNotIn("private",counts)
+
     def test_inline_example_is_text(self):
         text='示例 @EVA:{"tool":"plan.review","query":"日程"}'
         out={}
