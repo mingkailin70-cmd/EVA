@@ -71,6 +71,15 @@ class MatrixTest(unittest.TestCase):
                 self.assertEqual(result["content_verified"], 0)
                 self.assertEqual(len(matrix.failed), 1)
 
+    def test_short_window_preserves_attempts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix = Matrix(Path(tmp)/"log.json")
+            client = Client()
+            matrix.run(client,"http://localhost",time.monotonic()+34,"test")
+            self.assertFalse(client.requests)
+            self.assertFalse(matrix.history)
+            self.assertFalse(matrix.path.exists())
+
     def test_expired(self):
         with tempfile.TemporaryDirectory() as tmp:
             matrix = Matrix(Path(tmp)/"log.json")

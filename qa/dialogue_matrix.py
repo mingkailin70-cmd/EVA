@@ -81,7 +81,7 @@ class Matrix:
         attempted = {r["id"] for r in self.history}
         for key in sorted(self.selected, key=attempted.__contains__):
             case = self.selected[key]
-            if key in self.done or key in self.failed or deadline-time.monotonic() < 8*len(case["turns"]):
+            if key in self.done or key in self.failed or deadline-time.monotonic() < 35 + 8*(len(case["turns"])-1):
                 continue
             session = "qa_"+uuid4().hex[:16]
             item = dict(id=key, model=model, status="error", turns=[])
@@ -124,7 +124,8 @@ class Matrix:
                         break
                 except (OSError, ValueError) as exc:
                     item["retryable"] = isinstance(exc,(TimeoutError,ConnectionError))
-                    item["error"] = type(exc).__name__
+                    item["error"] = ("deadline" if isinstance(exc, TimeoutError) and time.monotonic() >= deadline
+                                     else type(exc).__name__)
                     break
             else:
                 item["status"] = "done"

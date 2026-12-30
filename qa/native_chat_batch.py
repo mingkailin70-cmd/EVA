@@ -215,6 +215,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                 rows=[]
                 suite=DEV_TURNS if followups else CASES
                 pending={}
+                routing_complete=False
                 reminder_turn=0
                 for index,(owner,question,expected) in enumerate(suite,1):
                     if index in skip:
@@ -303,10 +304,12 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     rows.append(row)
                     report(**row,q=question,expected=expected,query=proposal.get("query"),
                            error=end.get("error"),text=text)
+                else:
+                    routing_complete=True
                 routing_cases=FOLLOWUPS if followups else CASES
                 report(routing=summarize(route_manifest(routing_cases),[r for r in rows if r["id"]<=len(routing_cases)]),
                        synthetic_receipts=receipts)
-                if matrix is not None and time.monotonic()-started < 72:
+                if matrix is not None and routing_complete:
                     matrix.run(client, base, started+80, engine.NAME, lambda: measure(s.engine,process_stats))
                     report(**matrix.summary())
                 report(gpu_mib=gpu(),batch_s=round(time.monotonic()-started,2))
