@@ -40,6 +40,33 @@ class Checkpoints(unittest.TestCase):
         with self.assertRaises(ValueError):
             completed(self.suite,"other",[path])
 
+    def test_replay_does_not_erase_failure(self):
+        from qa.dev_session import route_history
+        partial = self.write("z",[1])
+        full = self.write("a",[1,2])
+        lines = full.read_text("utf8").splitlines()
+        lines[1] = json.dumps(dict(json.loads(lines[1]),actual="one"))
+        full.write_text("\n".join(lines),encoding="utf8")
+        attempts = []
+        selected = completed(self.suite,"v",[partial,full],attempts=attempts)
+        report = route_history(self.suite,attempts,selected)
+        self.assertEqual(report["failed_turns"],[1])
+        self.assertEqual(report["complete_without_observed_failure"],1)
+        self.assertEqual(report["repeated_attempts"],1)
+        self.assertEqual(report,route_history(self.suite,list(reversed(attempts)),selected))
+        attempts.extend([dict(id=3,status="error"),dict(id=4,status="error")])
+        report = route_history(self.suite,attempts,selected)
+        self.assertEqual(report["incomplete_turns"],[3])
+        self.assertEqual(report["errors"],1)
+        self.assertNotIn("first",json.dumps(report))
+
+    def test_group_budget(self):
+        from qa.native_chat_batch import group_fits
+        self.assertFalse(group_fits(self.suite,1,11))
+        self.assertTrue(group_fits(self.suite,1,12))
+        self.assertTrue(group_fits(self.suite,2,4))
+        self.assertFalse(group_fits(self.suite,3,5))
+
     def test_one_controller(self):
         lock=self.root/"controller.lock"
         with exclusive(lock):

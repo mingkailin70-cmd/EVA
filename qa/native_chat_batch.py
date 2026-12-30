@@ -86,6 +86,15 @@ LIMIT_CASES = [
     ("把这段话改成便签，保留所有数字和单位：面团先静置15分钟，再加入2克盐。限18字。",18,("15分钟","2克")),
     ("请用16字以内回答，用一句话解释露水是怎样形成的。",16,()),
 ]
+def group_fits(suite, index, seconds_left):
+    # Reserve six seconds per turn before starting a session. The hard watchdog
+    # remains authoritative when generation takes longer than this estimate.
+    owner = suite[index-1][0]
+    if any(previous[0] == owner for previous in suite[:index-1]):
+        return True
+    return seconds_left >= 6 * sum(row[0] == owner for row in suite[index-1:])
+
+
 DEV_TURNS = FOLLOWUPS + [(f"cap{i}",q,None) for i,(q,_,_) in enumerate(LIMIT_CASES)]
 
 
@@ -187,7 +196,8 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                 for index,(owner,question,expected) in enumerate(suite,1):
                     if index in skip:
                         continue
-                    if time.monotonic()-started>80:
+                    remaining = started+80-time.monotonic()
+                    if remaining <= 0 or (followups and not group_fits(suite,index,remaining)):
                         break
                     if owner=="reminder" and reminder_turn==0:
                         reminder_day=datetime.now(BJ).date()
@@ -217,6 +227,9 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                     row=dict(id=index,status="done" if end.get("done") else "error",
                              actual=proposal.get("tool"),first_ms=end.get("firstMs"),
                              elapsed_ms=round(1000*elapsed),diagnostics=end.get("proposalDiagnostics") or {})
+                    if followups and (not (proposal or text.strip()) or any(
+                            e.get(k) for e in events for k in ("discard","cancelled","canceled","error"))):
+                        row["diagnostics"].setdefault("failure","invalid_return")
                     row.update(client_first_ms=first,metrics=metrics,chars=len(text),length_check=end.get("lengthCheck"),
                                effort=[e["reasoning"] for e in events if "reasoning" in e])
                     if "cpu_s" in metrics:

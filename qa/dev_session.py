@@ -13,7 +13,7 @@ from qa.passage_checks import PassageChecks
 SCOPE = "synthetic-development"
 
 
-def completed(suite, revision, paths):
+def completed(suite, revision, paths, *, attempts=None):
     groups = defaultdict(list)
     for index,(owner,_,_) in enumerate(suite,1):
         groups[owner].append(index)
@@ -36,6 +36,8 @@ def completed(suite, revision, paths):
             if row["status"] not in ("done","error"):
                 raise ValueError("invalid status")
             rows[key] = row
+        if attempts is not None:
+            attempts.extend(rows.values())
         for ids in groups.values():
             if all(i in rows and rows[i]["status"]=="done" for i in ids):
                 if any(i in selected for i in ids):
@@ -45,19 +47,46 @@ def completed(suite, revision, paths):
     return selected
 
 
-def plan(directory, revision):
+def route_history(suite, attempts, selected):
+    """Count every observation, including partial groups. File names are unordered UUIDs."""
+    routes = [r for r in attempts if r["id"] <= len(suite)]
+    observed = {r["id"] for r in routes}
+    failed = set()
+    errors = mismatches = 0
+    for row in routes:
+        key = row["id"]
+        if row["status"] != "done":
+            errors += 1
+        elif ("actual" not in row or row["actual"] != suite[key-1][2]
+              or row.get("diagnostics", {}).get("failure") or row.get("error")
+              or row.get("entries_changed")):
+            mismatches += 1
+        else:
+            continue
+        failed.add(key)
+    complete = observed.intersection(selected)
+    return dict(planned=len(suite), recorded_attempts=len(routes), distinct_turns=len(observed),
+                repeated_attempts=len(routes)-len(observed), errors=errors, mismatches=mismatches,
+                incomplete_turns=sorted(observed-complete), failed_turns=sorted(failed),
+                complete_without_observed_failure=len(complete-failed),
+                mixed_output=window_metrics.mixed_counts(routes))
+
+
+def plan(directory, revision, *, attempts=None):
     directory = Path(directory)
-    selected = completed(DEV_TURNS,revision,directory.glob("*.jsonl"))
+    selected = completed(DEV_TURNS,revision,directory.glob("*.jsonl"),attempts=attempts)
     matrix = Matrix(directory/"dialogue.json")
     return selected,matrix
 
 
 def summary(directory,revision):
-    selected,matrix = plan(directory,revision)
+    attempts = []
+    selected,matrix = plan(directory,revision,attempts=attempts)
     checks=PassageChecks(directory,revision).summary()
     routes=[row for i,row in selected.items() if i<=len(FOLLOWUPS)]
     return dict(revision=revision, passage_checks=checks,length_controls=length_summary(selected),
                 followup_stats=window_metrics.routing(routes),
+                followup_history=route_history(FOLLOWUPS,attempts,selected),
                 dialogue_stats=window_metrics.dialogue(matrix),
                 complete_groups_only=summarize(route_manifest(FOLLOWUPS),routes),
                 dialogue=matrix.summary(), finished=not checks["missing"] and len(selected)==len(DEV_TURNS) and
