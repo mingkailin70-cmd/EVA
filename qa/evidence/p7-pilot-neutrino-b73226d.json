@@ -1,0 +1,54 @@
+{
+  "model": "neutrino-2",
+  "scored": false,
+  "setup_seconds": 16.895,
+  "resources": {
+    "samples": 21,
+    "cpu_percent": {
+      "n": 21,
+      "mean": 8.769,
+      "max": 14.228
+    },
+    "ram_used_mib": {
+      "n": 22,
+      "mean": 22050.548,
+      "max": 23783.102
+    },
+    "devices": {
+      "0": {
+        "utilization_percent": {
+          "n": 21,
+          "mean": 16.714,
+          "max": 98.0
+        },
+        "used_mib": {
+          "n": 21,
+          "mean": 3270.19,
+          "max": 6970.0
+        },
+        "power_w": {
+          "n": 21,
+          "mean": 18.581,
+          "max": 45.18
+        }
+      }
+    },
+    "elapsed_s": 20.5575
+  },
+  "decode": {
+    "stream_complete": true,
+    "finish_reason": "stop",
+    "first_visible_ms": 366.302,
+    "first_complete_tool_ms": null,
+    "elapsed_ms": 921.251,
+    "cache_state": "unknown",
+    "invalid_fields": [],
+    "prompt_tokens": 49,
+    "completion_tokens": 39,
+    "cache_n": null,
+    "prompt_n": null,
+    "predicted_n": null,
+    "empty": false,
+    "usable": true
+  }
+}
