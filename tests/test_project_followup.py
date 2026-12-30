@@ -37,6 +37,22 @@ class Followup(unittest.TestCase):
             self.assertEqual(result["state"],"invalid" if suffix else "cited")
         self.assertEqual(check("Q4",[1],["行"*600+"Q4"])["state"],"invalid")
 
+    def test_numbers_must_preserve_sign_unit_and_source(self):
+        def check(source, text, expected):
+            review=dict(items=[dict(file="sample",ref="ref",quote=source)])
+            raw=json.dumps(dict(answer=text,sources=[1]))
+            result=answer(self.bound,review,lambda p,q:raw,self.guard)
+            self.assertEqual(result["state"],expected,(source,text))
+            if expected=="invalid":
+                self.assertFalse(result["sources"])
+        for source,text in (("编号 0093","93"),("温度−3℃","3℃"),("静置15分钟","15秒"),
+                            ("负8.2%","8.2%"),("时间09:30","30"),("金额1,200元","200元"),
+                            ("质量3 kg","3 g"),("编号X-304","304"),("材料"*299+"15分钟","15")):
+            check(source,text,"invalid")
+        for source,text in (("ID 0093 was selected","0093"),("编号 0093","编号为0093。"),("质量3 kg","3kg"),
+                            ("温度−3℃","-3℃"),("时间09:30","09:30"),("金额1,200元","1,200元")):
+            check(source,text,"cited")
+
     def test_expired_or_replaced(self):
         infer=Mock(return_value='{"answer":"答复","sources":[1]}')
         for review in (dict(self.review,conflicts=["x"]),dict(items=[dict(ref="changed")])):
