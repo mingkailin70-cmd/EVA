@@ -190,7 +190,7 @@ def snapshot_summary(folder, directory, revision):
         return data
 
 
-def development(resume=None, *, inspect_only=False):
+def development(resume=None, *, inspect_only=False, frozen=False):
     if not inspect_only:
         require(not sp.check_output(["git","status","--porcelain"],cwd=TREE), "commit candidate first")
     revision = resume if resume is not None else sp.check_output(
@@ -199,7 +199,11 @@ def development(resume=None, *, inspect_only=False):
             "need full candidate hash")
     directory = TREE/"qa"/"evidence"/"windows"/revision
     if resume is not None:
-        require(directory.resolve()==directory and any(directory.glob("*.jsonl")),
+        if frozen:
+            require(not directory.exists() and directory.resolve()==directory,
+                    "existing or redirected frozen directory; inspect before resuming")
+        else:
+            require(directory.resolve()==directory and any(directory.glob("*.jsonl")),
                 "no local development checkpoint")
         sp.run(["git","merge-base","--is-ancestor",revision,"HEAD"],cwd=TREE,check=True,timeout=10)
     with candidate(revision) as folder:
@@ -257,13 +261,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--development",action="store_true")
+    modes.add_argument("--frozen-development",metavar="FULL_HASH")
     modes.add_argument("--resume-development",metavar="FULL_HASH")
     modes.add_argument("--inspect-development",metavar="FULL_HASH")
     modes.add_argument("--run", nargs=3, metavar=("SOURCE","SHA256","OUTPUT"))
     args = parser.parse_args()
-    if args.development or args.run or args.resume_development is not None or args.inspect_development is not None:
+    if args.development or args.frozen_development is not None or args.run or args.resume_development is not None or args.inspect_development is not None:
         with exclusive(TREE/"state"/"qa-model-window.lock"):
-            if not args.run:
+            if args.frozen_development is not None:
+                development(args.frozen_development, frozen=True)
+            elif not args.run:
                 inspect = args.inspect_development is not None
                 development(args.inspect_development if inspect else args.resume_development, inspect_only=inspect)
             else:
