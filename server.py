@@ -1341,6 +1341,12 @@ class Handler(BaseHTTPRequestHandler):
                 revised=DRAFTS.revise_scope(session,token,epoch,scope_edit,at=datetime.now(timezone.utc))
             except ValueError:
                 return self.output({"error":"提议已失效，请重新指定查询内容和时间范围。"},409)
+            if isinstance(revised,chat_capabilities.ScopeQuestion):
+                events=[dict(text=revised.guidance+"尚未执行。"),
+                        dict(done=True,toolProposal=None,draftAccepted=True,firstMs=0,
+                             clarificationToken=revised.token,model="本机提议管理")]
+                return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
+                                   kind="application/x-ndjson")
             if revised:
                 events=[dict(text="已更新提议的时间范围，请核对，尚未执行。"),
                         dict(done=True,toolProposal=revised,draftAccepted=True,firstMs=0,model="本机提议管理")]

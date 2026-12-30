@@ -13,6 +13,7 @@ from agent_loop import strict_object
 
 
 SCOPES = ("今天", "明天", "未来7天")
+SCOPE_ALIASES = {"今日":"今天","明日":"明天","未来七天":"未来7天","下星期":"下周"}
 
 
 class ProposalError(ValueError):
@@ -43,7 +44,7 @@ class Capability:
             raise ProposalError("query_type", "请明确查询内容")
         query = query.strip()
         if self.choices:
-            query={"今日":"今天","明日":"明天","未来七天":"未来7天","下星期":"下周"}.get(query,query)
+            query=SCOPE_ALIASES.get(query,query)
         if self.adapter == "reminder":
             try:
                 reminder_preview.fields(query)
@@ -108,8 +109,25 @@ def date_label(day, scope):
     return day.isoformat()
 
 
+def scope_question(tool, kind):
+    options = "、".join(CATALOG[tool].choices)
+    error = ProposalError(kind, "请明确时间范围", f"可选时间范围为{options}。请指定需要的范围。")
+    error.clarify = tool
+    return error
+
+
+@dataclass(frozen=True)
+class ScopeQuestion:
+    token: str
+    guidance: str
+
+
 def checked_proposal(data):
     """拒绝额外参数、授权票据和未注册工具，提议不具有执行权限。"""
+    if (type(data) is dict and set(data) in ({"tool"}, {"tool","query"})
+            and data.get("tool") in DATED and (data.get("query") is None or
+            isinstance(data["query"],str) and not data["query"].strip())):
+        raise scope_question(data["tool"], "missing_scope")
     if type(data) is not dict or set(data) != {"tool", "query"}:
         raise ProposalError("fields", "无法识别提议")
     name, query = data["tool"], data["query"]
@@ -119,8 +137,8 @@ def checked_proposal(data):
     try:
         normalized = capability.normalize(query)
     except ProposalError as exc:
-        if exc.kind == "scope" and name in AGENDA:
-            exc.clarify = name
+        if exc.kind == "scope" and name in DATED:
+            raise scope_question(name, exc.kind) from exc
         raise
     result={"tool": name, "query": normalized, "permission": capability.permission}
     if name==reminder_preview.TOOL:
@@ -149,17 +167,18 @@ def cancels_preview(text):
         _CANCEL.fullmatch(c) or _STOP_ACTION.fullmatch(c) for c in clauses)
 
 
+_DATE_TERMS = frozenset(SCOPE_ALIASES).union(*(CATALOG[name].choices for name in DATED))
 _SCOPE_EDIT = re.compile(
     r"(?:请|帮我)?(?:把)?(?:时间范围|查询范围|范围|时段|日期|时间)?"
     r"(?:改成|调整到|改为|换成|缩小到|缩到|扩大到|只看|只查|仅看|仅查)"
-    r"\s*(今天|今日|明天|明日|未来[7七]天)(?:剩下的时间|剩余时间)?[。！!]?"
+    r"\s*(" + "|".join(map(re.escape,sorted(_DATE_TERMS))) + r")(?:剩下的时间|剩余时间)?[。！!]?"
 )
 
 
 def scope_edit(text):
     """Parse only a standalone scope replacement, never infer a different task."""
     plain = text.strip().rstrip("。！!")
-    if plain in (*SCOPES,"今日","明日","未来七天"):
+    if plain in _DATE_TERMS:
         return plain
     match = _SCOPE_EDIT.fullmatch(text.strip())
     if match:
@@ -227,10 +246,16 @@ class PendingDrafts:
                 del self.items[owner]
                 raise ValueError("expired card")
             tool = draft.get("tool") or draft["clarify"]
-            if tool not in AGENDA:
+            if tool not in DATED:
                 return None
-            revised = checked_proposal(dict(tool=tool,query=scope))
             replacement = secrets.token_urlsafe(24)
+            try:
+                revised = checked_proposal(dict(tool=tool,query=scope))
+            except ProposalError as exc:
+                if exc.kind != "scope":
+                    raise
+                self.items[owner] = (entry[0],replacement,entry[2],tool,None,entry[5])
+                return ScopeQuestion(replacement,exc.guidance)
             revised.update(contract=CATALOG[tool].contract(), draftToken=replacement,
                            dateLabel=date_label(entry[5],revised["query"]))
             self.items[owner] = (entry[0],replacement,entry[2],tool,revised["query"],entry[5])
@@ -395,7 +420,7 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
                 if diagnostics["failure"] == "schema_or_limit":
                     diagnostics["schema_kind"] = (exc.kind if isinstance(exc, ProposalError)
                         else "duplicate_fields" if exc.args == ("duplicate_fields",) else "other")
-            if clarification is not None and getattr(exc,"clarify",None) in AGENDA:
+            if clarification is not None and getattr(exc,"clarify",None) in DATED:
                 clarification["tool"] = exc.clarify
             guidance = exc.guidance if isinstance(exc, ProposalError) else None
             yield "未能核对工具请求，未执行操作。" + (guidance or "请明确查询范围。")

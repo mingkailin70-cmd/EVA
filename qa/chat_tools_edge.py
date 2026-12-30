@@ -290,6 +290,21 @@ def check(root):
             with page.expect_response("**/api/chat/discard"):
                 box.get_by_text("取消",exact=True).click()
             assert "default" not in s.DRAFTS.items
+            propose("plan.week_slots")
+            for text in ("明天","下星期"):
+                page.fill("#query",text)
+                with page.expect_response("**/api/chat") as update:
+                    page.click("#send")
+                last=json.loads(update.value.text().splitlines()[-1])
+                if text=="明天":
+                    assert last["clarificationToken"] and not last["toolProposal"]
+                    expect(box).to_have_count(0)
+                else:
+                    assert last["toolProposal"]["query"]=="下周"
+                    assert last["toolProposal"]["tool"]=="plan.week_slots"
+                    expect(box).to_have_count(1)
+            with page.expect_response("**/api/chat/discard"):
+                box.get_by_text("取消",exact=True).click()
             s.engine.tool="scope_question"
             page.fill("#query","帮我查查待办冲突")
             with page.expect_response("**/api/chat") as ask_scope:

@@ -342,6 +342,33 @@ class ChatCapabilities(unittest.TestCase):
             list(route_stream(["@EVA:"+body],{},clarification=pending))
             self.assertFalse(pending)
 
+    def test_missing_scope_is_a_question_never_a_default(self):
+        from chat_capabilities import DATED, CATALOG, scope_edit, ScopeQuestion, BJ
+        from datetime import datetime
+        import json
+        now=datetime(2027,1,1,10,tzinfo=BJ)
+        for tool in DATED:
+            for missing in ({},{"query":None},{"query":"  "}):
+                proposal,diag,pending={},{},{}
+                body=json.dumps(dict(tool=tool,**missing))
+                list(route_stream(["@EVA:"+body],proposal,diagnostics=diag,clarification=pending))
+                self.assertFalse(proposal)
+                self.assertEqual(diag["schema_kind"],"missing_scope")
+                self.assertEqual(pending,{"tool":tool})
+            clock=[0]
+            cards=PendingDrafts(lambda:clock[0])
+            old=cards.issue("me",dict(tool=tool,query=CATALOG[tool].choices[0]),1,10,day=now.date())
+            clock[0]=8
+            wrong="今天" if tool=="plan.week_slots" else "下周"
+            question=cards.revise_scope("me",old,1,wrong,at=now)
+            self.assertIsInstance(question,ScopeQuestion)
+            self.assertIsNone(cards.consume("me",old,1,at=now))
+            scope=CATALOG[tool].choices[0]
+            card=cards.revise_scope("me",question.token,1,scope_edit(scope),at=now)
+            self.assertEqual((card["query"],card["tool"]),(scope,tool))
+            clock[0]=10
+            self.assertIsNone(cards.consume("me",card["draftToken"],1,at=now))
+
     def test_claim_after_prose(self):
         from chat_capabilities import guarded_answer, correction, NO_ACTION
         for text in ("稍等。已删除文件。","让我核对一下；邮件已经发送。","您的文件已经删除"):

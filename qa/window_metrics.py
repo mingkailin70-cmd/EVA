@@ -30,7 +30,7 @@ def performance(rows):
 
 
 def schema_counts(rows):
-    kinds = ("query_type","query_length","scope","reminder_fields","public_url","fields",
+    kinds = ("query_type","query_length","scope","missing_scope","reminder_fields","public_url","fields",
              "unknown_tool","unframed","frame_length","duplicate_fields","other","unknown")
     counts = dict.fromkeys(kinds,0)
     for row in rows:
