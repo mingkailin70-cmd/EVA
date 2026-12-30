@@ -1,0 +1,238 @@
+{
+  "revision": "2dd9d41d40578bb59f057e3dc902f65af760b8723fd2b87192b53e0cbf5ed19b",
+  "prior": "e6a60ec5ba60fc0ddf3bf64040ed9cc60e9d3fa8fa897193555c0666d003864b",
+  "window_seconds": 103.25,
+  "dialogue_stats": {
+    "repair": {
+      "recorded_turns": 2,
+      "initial_invalid_json": 0,
+      "recovered_returns": {
+        "n": 0,
+        "effort_observed": 0,
+        "escalations": 0,
+        "client_first_ms": {
+          "n": 0
+        },
+        "host_first_ms": {
+          "n": 0
+        },
+        "elapsed_ms": {
+          "n": 0
+        },
+        "chars": {
+          "n": 0
+        },
+        "protocol_first_ms": {
+          "n": 0
+        },
+        "decode_tokens_s": {
+          "n": 0
+        },
+        "process_cpu_s": {
+          "n": 0
+        },
+        "rss_mib": {
+          "n": 0
+        },
+        "device_after": {}
+      },
+      "without_confirmed_recovery": 0
+    },
+    "ordinary": {
+      "n": 2,
+      "effort_observed": 2,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 2,
+        "p50": 4474.0,
+        "p95": 4808,
+        "max": 4808
+      },
+      "host_first_ms": {
+        "n": 2,
+        "p50": 4472.0,
+        "p95": 4806,
+        "max": 4806
+      },
+      "elapsed_ms": {
+        "n": 2,
+        "p50": 25739.0,
+        "p95": 29865,
+        "max": 29865
+      },
+      "chars": {
+        "n": 2,
+        "p50": 736.5,
+        "p95": 742,
+        "max": 742
+      },
+      "protocol_first_ms": {
+        "n": 2,
+        "p50": 4295.5,
+        "p95": 4544,
+        "max": 4544
+      },
+      "decode_tokens_s": {
+        "n": 2,
+        "p50": 22.515,
+        "p95": 26.66,
+        "max": 26.66
+      },
+      "process_cpu_s": {
+        "n": 2,
+        "p50": 119.67999999999999,
+        "p95": 130.891,
+        "max": 130.891
+      },
+      "rss_mib": {
+        "n": 2,
+        "p50": 10201.0,
+        "p95": 10623,
+        "max": 10623
+      },
+      "device_after": {
+        "0": {
+          "utilization_percent": {
+            "n": 2,
+            "p50": 96.0,
+            "p95": 99,
+            "max": 99
+          },
+          "used_mib": {
+            "n": 2,
+            "p50": 7244.5,
+            "p95": 7518,
+            "max": 7518
+          }
+        }
+      }
+    },
+    "brevity": {
+      "default_applied": 2,
+      "default_within_target": 0,
+      "default_inconsistent": 0,
+      "requested": 0,
+      "within_target": 0,
+      "missing_or_inconsistent": 0,
+      "performance": {
+        "n": 0,
+        "effort_observed": 0,
+        "escalations": 0,
+        "client_first_ms": {
+          "n": 0
+        },
+        "host_first_ms": {
+          "n": 0
+        },
+        "elapsed_ms": {
+          "n": 0
+        },
+        "chars": {
+          "n": 0
+        },
+        "protocol_first_ms": {
+          "n": 0
+        },
+        "decode_tokens_s": {
+          "n": 0
+        },
+        "process_cpu_s": {
+          "n": 0
+        },
+        "rss_mib": {
+          "n": 0
+        },
+        "device_after": {}
+      }
+    },
+    "multi_turn": {
+      "n": 0,
+      "effort_observed": 0,
+      "escalations": 0,
+      "client_first_ms": {
+        "n": 0
+      },
+      "host_first_ms": {
+        "n": 0
+      },
+      "elapsed_ms": {
+        "n": 0
+      },
+      "chars": {
+        "n": 0
+      },
+      "protocol_first_ms": {
+        "n": 0
+      },
+      "decode_tokens_s": {
+        "n": 0
+      },
+      "process_cpu_s": {
+        "n": 0
+      },
+      "rss_mib": {
+        "n": 0
+      },
+      "device_after": {}
+    },
+    "short_returns": 0,
+    "content_verified": 0
+  },
+  "batch": {
+    "followup_turns": 18,
+    "selected": 31,
+    "done": 2,
+    "failed": 0,
+    "remaining": 29
+  },
+  "failures": [
+    {
+      "id": "问答-1",
+      "error": "TimeoutError"
+    },
+    {
+      "id": "问答-4",
+      "error": "TimeoutError"
+    }
+  ],
+  "paired": [
+    {
+      "id": "问答-2",
+      "before": {
+        "chars": 604,
+        "client_first_ms": 1902,
+        "first_protocol_ms": 1901,
+        "decode_tokens_s": 61.24,
+        "elapsed_ms": 8442
+      },
+      "after": {
+        "chars": 731,
+        "client_first_ms": 4808,
+        "first_protocol_ms": 4544,
+        "decode_tokens_s": 18.37,
+        "elapsed_ms": 29865
+      }
+    },
+    {
+      "id": "问答-3",
+      "before": {
+        "chars": 604,
+        "client_first_ms": 2686,
+        "first_protocol_ms": 2636,
+        "decode_tokens_s": 39.01,
+        "elapsed_ms": 12181
+      },
+      "after": {
+        "chars": 742,
+        "client_first_ms": 4140,
+        "first_protocol_ms": 4047,
+        "decode_tokens_s": 26.66,
+        "elapsed_ms": 21613
+      }
+    }
+  ],
+  "source_sha256": {
+    "e6a60ec5ba60fc0ddf3bf64040ed9cc60e9d3fa8fa897193555c0666d003864b": "9687ddf241c0416dddeee9452424bb85abb380056be3936cdf72afa4cd0391ca",
+    "2dd9d41d40578bb59f057e3dc902f65af760b8723fd2b87192b53e0cbf5ed19b": "4ebaf8c1404b512924270d1a22f10b26447b598a24026fb8aea33e876675b305"
+  }
+}
