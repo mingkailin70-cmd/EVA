@@ -50,6 +50,49 @@ class SelectedWriteTests(unittest.TestCase):
         self.assertNotIn('synthetic private',str(self.status()))
         with self.assertRaises(PermissionError):self.picker.commit(self.task,offer)
         with self.assertRaises(PermissionError):offer.commit()
+    def test_uncertain_write_readback_only_local_once(self):
+        offer=self.offer()
+        with patch.object(native.DesktopPort, "confirm", side_effect=TimeoutError) as submit:
+            with self.assertRaises(TimeoutError):
+                self.picker.commit(self.task,offer)
+            self.assertTrue(self.picker.is_readback(self.task))
+            self.assertIsNone(self.status()["writes"])
+            self.value="synthetic private new"
+            with self.assertRaises(ValueError):
+                self.registry.request("alice",{"action":"readback","id":self.task})
+            with self.assertRaises(PermissionError):
+                self.picker.confirm(self.task,self.pin,self.identity,"control-id",None)
+            result=self.picker.confirm(self.task,self.pin,self.identity,"control-id",None,readback=True)
+            self.assertEqual(result,{"match":"expected"})
+            self.assertIsNone(self.status()["writes"])
+            self.assertEqual(self.status()["state"],"write_uncertain")
+            with self.assertRaises(PermissionError):
+                self.picker.confirm(self.task,self.pin,self.identity,"control-id",None,readback=True)
+            submit.assert_called_once()
+        self.assertEqual(self.writes,0)
+
+    def test_uncertain_readback_wrong_target_and_revocation(self):
+        offer=self.offer()
+        with patch.object(native.DesktopPort,"confirm",side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                self.picker.commit(self.task,offer)
+        self.root="different-root"
+        with self.assertRaises(PermissionError):
+            self.picker.confirm(self.task,self.pin,self.identity,"control-id",None,readback=True)
+        self.assertFalse(self.picker.is_readback(self.task))
+        self.assertIsNone(self.status()["writes"])
+        self.registry.request("alice",{"action":"cancel","id":self.task})
+        self.root="root-id"
+        offer=self.offer()
+        with patch.object(native.DesktopPort,"confirm",side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                self.picker.commit(self.task,offer)
+        self.assertTrue(self.picker.cancel_pending(self.task))
+        self.assertFalse(self.picker.is_readback(self.task))
+        with self.assertRaises(PermissionError):
+            self.picker.confirm(self.task,self.pin,self.identity,"control-id",None,readback=True)
+        self.assertEqual(self.writes,0)
+
     def test_empty_draft_requires_separate_confirmation(self):
         self.value=""
         task=self.registry.request("alice",{"action":"confirm"})["id"]
@@ -141,6 +184,7 @@ def hidden(root):
   try:
    fields=list(root.children.values());fields[2].selection_set(0);fields[3].insert(0,new);fields[4].invoke()
    buttons={w.cget('text'):w for w in fields if w.winfo_class()=='TButton'}
+   assert not buttons['明确确认核对未知写入（仅匹配状态）'].winfo_manager()
    buttons['明确确认并切回目标'].invoke()
    root.after(100,step3)
   except BaseException as e:errors.append(str(e));done.set()

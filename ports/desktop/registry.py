@@ -32,7 +32,8 @@ class PreviewRegistry:
                 result = job.browser_confirm(binding)
                 # 仅登记回调。不能由网页选择前台应用或读取控件。
                 self.picker.offer(task, lambda *args: self._selected(job, *args),
-                                  cancel=lambda: self._remove(job, local=True))
+                                  cancel=lambda: self._remove(job, local=True),
+                                  recover=lambda: self._recover(job))
                 timer = threading.Timer(60, self._remove, args=(job,))
                 timer.daemon = True
                 job.timer = timer
@@ -123,3 +124,25 @@ class PreviewRegistry:
         finally:
             if selection is not None:
                 selection.close()
+
+    def _recover(self, job):
+        # 只有本机提交结果未知才可重新选择；仍受原任务凭据和时限约束。
+        with job.lock:
+            job._check(job.binding)
+            check = job._readback
+            if job.state != "write_uncertain" or check is None:
+                return None
+            check.guard()
+            return (lambda *args: self._readback(job, *args), min(job.end, check.until))
+
+    def _readback(self, job, hwnd, pin, control, proposal, identity):
+        if proposal is not None:
+            raise PermissionError("readback_only")
+        selection = SelectedDesktop(*job.binding, self._current, hwnd, pin)
+        try:
+            if selection.identity != identity:
+                raise PermissionError("foreground_identity_changed")
+            selection.select(control, None, owned_draft=True)
+            return job.native_readback(job.binding, selection, local_confirmed=True)
+        finally:
+            selection.close()

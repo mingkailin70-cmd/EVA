@@ -39,13 +39,17 @@ class NativePicker:
         self.writes = {}
         self.reads = {}
         self.inflight = {}
+        self.recovery = {}
+        self.recovering = set()
         self.closed = False
 
-    def offer(self, task, callback, cancel=None):
+    def offer(self, task, callback, cancel=None, recover=None):
         with self.lock:
             if self.closed or task in self.jobs or task in self.inflight or task in self.writes or task in self.reads or not callable(callback) or (cancel is not None and not callable(cancel)):
                 raise PermissionError("picker_unavailable")
             self.jobs[task] = (callback, time.monotonic() + 60, cancel)
+            if recover is not None:
+                self.recovery[task] = recover
 
     def discard(self, task):
         with self.lock:
@@ -53,6 +57,8 @@ class NativePicker:
             self.writes.pop(task, None)
             self.reads.pop(task, None)
             self.inflight.pop(task, None)
+            self.recovery.pop(task, None)
+            self.recovering.discard(task)
 
     def cancel_pending(self, task):
         # Local rejection removes the offer first; host callback revokes the same ticket.
@@ -61,6 +67,8 @@ class NativePicker:
             write = self.writes.pop(task, None)
             read = self.reads.pop(task, None)
             active = self.inflight.pop(task, None)
+            self.recovery.pop(task, None)
+            self.recovering.discard(task)
         if entry is None and write is None and read is None and active is None:
             return False
         cancel = entry[2] if entry is not None else (write[1] if write is not None else read[1] if read is not None else active[1])
@@ -71,6 +79,10 @@ class NativePicker:
     def pending(self):
         with self.lock:
             return tuple(t for t, (_, end, _) in self.jobs.items() if time.monotonic() < end)
+
+    def is_readback(self, task):
+        with self.lock:
+            return task in self.recovering and task in self.pending()
 
     def _active(self, task):
         if task not in self.pending():
@@ -103,7 +115,7 @@ class NativePicker:
         finally:
             port.close()
 
-    def confirm(self, task, pin, identity, control, proposal):
+    def confirm(self, task, pin, identity, control, proposal, *, readback=False):
         # 必须回到同一窗口（PID、创建时间、程序指纹均匹配），且不可重复。
         self._active(task)
         if native.window_identity(identity["hwnd"]) != identity:
@@ -113,6 +125,9 @@ class NativePicker:
             raise ValueError("invalid_owned_draft")
         with self.lock:
             self._active(task)
+            if (task in self.recovering) != (readback is True) or (readback is True and proposal is not None):
+                raise PermissionError("explicit_readback_required")
+            self.recovering.discard(task)
             callback, _, cancel = self.jobs.pop(task)
             # 回调运行期间仍保留撤权入口；不允许已取消预览产生新的写入令牌。
             token = (object(), cancel)
@@ -123,6 +138,10 @@ class NativePicker:
                 with self.lock:
                     if self.closed or self.inflight.get(task) is not token:
                         raise PermissionError("picker_cancelled")
+                    if readback is True:
+                        if type(result) is not dict or result.get("state") != "current_value_verified" or result.get("match") not in ("original","expected","different") or result.get("writes") != 0 or result.get("originalWriteCount") is not None:
+                            raise PermissionError("readback_unavailable")
+                        return {"match":result["match"]}
                     if type(result) is LocalReadObservation:
                         result.valid()
                         # Keep only the bounded revoke callback; the content remains local UI.
@@ -144,6 +163,8 @@ class NativePicker:
             with self.lock:
                 if self.inflight.get(task) is token:
                     del self.inflight[task]
+                if task not in self.writes:
+                    self.recovery.pop(task, None)
 
     def has_write(self, task, offer):
         with self.lock:
@@ -161,10 +182,25 @@ class NativePicker:
         try:
             offer.valid()
             return offer.commit()
+        except Exception:
+            # Only the registry can establish an uncertain submitted write.
+            with self.lock:
+                recover = self.recovery.pop(task, None)
+                if not self.closed and self.inflight.get(task) is token and recover is not None:
+                    try:
+                        retry = recover()
+                    except PermissionError:
+                        retry = None
+                    if retry is not None:
+                        callback, end = retry
+                        self.jobs[task] = (callback, end, entry[1])
+                        self.recovering.add(task)
+            raise
         finally:
             with self.lock:
                 if self.inflight.get(task) is token:
                     del self.inflight[task]
+                self.recovery.pop(task, None)
 
     def shutdown(self):
         with self.lock:
@@ -177,6 +213,8 @@ class NativePicker:
             self.reads.clear()
             active = tuple(self.inflight.values())
             self.inflight.clear()
+            self.recovery.clear()
+            self.recovering.clear()
         for _, cancel in (*writes, *reads, *active):
             if cancel is not None:
                 cancel()
@@ -327,18 +365,21 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
 
             run_operation(chosen, lambda:picker.capture(chosen, pin), finish)
 
-        def preview(read_only=False):
+        def preview(read_only=False, readback=False):
             nonlocal pending
             if operation is not None:
                 return
             chosen = controls.curselection()
             if not owned.get() or len(chosen) != 1 or state.get("task") != task.get():
                 return fail()
+            if picker.is_readback(task.get()) != readback:
+                message.set("\u8bf7\u4f7f\u7528\u5bf9\u5e94\u7684\u672c\u673a\u6838\u5bf9\u786e\u8ba4\u6309\u94ae\u3002")
+                return
             snap = dict(state)
             control = snap["items"][chosen[0]]["id"]
-            proposal = None if read_only else draft.get()
+            proposal = None if read_only or readback else draft.get()
             reset()
-            action = "仅本机读取" if read_only else "仅预览新旧文字"
+            action = "仅核对当前值（不重写）" if readback else "仅本机读取" if read_only else "仅预览新旧文字"
             message.set(f"请在 5 秒内切回同一草稿，{action}，不写入。")
             def done():
                 nonlocal pending
@@ -348,7 +389,10 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                         offer=future.result()
                     except Exception:
                         return fail()
-                    if type(offer) is LocalReadObservation:
+                    if readback:
+                        label={"original":"原值","expected":"预期值","different":"其他值"}[offer["match"]]
+                        message.set(f"当前值匹配：{label}。原写入结果仍未知；未重写。")
+                    elif type(offer) is LocalReadObservation:
                         try:offer.valid()
                         except PermissionError:return fail()
                         read_state.update(task=snap["task"],offer=offer)
@@ -364,7 +408,7 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                         message.set("请自行回到本机授权窗，核对完整旧值和新值；未写入。")
                     else:
                         message.set("预览完成，请回浏览器查看状态（没有写入）。")
-                run_operation(snap["task"], lambda:picker.confirm(snap["task"], snap["pin"], snap["identity"], control, proposal), finish)
+                run_operation(snap["task"], lambda:picker.confirm(snap["task"], snap["pin"], snap["identity"], control, proposal, readback=readback), finish)
             pending = root.after(5000, done)
 
         if file_picker is not None:
@@ -436,17 +480,29 @@ def start_picker(*,file_picker=None,url_picker=None,allow_write=False):
                             reset()
                             message.set("已写入一次并读回核对。" if result.get("writes")==1 else "结果未知，请核对目标；不自动重试。")
                         except Exception:
-                            reset()
-                            message.set("未取得写回确认，请核对目标；不自动重试。")
+                            if picker.is_readback(snap["task"]):
+                                write_state.clear()  # 清除新旧值，但保留一次核对授权入口。
+                                reset()
+                                message.set("原写入结果未知。不自动重试。请重新选同一程序、窗口和控件，再明确确认核对。")
+                            else:
+                                reset()
+                                message.set("未取得写回确认，请自行核对目标；不自动重试。")
                     run_operation(snap["task"], lambda:picker.commit(snap["task"],snap["offer"]), finish)
                 pending=root.after(5000,done)
             write_button=ttk.Button(write_frame,text="确认把上方新值写入所选控件（一次）",command=commit)
             write_button.pack(pady=3)
+            readback_button=ttk.Button(root,text="明确确认核对未知写入（仅匹配状态）",command=lambda:preview(True,True))
         def refresh():
             if picker.closed:
                 close()
                 return
             tasks.configure(values=picker.pending())
+            if allow_write:
+                if picker.is_readback(task.get()):
+                    if not readback_button.winfo_manager():
+                        readback_button.pack(pady=3)
+                else:
+                    readback_button.pack_forget()
             if file_picker is not None:
                 file_tasks.configure(values=file_picker.pending())
             if url_picker is not None:
