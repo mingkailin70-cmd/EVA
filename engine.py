@@ -123,6 +123,10 @@ class Engine:
         try:
             self.proc.stdin.write((prefix + ",".join(map(str, ids)) + "\n").encode())
             self.proc.stdin.flush()
+            # Optional benchmark hook receives only the encoded size.
+            submitted = getattr(self, "on_prompt_submitted", None)
+            if submitted is not None:
+                submitted(len(ids))
             visible = effort == "off"
             pending = []
             count = 0

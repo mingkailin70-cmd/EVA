@@ -14,14 +14,17 @@ def displayed_text(events):
     return "".join(parts)
 
 
-def read_events(response, start, clock=time.monotonic, *, deadline=None):
+def read_events(response, start, clock=time.monotonic, *, deadline=None, metrics=None):
     events, first = [], None
     for line in response:
         if deadline is not None and clock() >= deadline:
             raise TimeoutError("window deadline")
         event = json.loads(line)
         if first is None and event.get("text"):
-            first = round(1000*(clock()-start))
+            received = clock()
+            first = round(1000*(received-start))
+            if metrics is not None and "_received" in metrics:
+                metrics["_received"] = received
         events.append(event)
     return events, first
 
@@ -31,6 +34,25 @@ class Decode:
         self.start = start
         self.turns = []
         self.pending = None
+
+        self.submissions = []
+
+    def stages(self, received):
+        # Never pair an interrupted or empty pass with a later generation.
+        if not self.turns or self.pending or len(self.turns) != len(self.submissions):
+            return {}
+        previous = self.start
+        stages = []
+        for (count,at),(first,last,_) in zip(self.submissions,self.turns):
+            if not previous <= at <= first <= last:
+                return {}
+            stages.append(dict(input_tokens=count,submitted_ms=round(1000*(at-self.start)),
+                               engine_first_ms=round(1000*(first-at))))
+            previous = last
+        result = dict(generation_stages=stages)
+        if received is not None and received >= self.turns[0][0]:
+            result["protocol_to_text_ms"] = round(1000*(received-self.turns[0][0]))
+        return result
 
     def observe(self, line, now):
         if line.startswith(b"T "):
@@ -69,13 +91,16 @@ def measure(engine, stats, gpu=gpu_sample, clock=time.monotonic):
     previous = vars(engine).get("line")
     before = stats(engine.proc)
     trace = Decode(clock())
-    result = {}
+    result = dict(_received=None)
 
     def line():
         packet = raw()
         trace.observe(packet, clock())
         return packet
 
+    previous_hook = vars(engine).get("on_prompt_submitted")
+    had_hook = "on_prompt_submitted" in vars(engine)
+    engine.on_prompt_submitted = lambda count: trace.submissions.append((count,clock()))
     engine.line = line
     try:
         yield result
@@ -84,7 +109,12 @@ def measure(engine, stats, gpu=gpu_sample, clock=time.monotonic):
             del engine.line
         else:
             engine.line = previous
+        if had_hook:
+            engine.on_prompt_submitted = previous_hook
+        else:
+            del engine.on_prompt_submitted
         result.update(trace.summary())
+        result.update(trace.stages(result.pop("_received",None)))
         after = stats(engine.proc)
         if before and after:
             result.update(cpu_s=round(after["cpu_s"]-before["cpu_s"],3),

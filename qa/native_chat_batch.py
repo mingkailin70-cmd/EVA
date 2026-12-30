@@ -211,7 +211,7 @@ def batch(tmp, receipts=False, followups=False, matrix=None, *, isolated=None, s
                         with measure(s.engine,process_stats) as metrics:
                             t=time.monotonic()
                             with client.open(req,timeout=35) as r:
-                                events, first = read_events(r,t)
+                                events, first = read_events(r,t,metrics=metrics)
                             elapsed=time.monotonic()-t
                         if not events:
                             raise ValueError("missing events")

@@ -9,12 +9,17 @@ def performance(rows):
         return latency(v for v in values if v is not None)
     def field(records,key):
         return dist(r.get(key) for r in records)
+    stages = [m["generation_stages"][0] for m in metrics if m.get("generation_stages")]
     known=[r for r in rows if r.get("effort")]
     gpu=[g for m in metrics for g in m.get("gpu_after") or []]
     return dict(n=len(rows),effort_observed=len(known),
                 escalations=sum(r["effort"]==["off","high"] for r in known),
                 client_first_ms=field(rows,"client_first_ms"),host_first_ms=field(rows,"first_ms"),
                 elapsed_ms=field(rows,"elapsed_ms"),chars=field(rows,"chars"),
+                first_input_tokens=field(stages,"input_tokens"),
+                first_submit_ms=field(stages,"submitted_ms"),
+                engine_first_ms=field(stages,"engine_first_ms"),
+                protocol_to_text_ms=field(metrics,"protocol_to_text_ms"),
                 protocol_first_ms=field(metrics,"first_protocol_ms"),
                 decode_tokens_s=field(metrics,"decode_tokens_s"),
                 process_cpu_s=field(metrics,"cpu_s"),rss_mib=field(metrics,"rss_mib"),

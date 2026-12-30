@@ -97,7 +97,7 @@ class Matrix:
                     with (measure() if measure else nullcontext({})) as metrics:
                         start = time.monotonic()
                         with client.open(req, timeout=max(.1,min(35,deadline-start))) as response:
-                            events, first = read_events(response,start,deadline=deadline)
+                            events, first = read_events(response,start,deadline=deadline,metrics=metrics if measure else None)
                         elapsed = round((time.monotonic()-start)*1000)
                     end = events[-1] if events else {}
                     answer = displayed_text(events)

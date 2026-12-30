@@ -14,6 +14,52 @@ class DecodeMetrics(unittest.TestCase):
         self.assertEqual(result["protocol_tokens"],4)
         self.assertEqual(result["decode_tokens_s"],4)
 
+    def test_engine_stages_and_client_delivery(self):
+        from qa.window_metrics import performance
+        class Fake:
+            proc = None
+            def line(self):
+                return next(packets)
+        engine = Fake()
+        packets = iter([b"T 234",b"DONE",b"T 345",b"DONE"])
+        ticks = iter([0,.1,.6,.7,1,1.4,1.5])
+        with measure(engine,lambda p:{},gpu=lambda:None,clock=ticks.__next__) as result:
+            for size in (180,250):
+                engine.on_prompt_submitted(size)
+                engine.line()
+                engine.line()
+            read_events([b'{"text":"private"}'],0,lambda:1.6,metrics=result)
+        self.assertNotIn("on_prompt_submitted",vars(engine))
+        self.assertNotIn("_received",result)
+        self.assertNotIn("private",str(result))
+        self.assertEqual(result["generation_stages"][1]["engine_first_ms"],400)
+        stats=performance([dict(metrics=result),{}])
+        self.assertEqual(stats["first_input_tokens"]["p50"],180)
+        self.assertEqual(stats["first_submit_ms"]["p50"],100)
+        self.assertEqual(stats["engine_first_ms"]["p50"],500)
+        self.assertEqual(stats["protocol_to_text_ms"]["p50"],1000)
+        self.assertEqual(stats["engine_first_ms"]["n"],1)
+
+    def test_real_encoder_submission_boundary(self):
+        from engine import Engine
+        from types import SimpleNamespace
+        engine=Engine()
+        engine.proc=SimpleNamespace(stdin=io.BytesIO(),stdout=io.BytesIO(b"T 123\nDONE\n"),kill=self.fail)
+        engine.tok=SimpleNamespace(encode=lambda _:SimpleNamespace(ids=[4,5,6]),decode=lambda _:"answer")
+        ticks=iter([0,.2,.7,.8])
+        with measure(engine,lambda p:{},gpu=lambda:None,clock=ticks.__next__) as result:
+            self.assertEqual(list(engine.stream("off","system",[],"private")),["answer"])
+        self.assertEqual(engine.proc.stdin.getvalue(),b"GEN 3072 4,5,6\n")
+        self.assertEqual(result["generation_stages"],[dict(input_tokens=3,submitted_ms=200,engine_first_ms=500)])
+        self.assertNotIn("protocol_to_text_ms",result)
+
+    def test_unmatched_pass_has_no_stage_credit(self):
+        trace=Decode(0)
+        trace.submissions.extend([(80,.1),(100,.2)])
+        trace.observe(b"T 4",.5)
+        trace.observe(b"DONE",.6)
+        self.assertEqual(trace.stages(.7),{})
+
     def test_first_visible_and_restore(self):
         events,first=read_events(io.BytesIO(b'{"ahead":0}\n{"text":"abc"}\n{"done":true}\n'),1,lambda:1.3)
         self.assertEqual(first,300)
