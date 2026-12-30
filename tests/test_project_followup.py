@@ -18,6 +18,25 @@ class Followup(unittest.TestCase):
         self.assertEqual(result["sources"][0]["file"],"secret.txt")
         self.assertEqual(self.guard.call_count,2)
 
+    def test_identifiers_must_match_visible_cited_evidence(self):
+        def check(text, numbers, quotes):
+            items=[dict(file="a.txt",ref=str(i),quote=q) for i,q in enumerate(quotes)]
+            binding=bind(dict(question="请核对记录",refs=[r["ref"] for r in items]))
+            raw=json.dumps(dict(answer=text,sources=numbers))
+            return answer(binding,dict(items=items),lambda p,q:raw,self.guard)
+        quotes=["样本编号 AX-098B。","记录编号 qa_27.5。"]
+        for text,numbers in (("编号AX-098B",[2]),("AX-098",[1]),("ax-098B",[1]),
+                             ("qa_27.5 和 AX-098B",[1]),("AX-098B/qa_27.5",[1,2])):
+            result=check(text,numbers,quotes)
+            self.assertEqual(result["state"],"invalid")
+            self.assertFalse(result["sources"])
+            self.assertNotIn(text,result["text"])
+        self.assertEqual(check("AX-098B、qa_27.5",[1,2],quotes)["state"],"cited")
+        for suffix in ("C","-7",""):
+            result=check("Q4",[1],["行"*598+"Q4"+suffix])
+            self.assertEqual(result["state"],"invalid" if suffix else "cited")
+        self.assertEqual(check("Q4",[1],["行"*600+"Q4"])["state"],"invalid")
+
     def test_expired_or_replaced(self):
         infer=Mock(return_value='{"answer":"答复","sources":[1]}')
         for review in (dict(self.review,conflicts=["x"]),dict(items=[dict(ref="changed")])):
