@@ -237,6 +237,7 @@ class AgentLoop:
         retry = True
         tool_errors=[]
         selected=set()
+        correcting_review=False
         repeat_feedback=None
         missing_feedback=None
         experience_hint,experience_display=None,None
@@ -308,15 +309,27 @@ class AgentLoop:
                         frame["reviewConstraints"]["need"].append("tasks.list")
                         frame["reviewConstraints"]["oneOf"]=["tasks.list"]
                     needed=frame["reviewConstraints"]["need"]
+                    choices=frame["reviewConstraints"]["oneOf"]
+                    missing=[k for k in needed if k not in observations]
+                    need_agenda=not any(k in observations for k in choices)
+                    if correcting_review and not review_ready():
+                        allowed=set(missing)
+                        if need_agenda:
+                            allowed.update(choices)
+                        if pp.SUMMARY not in observations:
+                            allowed.discard(pp.PREVIEW)
+                        frame["tools"]={k:v for k,v in frame["tools"].items() if k in allowed}
                     frame["reviewProgress"]={
                         "completed":list(observations),
                         "failed":[e["tool"] for e in tool_errors],
                         "remaining":list(frame["tools"]),
-                        "missingRequired":[k for k in needed if k not in observations],
-                        "missingOneOf":not any(k in observations for k in AGENDA_READ),
+                        "missingRequired":missing.copy(),
+                        "missingOneOf":need_agenda,
                         "canFinish":review_ready(),
                         "finishResponse":{"finish":True} if review_ready() else None,
                     }
+                    if correcting_review and not review_ready():
+                        frame["reviewProgress"]["correction"]={"code":"missing_evidence"}
                     if repeat_feedback is not None:
                         frame["reviewProgress"]["correction"]=repeat_feedback.copy()
                 if missing_feedback:
@@ -336,7 +349,16 @@ class AgentLoop:
                     raise Rejected("invalid_planner_output") from None
                 if call is None:
                     if review:
-                        if not review_ready():raise Rejected("review_evidence_missing")
+                        if not review_ready():
+                            # One recovery within the original budget. A mandatory
+                            # agenda read can also satisfy the one-of requirement.
+                            extra=need_agenda and not set(choices).intersection(missing)
+                            if (correcting_review or len(missing)+int(extra)>steps-step_index-1
+                                    or any(k not in catalog for k in missing)
+                                    or (extra and not any(k in catalog for k in choices))):
+                                raise Rejected("review_evidence_missing")
+                            correcting_review=True
+                            continue
                         result=review_result();break
                     if required and not all(name in observations for name in required):
                         missing=[k for k in required if k not in observations]
@@ -364,6 +386,8 @@ class AgentLoop:
                         repeat_feedback={"code":"already_completed","tool":name,"executedAgain":False,
                                          "expected":{"finish":True}}
                         continue
+                    if correcting_review and (review_ready() or name not in allowed):
+                        raise Rejected("tool_not_allowed")
                     selected.add(name)
                     with guard():active()
                     if personal and name=="memory.recall":

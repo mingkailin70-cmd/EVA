@@ -37,6 +37,14 @@ def direct(text):
  matches=literal_preference(first,**SOURCE)
  return (matches[0],None) if matches else (None,None)
 
+def conflicting_slots(text):
+ # Check the whole source, even if the extractor only returned the first value.
+ values={}
+ for clause in re.split(r"[。！？；;!?，,\n]+",text):
+  slot=profile_local.slot_of(clause)
+  if slot:values.setdefault(slot,set()).add(clause.strip())
+ return {slot for slot,variants in values.items() if len(variants)>1}
+
 def target(db,text):
  slot=profile_local.slot_of(text)
  if not slot:return None
@@ -99,13 +107,18 @@ class Suggestions:
   if not any(p.eligible_for_profile for p in proposals):
    exact,_=direct(source[1])
    if exact:proposals=[exact]+proposals[:4];method="verbatim"
+  conflicts=conflicting_slots(source[1])
+  proposals=[p for p in proposals if not p.eligible_for_profile or profile_local.slot_of(p.text) not in conflicts]
   items=self._publish(session,source,epoch,generation,proposals)
   if items is None:return {"error":"提议过程中授权、消息或记忆发生变化，请重新核对。"},409
+  if conflicts:
+   return {"items":items,"text":"同一项资料有多种说法，请单独重述当前值。其他建议仍需确认，尚未保存。",
+           "diagnostic":"conflicting_values","source":method if items else "none"},200
   return {"items":items,"text":"仅以下建议，尚未保存。" if items else "没有可确认的建议，未保存。",
           "diagnostic":reason,"source":method},200
  def automatic(self,session,text):
-  p,_=direct(text)
-  if not p:return None
+  p,slot=direct(text)
+  if not p or slot in conflicting_slots(text):return None
   with self.lock:generation=self.generation.get(session,0)
   source,epoch=self._read(session)
   if not source or source[1]!=text or not epoch[1]:return None

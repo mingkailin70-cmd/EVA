@@ -25,7 +25,12 @@ def _progress(db, now):
     import goal_watch
     valid=set(); unresolved=0
     notes=goal_watch.ordered_step_notes(db)
-    for gid,total in db.execute("SELECT id,total FROM goals WHERE stopped=0"):
+    # Personal summaries have no project grant. Exclude linked goals before
+    # validation so neither their titles nor unresolved counts appear here.
+    query = "SELECT id,total FROM goals WHERE stopped=0"
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_projects'").fetchone():
+        query += " AND NOT EXISTS (SELECT 1 FROM goal_projects p WHERE p.goal_id=goals.id)"
+    for gid,total in db.execute(query):
         state,data=goal_watch.snapshot(db,gid,now) if type(total) is int else ("source_changed",None)
         if data is None or state not in ("active","completed"):unresolved+=1
         else:valid.add(gid)

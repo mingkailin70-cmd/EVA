@@ -108,10 +108,16 @@ def _record_move(db, session, token, task_id, now):
         receipt BLOB PRIMARY KEY, task_id INTEGER NOT NULL,
         snapshot BLOB NOT NULL, expires REAL NOT NULL)""")
     db.execute("DELETE FROM task_move_receipts WHERE expires<=?", (now,))
-    db.execute("INSERT INTO task_move_receipts VALUES(?,?,?,?)",
-               (_digest(session, token), task_id, _snapshot(db, task_id, token), now + 86400))
+    receipt = (_digest(session, token), task_id, _snapshot(db, task_id, token), now + 86400)
+    db.execute("INSERT INTO task_move_receipts VALUES(?,?,?,?)", receipt)
     db.execute("DELETE FROM task_move_receipts WHERE rowid IN "
                "(SELECT rowid FROM task_move_receipts ORDER BY rowid DESC LIMIT -1 OFFSET 256)")
+    # SQLite triggers can silently skip or alter an INSERT. Keep the task and
+    # its recovery proof atomic even if retention or a trigger removed the row.
+    if not db.execute("SELECT 1 FROM task_move_receipts WHERE receipt=? AND task_id=? "
+                      "AND snapshot=? AND expires=?", receipt).fetchone() or (
+            _snapshot(db, task_id, token) != receipt[2]):
+        raise sqlite3.IntegrityError("reschedule receipt verification failed")
 
 
 class TaskLoop:

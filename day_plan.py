@@ -111,13 +111,15 @@ def _build(db, session, now):
         describe(conflicts[0])
 
     goal = None
-    if life.allowed(db, session):
+    personal = life.allowed(db, session)
+    if personal:
         profile = profile_local.profile(db, session)
         if profile["allowed"]:
             tools.append("当前目标")
             goal = next((item["text"] for group in profile["groups"] if group["label"] == "当前目标"
                          for item in group["items"]), None)
-    watch = _watch_focus(db, session, now)
+    has_projects = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_projects'").fetchone()
+    watch = _watch_focus(db, session, now, has_projects)
     action = None
     if watch:
         ranked.append(watch)
@@ -155,11 +157,14 @@ def _build(db, session, now):
     for card in focus:
         if card["kind"]!="conflict":continue
         card["goalRefs"]=[]
+        if not personal:
+            continue
         for ref in card["refs"]:
             if ref["kind"]!="task":continue
             row=db.execute("""SELECT g.id,g.title FROM goal_steps s JOIN goals g ON g.id=s.goal_id
                               WHERE s.entry_id=? AND g.stopped=0""",(ref["id"],)).fetchone()
-            if row:card["goalRefs"].append(dict(task_id=ref["id"],goal_id=row[0],title=_short(row[1],32)))
+            if row and not _project_goal(db, has_projects, row[0]):
+                card["goalRefs"].append(dict(task_id=ref["id"],goal_id=row[0],title=_short(row[1],32)))
     if not focus:
         focus=[{"kind":"none","title":"暂无需要立即关注的登记提醒或目标复查","reason":"可以继续查看下方日常建议；未核对外部日历。","refs":[],"sourceCount":0}]
     return {"summary": summary, "steps": steps, "tools": tools,"focus":focus}
@@ -192,7 +197,11 @@ def _watch_action(db, session, now, card, notes):
             f"{_short(detail['title'], 32)} → {_short(item['title'])}。{suggestion}")
 
 
-def _watch_focus(db,session,now):
+def _project_goal(db, has_projects, gid):
+    return has_projects and db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?", (gid,)).fetchone()
+
+
+def _watch_focus(db,session,now,has_projects):
     # 在排名前核对授权和期限，避免失效记录暴露详情或挤掉可跟进的目标。
     if not life.allowed(db, session):
         return None
@@ -202,10 +211,9 @@ def _watch_focus(db,session,now):
         FROM goal_watches w JOIN goals g ON g.id=w.goal_id WHERE w.state='active'
         ORDER BY w.next_due,g.id LIMIT 8""").fetchall()
     if not active:return None
-    has_projects = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_projects'").fetchone()
     cards=[]
     for r in active:
-        if has_projects and db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?", (r["id"],)).fetchone():
+        if _project_goal(db, has_projects, r["id"]):
             continue
         try:
             if goal_watch.utc(datetime.fromisoformat(r["expires"])) <= now:

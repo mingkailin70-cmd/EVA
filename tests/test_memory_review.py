@@ -97,6 +97,31 @@ class MemoryReviewTests(unittest.TestCase):
             clock.now.return_value += timedelta(days=30)
             self.assertEqual(life.goals(db,"b"),[])
 
+    def test_conflict_keeps_confirmed_value_until_fresh_correction(self):
+        import json
+        old = self.text
+        self.review.decide("a", self.say()["token"], "confirm")
+        first, second, other = "我的学习目标是美术", "我的学习目标是音乐", "我的健身目标是跑步"
+        self.text = "。".join((first, second, other))
+        self.assertIsNone(self.say())
+        for selected in ([], [first], [second, first, other]):
+            output = json.dumps([dict(kind="goal", evidence=v, summary=v) for v in selected])
+            result, status = self.review.suggest("a", self.text, lambda *_: output)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["diagnostic"], "conflicting_values")
+            self.assertEqual([p["text"] for p in result["items"]], [other] if other in selected else [])
+        self.text = second
+        item = self.say()
+        self.assertEqual(item["previous"], old)
+        self.assertEqual(self.review.decide("a", item["token"], "confirm")[1], 200)
+        self.assertEqual(life.goals(self.db, "a"), [second])
+
+    def test_alias_conflict_and_identical_restatement(self):
+        self.text = "我最喜欢的饮品是茶；我最喜欢的饮料是水"
+        self.assertIsNone(self.say())
+        self.text = "我的预算是三千。我的预算是三千"
+        self.assertIsNotNone(self.say())
+
     def test_expiration_during_review(self):
         item = self.say()
         self.db.execute("INSERT INTO context_expiry VALUES('a','2001-01-01T00:00:00+00:00')")

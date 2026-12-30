@@ -69,6 +69,25 @@ class MoveRecovery(unittest.TestCase):
         self.assertEqual(self.loop.decide("owner", self.key, "dismiss")[1], 200)
         self.assertNotIn("state", self.loop.decide("owner", self.key, "confirm")[0])
 
+    def test_silent_receipt_loss_or_corruption_rolls_back_move(self):
+        with closing(self.connect()) as db, db:
+            db.execute("CREATE TABLE task_move_receipts(receipt BLOB PRIMARY KEY, "
+                       "task_id INTEGER NOT NULL, snapshot BLOB NOT NULL, expires REAL NOT NULL)")
+        for body in ("SELECT RAISE(IGNORE)", "UPDATE task_move_receipts SET snapshot=x'00'"):
+            with self.subTest(body=body):
+                with closing(self.connect()) as db, db:
+                    db.execute("DROP TRIGGER IF EXISTS damage")
+                    timing = "BEFORE" if "IGNORE" in body else "AFTER"
+                    db.execute(f"CREATE TRIGGER damage {timing} INSERT ON task_move_receipts "
+                               f"BEGIN {body}; END")
+                token = self.loop.review("owner", "今天")["proposal"]
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "receipt verification"):
+                    self.loop.decide("owner", token, "confirm")
+                self.assertEqual(self.restart().decide("owner", token, "status")[0]["state"], "unverified")
+                with closing(self.connect()) as db:
+                    self.assertEqual(db.execute("SELECT due FROM entries WHERE id=2").fetchone()[0], self.due)
+                    self.assertIsNone(db.execute("SELECT 1 FROM task_move_receipts").fetchone())
+
     def test_receipt_failure_rolls_back_move(self):
         with patch("task_loop._record_move", side_effect=sqlite3.IntegrityError):
             with self.assertRaises(sqlite3.IntegrityError):

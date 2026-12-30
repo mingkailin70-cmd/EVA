@@ -52,6 +52,32 @@ class PlanFocusTime(TestCase):
                     (datetime.fromisoformat(r['due']).astimezone(timezone.utc).isoformat(),r['id']))
         self.assertEqual(before,result())
 
+    def test_revocation_removes_goal_links_without_hiding_conflict(self):
+        self.f.write("DELETE FROM memory_access WHERE session='a'")
+        with closing(self.connect()) as db:
+            db.execute('PRAGMA query_only=ON')
+            def links(owner):
+                plan = day_plan.plan(db, owner, self.now)
+                card = next(c for c in plan['focus'] if c['kind']=='conflict')
+                self.assertEqual(card['sourceCount'], 2)
+                return [g['goal_id'] for g in card['goalRefs']]
+            self.assertEqual(links('a'), [])
+            self.assertEqual(links('b'), [1, 2])
+
+    def test_project_goal_excluded_from_personal_conflict_and_host_note(self):
+        self.f.write("CREATE TABLE goal_projects(goal_id INTEGER)")
+        self.f.write("INSERT INTO goal_projects VALUES(1)")
+        scope = lambda *args: args == ('a','a','fixture')
+        port = PlanReviewPort(self.connect,'a','a','fixture',scope,now=self.now)
+        run = ToolRun(port.steps(),port.steps(),port.guard)
+        run.dispatch([NAME])
+        review = port.host_review(run.results)
+        card = next(c for c in review['daily']['focus'] if c['kind']=='conflict')
+        self.assertEqual([g['goal_id'] for g in card['goalRefs']], [2])
+        self.assertEqual(card['sourceCount'], 2)
+        self.assertNotIn('synthetic-goal-1', host_note(review))
+        self.assertIn('synthetic-goal-2', host_note(review))
+
     def test_port_authorized_preserves_entries_and_fences(self):
         scope=lambda *args:args==('a','a','fixture')
         port=PlanReviewPort(self.connect,'a','a','fixture',scope,now=self.now)
