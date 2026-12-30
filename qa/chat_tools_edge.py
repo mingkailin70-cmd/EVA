@@ -44,6 +44,27 @@ class Scripted:
             yield "未经批准不得"
             yield "搬走十五箱物资。"
             return
+        if self.tool in ("retry_grant","retry_revoke","retry_cancel"):
+            import server as s
+            self.passes.append(args[0])
+            if len(self.passes)==1:
+                yield "@EVA:{"
+                if self.tool=="retry_grant":
+                    with closing(s.connect()) as db,db:
+                        db.execute("insert into memory_access values('retry_owner')")
+                return
+            if self.tool=="retry_revoke":
+                with closing(s.connect()) as db,db:
+                    db.execute("delete from memory_access where session='retry_owner'")
+                yield "撤权后的合成文本"
+                self.drained=True
+                return
+            assert self.tool=="retry_cancel"
+            self.started.set()
+            assert self.release.wait(10)
+            yield "取消后不可保存"
+            self.drained=True
+            return
         if self.tool=="context_retry":
             self.passes.append(args[0])
             if len(self.passes)==1:
@@ -392,6 +413,33 @@ def check(root):
             assert s.engine.passes==["off","off"] and not events[-1]["toolProposal"]
             assert displayed_text(events)=="需要先获得批准。"
             assert events[-1]["proposalDiagnostics"]=={"initial":"invalid_json"}
+            for mode,expected in (("retry_grant",["off"]),("retry_revoke",["off","off"])):
+                s.engine.tool=mode
+                s.engine.passes=[]
+                s.engine.drained=False
+                expired=page.request.post(f"http://127.0.0.1:{s.PORT}/api/chat",
+                    headers={"Origin":f"http://127.0.0.1:{s.PORT}"},
+                    data=dict(session="retry_owner",text="检查再次生成时的权限"))
+                events=[json.loads(line) for line in expired.text().splitlines()]
+                assert events[-1]["discard"] and not displayed_text(events) and s.engine.passes==expected
+                assert s.engine.drained==(mode=="retry_revoke")
+                with closing(s.connect()) as db:
+                    assert not db.execute("select 1 from messages where session='retry_owner'").fetchone()
+            s.engine.tool="retry_cancel"
+            s.engine.started=threading.Event()
+            s.engine.release=threading.Event()
+            s.engine.passes=[]
+            s.engine.drained=False
+            page.fill("#query","检查再次生成时取消")
+            page.click("#send")
+            try:
+                assert s.engine.started.wait(6)
+                with page.expect_response("**/api/chat/cancel") as stopped:
+                    page.click("#stop")
+                assert stopped.value.status in (200,202)
+            finally:
+                s.engine.release.set()
+            expect(page.locator("#send")).to_be_visible()
             s.engine.tool="adaptive"
             s.engine.passes=[]
             page.fill("#query","比较多个约束对计划的影响，限6字。")
@@ -404,6 +452,10 @@ def check(root):
             assert events[-1]["lengthCheck"]==dict(maxChars=6,chars=9,originalChars=9,revised=False,withinLimit=False)
             expect(page.locator("#chat")).to_contain_text("推理完成的合成答复")
             expect(box).to_have_count(0)
+            assert s.engine.drained
+            with closing(s.connect()) as db:
+                assert not db.execute("select 1 from messages where content in ('检查再次生成时取消','取消后不可保存')").fetchone()
+            s.engine.drained=False
             s.engine.tool="revoke"
             page.fill("#query","检查中途授权变化")
             with page.expect_response("**/api/chat") as response:

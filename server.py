@@ -1476,12 +1476,17 @@ class Handler(BaseHTTPRequestHandler):
                                         chat_capabilities.followup_input(user,draft))
             return prepared
 
+        class ContextExpired(PermissionError):
+            pass
+
         def next_input(strength):
             nonlocal style
-            # Recheck the original authorization snapshot after obtaining the model lock.
+            # The second pass reuses prepared context. Even a previously public
+            # turn must respect a changed session or history floor.
+            snapshot[2]=True
             with closing(connect()) as db:
                 if not session_memory.chat_valid(db,session,snapshot,datetime.now(timezone.utc)):
-                    raise PermissionError("context expired")
+                    raise ContextExpired("context expired")
             if style=="default":
                 style=None
             return ModelInput(strength,prepared.profile.removesuffix(chat_capabilities.DEEP),
@@ -1572,6 +1577,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             try:
                 status = GENERATION.run(session, accept, produce, emit, persist)
+            except ContextExpired:
+                return send({"discard":True,"error":"上下文已变化，已停止再次生成，本轮未保存。"})
             except Busy as exc:
                 why = "排队超时" if str(exc) == "queue_timeout" else "本机模型暂时不可用"
                 return send({"error": why + "，本轮未保存。待办与记忆仍可用。"})
