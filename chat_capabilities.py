@@ -28,6 +28,7 @@ class Capability:
     choices: tuple[str, ...] = ()
     timeout_seconds: int = 60
     retries: int = 0
+    route_label: str = ''
 
     def normalize(self, query):
         if type(query) is not str or not query.isprintable():
@@ -65,13 +66,13 @@ CATALOG = MappingProxyType({
     "plan.review": Capability("查询日程和目标进展", "确认复盘范围", "本地只读", "核对有效时间范围",
                               "review", ("state","tool","scope","writes","note"), choices=("今天",)),
     "tasks.list": Capability("列出指定时段尚未到期的定时待办", "确认时段", "本地只读", "核对日期与待办",
-                             "agenda", ("state","tool","scope","writes","note"), choices=SCOPES),
+                             "agenda", ("state","tool","scope","writes","note"), choices=SCOPES, route_label="列未到期定时待办"),
     "tasks.conflicts": Capability("检查定时待办同一分钟的提醒冲突", "确认时段", "本地只读", "核对提醒时间",
-                                  "agenda", ("state","tool","scope","writes","note"), choices=SCOPES),
+                                  "agenda", ("state","tool","scope","writes","note"), choices=SCOPES, route_label="查同分钟提醒冲突"),
     "tasks.suggest_move": Capability("为冲突的定时待办预览错开时间的建议，不执行改期", "确认时段", "本地预览",
-                                     "核对冲突和建议时间", "agenda", ("state","tool","scope","writes","note","plan"), choices=SCOPES),
+                                     "核对冲突和建议时间", "agenda", ("state","tool","scope","writes","note","plan"), choices=SCOPES, route_label="预览冲突错开建议，不改期"),
     "plan.week_slots": Capability("打开下周三次学习复习的时段设置，供本人预览", "核对下周日期", "打开面板",
-                                  "核对下周日期与会话", "week", ("state","tool","scope","writes","note"), choices=("下周",)),
+                                  "核对下周日期与会话", "week", ("state","tool","scope","writes","note"), choices=("下周",), route_label="预览下周三次复习时段设置"),
 })
 AGENDA = tuple(k for k,v in CATALOG.items() if v.adapter=="agenda")
 DATED = (*AGENDA, "plan.review", "plan.week_slots")
@@ -254,23 +255,22 @@ def model_catalog(excluded=()):
     for name,capability in CATALOG.items():
         if capability.adapter in excluded:
             continue
-        spec=capability.description
+        spec=capability.route_label or capability.description
         if capability.choices:
-            spec+="；query 只能是"+"、".join(capability.choices)
+            spec+="；限"+"、".join(capability.choices)
         elif capability.adapter=="reminder":
-            spec+="；query 为北京时间 YYYY-MM-DD HH:MM 事项，不支持周期提醒"
+            spec+="；北京时间 YYYY-MM-DD HH:MM 事项，限单次"
         rows.append(name+" "+spec)
     return "\n".join(rows)
 
 
-SCOPE_RULE = "缺时间、事项或必要范围时先询问。"
+SCOPE_RULE = "缺时间、事项或必要范围先追问。"
 GUIDE = (
-    "\n直答遵循用户的篇幅与格式要求，保留风险与不确定性。缺必要信息只追问。"
-    "\n需工具时只输出一行 " + PREFIX + '{"tool":"能力名","query":"范围或检索词"}'
-    "，不加解释。结合上下文，最新事实或原文可提议检索。拒绝联网时禁搜，公开词不得包含隐私、记忆或凭据。"
-
+    "\n按要求直答，保留风险和不确定性。需工具仅提议，单行输出后停止："
+    + PREFIX + '{"tool":"能力名","query":"范围或检索词"}'
+    "\n时效信息或原文可检索。拒绝联网时禁搜，公开词禁含隐私、记忆、凭据。query限各行范围。"
 )
-DEEP = '\n仅复杂推导需要额外思考时只输出 '+PREFIX+'{"reasoning":"high"}，工具选择无需推导。'
+DEEP = '\n仅复杂推导可单独输出 '+PREFIX+'{"reasoning":"high"}，选工具不用。'
 
 
 def chat_guide(has_draft, automatic=True, *, excluded=()):
