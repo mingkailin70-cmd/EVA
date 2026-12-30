@@ -128,6 +128,20 @@ def cancels_preview(text):
         _CANCEL.fullmatch(c) or _STOP_ACTION.fullmatch(c) for c in clauses)
 
 
+_SCOPE_EDIT = re.compile(
+    r"(?:请|帮我)?(?:把)?(?:时间范围|查询范围|范围|时段|日期|时间)?"
+    r"(?:改成|调整到|改为|换成|缩小到|缩到|扩大到|只看|只查|仅看|仅查)"
+    r"\s*(今天|今日|明天|明日|未来[7七]天)(?:剩下的时间|剩余时间)?[。！!]?"
+)
+
+
+def scope_edit(text):
+    """Parse only a standalone scope replacement, never infer a different task."""
+    match = _SCOPE_EDIT.fullmatch(text.strip())
+    if match:
+        return match[1]
+
+
 class PendingDrafts:
     """一轮内的提议，不是工具票据。仅保留未执行的关键词，不存结果。"""
     def __init__(self, clock=time.monotonic):
@@ -173,6 +187,27 @@ class PendingDrafts:
         if entry[5] and entry[5]!=reference_day(at or datetime.now(timezone.utc)):
             return None
         return dict(tool=entry[3], query=entry[4])
+
+    def revise_scope(self, owner, token, epoch, scope, *, at):
+        """Rotate a matching agenda card atomically, retaining its original expiry."""
+        with self.lock:
+            entry = self.items.get(owner)
+            if (not entry or type(token) is not str or not token.isascii()
+                    or not secrets.compare_digest(entry[1],token)):
+                raise ValueError("stale card")
+            draft = self.validate(entry,epoch,at=at)
+            if not draft:
+                del self.items[owner]
+                raise ValueError("expired card")
+            tool = draft["tool"]
+            if tool not in AGENDA:
+                return None
+            revised = checked_proposal(dict(tool=tool,query=scope))
+            replacement = secrets.token_urlsafe(24)
+            revised.update(contract=CATALOG[tool].contract(), draftToken=replacement,
+                           dateLabel=date_label(entry[5],revised["query"]))
+            self.items[owner] = (entry[0],replacement,entry[2],tool,revised["query"],entry[5])
+            return revised
 
     def consume(self, owner, token, epoch, *, at=None):
         with self.lock:

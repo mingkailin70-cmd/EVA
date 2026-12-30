@@ -268,6 +268,31 @@ class ChatCapabilities(unittest.TestCase):
             self.assertEqual("".join(guarded_answer(iter(answer),user,{},diag,{})),answer)
             self.assertFalse(diag)
 
+    def test_scope_replacement_preserves_contract_and_deadline(self):
+        from datetime import datetime, timedelta
+        from chat_capabilities import AGENDA, BJ, scope_edit
+        now = datetime(2027,1,1,8,tzinfo=BJ)
+        for request in ("别改成明天", "改成明天上午", "只看今天，改查天气", "翻译「改成今日」"):
+            self.assertIsNone(scope_edit(request))
+        for tool in AGENDA:
+            clock=[0]
+            cards=PendingDrafts(lambda:clock[0])
+            issue=lambda:cards.issue("me",dict(tool=tool,query="今天"),1,10,day=now.date())
+            old=issue()
+            clock[0]=9
+            revised=cards.revise_scope("me",old,1,scope_edit("请把时段调整到明日。"),at=now)
+            self.assertEqual((revised["tool"],revised["query"],revised["dateLabel"]),(tool,"明天","2027-01-02"))
+            self.assertNotEqual(old,revised["draftToken"])
+            self.assertIsNone(cards.consume("me",old,1,at=now))
+            with self.assertRaises(ValueError):
+                cards.revise_scope("me",old,1,"今天",at=now)
+            self.assertIn("me",cards.items)
+            clock[0]=10
+            self.assertIsNone(cards.consume("me",revised["draftToken"],1,at=now))
+            for owner,epoch,at in (("other",1,now),("me",2,now),("me",1,now+timedelta(days=1))):
+                with self.assertRaises(ValueError):
+                    cards.revise_scope(owner,issue(),epoch,"今天",at=at)
+
     def test_claim_after_prose(self):
         from chat_capabilities import guarded_answer, correction, NO_ACTION
         for text in ("稍等。已删除文件。","让我核对一下；邮件已经发送。","您的文件已经删除"):

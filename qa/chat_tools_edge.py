@@ -286,6 +286,20 @@ def check(root):
             with page.expect_response("**/api/chat/discard"):
                 box.get_by_text("取消",exact=True).click()
             assert "default" not in s.DRAFTS.items
+            propose("tasks.conflicts")
+            old_token=s.DRAFTS.items["default"][1]
+            page.fill("#query","请把查询范围改为未来七天。")
+            with page.expect_response("**/api/chat") as changed_scope:
+                page.click("#send")
+            result=json.loads(changed_scope.value.text().splitlines()[-1])
+            revised_scope=result["toolProposal"]
+            assert revised_scope["query"]=="未来7天" and revised_scope["tool"]=="tasks.conflicts"
+            assert revised_scope["draftToken"]!=old_token and result["model"]=="本机提议管理"
+            expect(box).to_have_count(1)
+            with page.expect_response("**/api/chat/agenda") as scope_receipt:
+                run.click()
+            checked=scope_receipt.value.json()
+            assert checked["scope"]=="未来7天" and checked["writes"]==0
             for tool in ("tasks.list","tasks.conflicts"):
                 propose(tool)
                 with page.expect_response("**/api/chat/agenda") as pending:

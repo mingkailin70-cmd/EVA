@@ -1333,6 +1333,19 @@ class Handler(BaseHTTPRequestHandler):
                     draftStatus="discarded" if removed else "unavailable",toolProposal=None)]
             return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
                                kind="application/x-ndjson")
+        scope_edit=chat_capabilities.scope_edit(user) if token is not None else None
+        if scope_edit:
+            with closing(connect()) as db:
+                epoch=session_memory.epoch(db,session)
+            try:
+                revised=DRAFTS.revise_scope(session,token,epoch,scope_edit,at=datetime.now(timezone.utc))
+            except ValueError:
+                return self.output({"error":"提议已失效，请重新指定查询内容和时间范围。"},409)
+            if revised:
+                events=[dict(text="已更新提议的时间范围，请核对，尚未执行。"),
+                        dict(done=True,toolProposal=revised,firstMs=0,model="本机提议管理")]
+                return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
+                                   kind="application/x-ndjson")
         shifting=token is not None and bool(reminder_intents.SHIFT.fullmatch(user))
         carried = DRAFTS.take_turn(session,token,matching_only=shifting)
         explicit = re.fullmatch(r"提醒[：:]\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s+(.+)", user)
