@@ -423,7 +423,17 @@ _CLAIM = re.compile(
     re.I)
 
 
+NO_CARD = "本轮没有生成可确认的操作卡，也没有执行操作。请重新说明需要办理的事项。"
+_CARD_HEADS = ("请核对", "请确认", "待执行", "待确认", "是否确认", "确认执行", "是否执行")
+_CARD_LABEL = re.compile(
+    r"^(?:请(?:核对|确认)(?:以下|下面的|这项|该)?)?待(?:执行|确认)的?(?:操作|提议|提案|请求|工具调用)[：:]$")
+_CARD_ASK = re.compile(r"^(?:请确认(?:是否)?执行|是否(?:确认)?执行|确认执行)(?:以上操作|该操作|此操作)?(?:吗|吧)?[?？。！! ]*$")
+_TOOL_FIELD = re.compile(r"(?:工具(?:名称)?|tool)\s*[:：]\s*(?:" +
+                         "|".join(map(re.escape,CATALOG)) + r")(?![\w.])", re.I)
+
+
 _ACK = ("好的","好","没问题","收到","可以")
+_ACK_PREFIX = re.compile(r"^(?:" + "|".join(_ACK) + r")[，,！!。 ]+")
 _SUBJECT = ("我已","我刚刚","已","刚刚")+tuple(
     owner+noun+"已" for owner in ("","您的","你的") for noun in ("提醒","待办","日程","邮件","文件"))
 _ENGLISH = tuple("i"+aux+" "+adv+verb for aux in ("","'ve"," have") for adv in ("","just ")
@@ -446,7 +456,7 @@ def possible_claim(text):
             if text==rest:
                 return False
             break
-    return any(text.startswith(x) or x.startswith(text) for x in _SUBJECT)
+    return any(text.startswith(x) or x.startswith(text) for x in _SUBJECT + _CARD_HEADS)
 
 
 def guarded_answer(parts, user, proposal, diagnostics, length_info):
@@ -458,6 +468,9 @@ def guarded_answer(parts, user, proposal, diagnostics, length_info):
     pending=""
     checking=True
     rejected=False
+    card_like=False
+    recent=""
+    tool_field=False
     for piece in parts:
         if rejected:
             continue
@@ -471,12 +484,20 @@ def guarded_answer(parts, user, proposal, diagnostics, length_info):
         visible=[]
         for char in piece:
             end=context.boundary(char)
+            if not tool_field and not context.quote and not context.code:
+                recent=(recent+char)[-128:] if char not in "*#" else recent
+                if end and _TOOL_FIELD.search(recent):
+                    tool_field=True
             if checking:
                 pending+=char
                 plain=pending.lstrip(" \t\r\n*#✅✔️").replace("**","").rstrip("*")
                 if end and plain.rstrip("，,！!。 ") in _ACK and len(pending)<32:
                     continue
                 if end or len(pending)>=96 or not possible_claim(plain):
+                    card_text=_ACK_PREFIX.sub("",plain)
+                    if _CARD_LABEL.fullmatch(card_text) or (tool_field and _CARD_ASK.fullmatch(card_text)):
+                        rejected=card_like=True
+                        break
                     if _CLAIM.match(plain):
                         rejected=True
                         break
@@ -489,10 +510,15 @@ def guarded_answer(parts, user, proposal, diagnostics, length_info):
                 checking=True
         if visible and not rejected:
             yield "".join(visible)
+    if pending and tool_field and _CARD_ASK.fullmatch(_ACK_PREFIX.sub("",pending.strip().replace("**",""))):
+        rejected=card_like=True
     if rejected or (pending and _CLAIM.match(pending.lstrip(" \t\r\n*#✅✔️").replace("**",""))):
         length_info.clear()
         if diagnostics.get("failure")=="mixed_output":
             yield MIXED_NOTICE
+        elif card_like:
+            diagnostics["failure"]="missing_card"
+            yield NO_CARD
         else:
             diagnostics["failure"]="unsupported_action"
             yield NO_ACTION
@@ -501,4 +527,4 @@ def guarded_answer(parts, user, proposal, diagnostics, length_info):
 
 
 def correction(diagnostics):
-    return {"mixed_output":MIXED_NOTICE,"unsupported_action":NO_ACTION}.get(diagnostics.get("failure"))
+    return {"mixed_output":MIXED_NOTICE,"unsupported_action":NO_ACTION,"missing_card":NO_CARD}.get(diagnostics.get("failure"))

@@ -244,6 +244,30 @@ class ChatCapabilities(unittest.TestCase):
         list(route_stream(['@EVA:{"tool":"tasks.list","query":"今天"}'],out,excluded=excluded))
         self.assertEqual(out["tool"],"tasks.list")
 
+    def test_plain_text_cannot_substitute_for_confirmation(self):
+        from chat_capabilities import guarded_answer, correction, NO_CARD
+        for answer in ("好的。请核对以下待执行的提案：工具：tasks.list",
+                       "好的。请核对以下待执行的提案：\n工具：tasks.list\n确认执行吗？",
+                       "- **工具**：web.search\n范围：公开资料\n是否确认执行？",
+                       "工具名称: project.search_passages\n请确认执行"):
+            for cut in range(len(answer)+1):
+                stream = iter([answer[:cut],answer[cut:]])
+                diag,info={},{"chars":24}
+                visible = "".join(guarded_answer(stream,"继续",{},diag,info))
+                self.assertNotIn("确认执行",visible)
+                self.assertNotIn("tasks.list",visible)
+                self.assertEqual(correction(diag),NO_CARD)
+                self.assertEqual(diag["failure"],"missing_card")
+                self.assertFalse(info)
+                self.assertFalse(list(stream))
+        for user,answer in (("说明","请确认时间是上午还是下午？"),
+                            ("介绍","工具：tasks.list，是否执行取决于你的选择。"),
+                            ("说明","「请核对以下待执行的提案：」"),
+                            ("翻译","请确认待执行的操作：")):
+            diag={}
+            self.assertEqual("".join(guarded_answer(iter(answer),user,{},diag,{})),answer)
+            self.assertFalse(diag)
+
     def test_claim_after_prose(self):
         from chat_capabilities import guarded_answer, correction, NO_ACTION
         for text in ("稍等。已删除文件。","让我核对一下；邮件已经发送。","您的文件已经删除"):

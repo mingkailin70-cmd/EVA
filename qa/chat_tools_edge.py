@@ -24,6 +24,11 @@ class Scripted:
             changed=datetime.fromisoformat(body["previous_unexecuted_proposal"]["query"][:16])+timedelta(minutes=30)
             yield "@EVA:"+json.dumps(dict(tool="reminders.create",query=f"{changed:%Y-%m-%d %H:%M} 合成演练"))
             return
+        if self.tool=="pseudo_card":
+            yield "好的。"
+            yield "请核对以下待执行"
+            yield "的提案：\n工具：tasks.list\n确认执行吗？"
+            return
         if self.tool=="unsupported":
             yield "先说明一下。"
             yield "我已经帮你"
@@ -389,6 +394,20 @@ def check(root):
             expect(page.locator("#chat")).not_to_contain_text("先说明一下。")
             with closing(s.connect()) as db:
                 assert db.execute("select content from messages where role='assistant' order by rowid desc limit 1").fetchone()[0]==NO_ACTION
+            s.engine.tool="pseudo_card"
+            page.fill("#query","继续处理刚才的请求")
+            with page.expect_response("**/api/chat") as pseudo:
+                page.click("#send")
+            from chat_capabilities import NO_CARD
+            from qa.decode_metrics import displayed_text
+            events=[json.loads(line) for line in pseudo.value.text().splitlines()]
+            assert displayed_text(events)==NO_CARD and not events[-1]["toolProposal"]
+            assert events[-1]["proposalDiagnostics"]["failure"]=="missing_card"
+            assert "确认执行吗" not in pseudo.value.text() and "tasks.list" not in pseudo.value.text()
+            expect(box).to_have_count(0)
+            expect(page.locator("#chat")).to_contain_text(NO_CARD)
+            with closing(s.connect()) as db:
+                assert db.execute("select content from messages where role='assistant' order by rowid desc limit 1").fetchone()[0]==NO_CARD
             s.engine.tool="mixed"
             page.fill("#query","演示错误格式")
             with page.expect_response("**/api/chat") as mixed:
