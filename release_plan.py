@@ -194,7 +194,16 @@ def run(p,owner,connect,infer):
         steps={n:(DEPS[n],functions[n]) for n in job["names"]}
         run=ToolRun(job["names"],steps,guard)
         try:
-            out=advance(run,infer,job["cache"])
+            cache=job["cache"]
+            current=None
+            if any(isinstance(v,dict) and "rev" in v for v in cache.values()):
+                guard()
+                with closing(connect()) as db:
+                    current=revision(db)
+            # 日程变动时仅重读受影响的授权分支，不重放已完成的独立请求。
+            def valid(name, value):
+                return not isinstance(value,dict) or "rev" not in value or value["rev"]==current
+            out=advance(run,infer,cache,valid=valid)
         except (OSError,http.client.HTTPException,subprocess.SubprocessError,sqlite3.OperationalError):
             with LOCK:
                 guard()

@@ -24,6 +24,21 @@ class ToolRun:
         # 执行任何工具前拒绝循环，包括有独立可运行节点的图。
         self.default = list(TopologicalSorter(graph).static_order())
 
+    def restore(self, checkpoint, valid):
+        """只恢复当前授权图内仍有效且依赖完整的只读观察。"""
+        self.guard()
+        validate_batch(list(checkpoint), self.steps, self.results)
+        retained = set()
+        for name in self.default:
+            if name in checkpoint and retained.issuperset(self.steps[name][0]):
+                if valid(name, checkpoint[name]):
+                    retained.add(name)
+        self.guard()
+        for name in list(checkpoint):
+            if name not in retained:
+                del checkpoint[name]
+        self.results.update(checkpoint)
+
     def plan(self, targets):
         """从已授权的目标反推必需工具，略过已有结果和无关分支。"""
         validate_batch(targets, self.steps)

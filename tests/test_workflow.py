@@ -66,6 +66,31 @@ class Workflow(unittest.TestCase):
         invoke(action="cancel",**t)
         with self.assertRaises(ValueError):invoke(action="commit",preview=result["results"]["weekend.preview"],**t)
 
+    def test_resume_recomputes_only_changed_dependencies(self):
+        import json
+        def infer(prompt,raw):
+            data=json.loads(raw)
+            if "question" in data:
+                return '["release.latest","focus.suggest","device.summary"]'
+            return next(n for n in ("release.latest","agenda.load","goals.load","focus.suggest","device.summary")
+                        if n in data["available"])
+        def invoke(**body):
+            return p.run(body,"a",server.connect,infer)
+        ticket=invoke(action="plan",question="查版本和设备，并复核日程及目标")
+        ticket.pop("tools")
+        p.hardware.side_effect=[OSError(),dict(covered=True)]
+        with patch.object(p,"focus",wraps=p.focus) as focus:
+            pause=invoke(action="confirm",**ticket)
+            self.assertIn("focus.suggest",pause["completed"])
+            with server.connect() as db:
+                db.execute("UPDATE schedule_version SET rev=rev+1 WHERE id=1")
+                current=p.revision(db)
+            db.close()
+            out=invoke(action="resume",**ticket)
+            self.assertEqual(focus.call_count,2)
+            self.assertEqual(out["results"]["agenda.load"]["rev"],current)
+            p.release.assert_called_once()
+
     def test_pause_route_change(self):
         p.release.side_effect=OSError()
         self.assertEqual(self.call("confirm",**self.ticket)["state"],"paused")

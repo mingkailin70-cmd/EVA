@@ -46,9 +46,10 @@ def select(question, infer):
     raise ValueError("无法安全规划，请明确要查询的版本、配置、目标或日程。")
 
 
-def advance(run, infer, checkpoint):
+def advance(run, infer, checkpoint, *, valid=lambda name, value: True):
     # 保存的只有本次进程内已完成的只读结果，不重试写入。
-    run.results.update(checkpoint)
+    if checkpoint:
+        run.restore(checkpoint, valid)
     choices=[]
     while len(run.results)<len(run.steps):
         ready=[n for n,(deps,_) in run.steps.items()
