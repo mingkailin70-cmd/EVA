@@ -303,7 +303,7 @@ class ResearchDesk:
     def _discovery_result(scope, found):
         hits=[]
         for h in found["hits"]:
-            item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256","truncated")}
+            item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256","truncated","read_state","read_reason","duplicate_publisher_of")}
             item["seen_queries"]=[q for q,rows in found["parsed_candidates_by_query"].items()
                                   if any(row["url"]==h["url"] for row in rows)]
             hits.append(item)
@@ -491,6 +491,7 @@ class ResearchDesk:
                 review = execute(stage,"web.general.compare")["web.general.compare"]
                 result = dict(status=review["status"],overlapping_passage_content=review["overlapping_passage_content"],sources=[],pages=[
                     dict(url=o["url"], passages=[p["text"] for p in o["passages"]],
+                         read_state=o["read_state"],read_reason=o["read_reason"],
                          evidence=dict(query=o["query"], trust=o["trust"], tls=o["receipt"]["tls"],
                                        observed_at=o["receipt"]["observed_at"],
                                        search_sha256=o["search_sha256"], body_sha256=o["body_sha256"],

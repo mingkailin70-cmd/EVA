@@ -112,11 +112,17 @@ class GeneralBingSession:
                 if web.normalized(url)!=url or host!=h["host"] or not isinstance(h["title"],str):continue
                 publisher=web.approved_reader_publisher(host)
                 truncated=web.truncated_url(url)
-                safe=not truncated and publisher is not None and url.isascii() and not urlsplit(url).query and bool(h.get("link"))
+                reason=web.candidate_reason(url, True, approved_only=True, has_link=bool(h.get("link")))
+                safe=reason is None
                 self.parsed_by_query[q].append({"url":url,"title":h["title"][:160],"host":host,"eligible":safe})
                 if any(x["url"]==url for x in self.hits.values()):continue
                 key=secrets.token_urlsafe(16)
-                self.hits[key]={"id":key,"url":url,"title":h["title"][:160],"host":host,"publisher":publisher,"query":q,"search_sha256":r["digest"],"eligible":safe,"truncated":truncated,"provider_opaque":h.get("link") if safe else None}
+                # 同发布方仅分组，不代表独立证据。
+                duplicate=next((x["id"] for x in self.hits.values()
+                                if publisher is not None and x["publisher"]==publisher),None)
+                self.hits[key]={"id":key,"url":url,"title":h["title"][:160],"host":host,"publisher":publisher,"query":q,"search_sha256":r["digest"],"eligible":safe,"truncated":truncated,"provider_opaque":h.get("link") if safe else None,
+                                "read_state":"candidate" if safe else "unreadable",
+                                "read_reason":reason,"duplicate_publisher_of":duplicate}
             self.attempts[q]="complete";self.searches[q]=deepcopy(r)
         return {"state":"discovered","query_number":self.queries.index(q)+1}
     def discovery(self):
@@ -209,7 +215,14 @@ class GeneralBingSession:
             if visual["url"]!=url or visual["body_sha256"]!=r["digest"] or visual["sources"]!=[]:
                 raise ValueError("visual_observation_binding")
         with self.lock:
-            self.guard();self.reads[url]={"url":url,"publisher":publisher,"query":q,"search_sha256":search_sha,"body_sha256":r["digest"],"receipt":deepcopy(r),"passages":deepcopy(parts),"trust":"unverified_proxy"};self.read_attempts[url]="complete"
+            # 只有验证回执后才更新正文状态。
+            state="matched_original" if parts else "no_matching_original"
+            reason=None if parts else "no_matching_paragraph"
+            self.guard()
+            self.reads[url]={"url":url,"publisher":publisher,"query":q,"search_sha256":search_sha,"body_sha256":r["digest"],"receipt":deepcopy(r),"passages":deepcopy(parts),"trust":"unverified_proxy",
+                             "read_state":state,"read_reason":reason}
+            hit.update(read_state=state,read_reason=reason)
+            self.read_attempts[url]="complete"
             if visual is not None:self.reads[url]["visual"]=visual
             if not parts and self.proposal.cache_retry:self._retry_page=(url,p["page_id"],r["digest"])
         return {"state":"body_observed","matching_passages":len(parts)}

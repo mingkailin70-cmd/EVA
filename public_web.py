@@ -181,6 +181,19 @@ class Article(StaticBlocks):
         self.blocks.append((tag,line))
 
 
+def candidate_reason(url, observed, *, approved_only=False, has_link=True):
+    # 复用原因分类，保持分阶段阅读的严格白名单。
+    u=urlsplit(url)
+    return ("search_receipt_missing" if not observed else
+            "truncated_url" if truncated_url(url) else
+            "provider_redirect" if u.hostname=="www.baidu.com" else
+            "unsupported_host" if not (approved_reader_publisher(u.hostname)
+                if approved_only else readable(u.hostname)) else
+            "non_ascii_url" if not url.isascii() else
+            "query_url" if u.query else
+            "source_link_missing" if not has_link else None)
+
+
 def find(query, engine, route, guard, events):
     page=SearchPage()
     expected=ENGINES[engine]+quote(query,safe="")
@@ -197,12 +210,7 @@ def find(query, engine, route, guard, events):
     for i,(url,title) in enumerate(page.hits.items(),1):
         u=urlsplit(url)
         org=approved_reader_publisher(u.hostname) or publisher(u.hostname)
-        reason=("search_receipt_missing" if not observed else
-                "truncated_url" if truncated_url(url) else
-                "provider_redirect" if u.hostname=="www.baidu.com" else
-                "unsupported_host" if not readable(u.hostname) else
-                "non_ascii_url" if not url.isascii() else
-                "query_url" if u.query else None)
+        reason=candidate_reason(url, observed)
         hit=dict(id=i,title=title,url=url,host=u.hostname,
                  search_event=before if observed else None,
                  search_sha256=observed["digest"] if observed else None,
