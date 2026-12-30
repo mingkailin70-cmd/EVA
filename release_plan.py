@@ -16,6 +16,7 @@ import time
 from engine import ASSETS
 from research import network
 from workflow import select, advance, DEPS, MODES
+from tool_policy import permitted
 from tool_run import ToolRun
 
 BJ=timezone(timedelta(hours=8))
@@ -195,6 +196,8 @@ def run(p,owner,connect,infer):
         run=ToolRun(job["names"],steps,guard)
         try:
             cache=job["cache"]
+            previous=list(cache)
+            labels=permitted("workflow",propose=True)
             current=None
             if any(isinstance(v,dict) and "rev" in v for v in cache.values()):
                 guard()
@@ -211,7 +214,15 @@ def run(p,owner,connect,infer):
                     raise ValueError("已达恢复次数上限，请重新规划")
                 job["tries"]+=1
                 job["state"]="paused"
-                return dict(state="paused",completed=list(job["cache"]))
+                return dict(state="paused",completed=list(cache),
+                            pending=[n for n in job["names"] if n not in cache],
+                            labels={n:labels[n] for n in job["names"]},
+                            retriesLeft=3-job["tries"])
+        retained=out.pop("retained")
+        out["labels"]={n:labels[n] for n in job["names"]}
+        if action=="resume":
+            out["recovery"]=dict(retained=retained,
+                                 refreshed=[n for n in previous if n not in retained])
         versions={v["rev"] for v in out["results"].values() if isinstance(v,dict) and "rev" in v}
         if versions:
             with closing(connect()) as db:

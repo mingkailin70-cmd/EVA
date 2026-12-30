@@ -250,14 +250,22 @@ for(const app of ['Word','Excel']){
       }
       const data=await call({...ticket,action:stage});
       if(seq!==rev)return;
+      const describe=names=>names.map(n=>data.labels?.[n]||n).join('、')||'暂无';
       if(data.state==='paused'){
-        state.textContent='读取中断，已完成：'+(data.completed.join('、')||'暂无')+'。继续会重试未完成的读取。';
+        state.textContent='读取中断。已完成 '+describe(data.completed)+'。待处理 '+describe(data.pending||[])+
+          '。继续时会核对已有结果，重新读取发生变化的部分。';
+        if(data.retriesLeft)state.textContent+=' 当前授权内还可尝试 '+data.retriesLeft+' 次。';
         stage='resume';run.textContent='继续未完成步骤';run.disabled=false;return;
       }
       stage='prepare';question.disabled=false;
       run.textContent=question.hidden?'确认范围并运行':'生成计划';
       const r=data.results,s=r['release.latest'],h=r['device.summary'];
-      state.textContent=(data.planner==='model'?'模型规划':'按已确认范围使用默认顺序')+' · '+data.trace.join(' → ');
+      state.textContent=(data.planner==='model'?'模型规划':'按已确认范围使用默认顺序')+' · '+data.trace.map(n=>data.labels?.[n]||n).join(' → ');
+      if(data.recovery){
+        const {retained,refreshed}=data.recovery;
+        if(retained.length)put(out,'p','沿用上次结果 · '+describe(retained));
+        if(refreshed.length)put(out,'p','数据已变化，重新核对 · '+describe(refreshed));
+      }
       if(s){
         const a=put(out,'a',s.tag+' · GitHub 发布记录');
         a.href=s.url;a.target='_blank';a.rel='noopener noreferrer';

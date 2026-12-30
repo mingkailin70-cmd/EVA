@@ -50,6 +50,7 @@ def advance(run, infer, checkpoint, *, valid=lambda name, value: True):
     # 保存的只有本次进程内已完成的只读结果，不重试写入。
     if checkpoint:
         run.restore(checkpoint, valid)
+    retained=list(run.results)
     choices=[]
     while len(run.results)<len(run.steps):
         ready=[n for n,(deps,_) in run.steps.items()
@@ -71,4 +72,4 @@ def advance(run, infer, checkpoint, *, valid=lambda name, value: True):
         checkpoint[name]=run.results[name]
     run.guard()
     return dict(planner="model" if choices else "host",trace=list(run.results),
-                decisions=choices,results=run.results)
+                decisions=choices,results=run.results,retained=retained)

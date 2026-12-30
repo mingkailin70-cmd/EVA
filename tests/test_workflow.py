@@ -57,7 +57,10 @@ class Workflow(unittest.TestCase):
         p.release.assert_not_called()
         p.hardware.side_effect=[OSError(),dict(installed="1",covered=True)]
         pause=invoke(action="confirm",**t)
-        self.assertEqual(pause,dict(state="paused",completed=["release.latest"]))
+        self.assertEqual(pause["state"],"paused")
+        self.assertEqual(pause["completed"],["release.latest"])
+        self.assertEqual(pause["retriesLeft"],2)
+        self.assertEqual(set(pause["pending"]),set(pause["labels"])-set(pause["completed"]))
         with self.assertRaises(ValueError):invoke(action="confirm",**t)
         result=invoke(action="resume",**t)
         self.assertEqual(len(result["trace"]),7)
@@ -88,6 +91,8 @@ class Workflow(unittest.TestCase):
             db.close()
             out=invoke(action="resume",**ticket)
             self.assertEqual(focus.call_count,2)
+            self.assertEqual(out["recovery"]["retained"],["release.latest"])
+            self.assertEqual(set(out["recovery"]["refreshed"]),{"focus.suggest","agenda.load","goals.load"})
             self.assertEqual(out["results"]["agenda.load"]["rev"],current)
             p.release.assert_called_once()
 
