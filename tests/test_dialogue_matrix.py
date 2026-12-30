@@ -44,6 +44,33 @@ class MatrixTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Matrix(path)
 
+    def test_repair_telemetry_is_separate_from_acceptance(self):
+        from contextlib import nullcontext
+        from qa.window_metrics import dialogue
+
+        class Repair(Client):
+            def open(self, req, timeout):
+                return io.BytesIO(b'{"text":"ok"}\n' + json.dumps(end).encode() + b'\n')
+
+        for extra, passes, unfinished, expected in [
+                ({}, 2, False, 1), ({}, 1, False, 0), ({}, 2, True, 0),
+                ({"discard": True}, 2, False, 0), ({"toolProposal": {"tool":"x"}}, 2, False, 0),
+                ({"proposalDiagnostics":{"initial":"invalid_json","failure":"mixed_output"}}, 2, False, 0)]:
+            end = {"done":True, "proposalDiagnostics":{"initial":"invalid_json"}, **extra}
+            with self.subTest(end=end, passes=passes), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)/"log.json"
+                matrix = Matrix(path)
+                matrix.selected = dict(list(matrix.selected.items())[:1])
+                matrix.run(Repair(), "http://localhost", time.monotonic()+80, "test",
+                           lambda: nullcontext(dict(passes=passes, unfinished=unfinished)))
+                result = dialogue(Matrix(path))
+                repair = result["repair"]
+                self.assertEqual(repair["initial_invalid_json"], 1)
+                self.assertEqual(repair["recovered_returns"]["n"], expected)
+                self.assertEqual(repair["without_confirmed_recovery"], 1-expected)
+                self.assertEqual(result["content_verified"], 0)
+                self.assertEqual(len(matrix.failed), 1)
+
     def test_expired(self):
         with tempfile.TemporaryDirectory() as tmp:
             matrix = Matrix(Path(tmp)/"log.json")

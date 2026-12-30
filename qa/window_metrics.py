@@ -1,4 +1,4 @@
-"""Aggregate only completed QA groups. Never copy evidence text into the summary."""
+"""Performance uses completed groups. Repair counts include all recorded attempts. Never copy evidence text into the summary."""
 from qa.eva_metrics import latency
 
 
@@ -56,7 +56,14 @@ def dialogue(matrix):
     def turns(group):
         return [turn for row in matrix.history if row["status"]=="done"
                 and matrix.selected[row["id"]]["group"]==group for turn in row["turns"]]
+    attempts = [t for row in matrix.history for t in row["turns"]]
+    malformed = [t for t in attempts if isinstance(t.get("diagnostics"), dict)
+                 and t["diagnostics"].get("initial") == "invalid_json"]
+    recovered = [t for t in malformed if t.get("recovered_return") is True]
+    repair = dict(recorded_turns=len(attempts), initial_invalid_json=len(malformed),
+                  recovered_returns=performance(recovered),
+                  without_confirmed_recovery=len(malformed)-len(recovered))
     ordinary=turns("问答")
-    return dict(ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
+    return dict(repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
                 short_returns=sum(len(t["text"])<=120 for t in ordinary),
                 content_verified=0)

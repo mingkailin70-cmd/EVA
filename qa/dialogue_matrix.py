@@ -101,9 +101,19 @@ class Matrix:
                         elapsed = round((time.monotonic()-start)*1000)
                     end = events[-1] if events else {}
                     answer = displayed_text(events)
-                    ok = bool(end.get("done") and answer.strip() and not any(end.get(k) for k in
-                              ("toolProposal","error","usedMemories","proposalDiagnostics")))
+                    diagnostics = end.get("proposalDiagnostics")
+                    clean = (end.get("done") is True and bool(answer.strip())
+                             and not any(e.get(k) for e in events for k in
+                                         ("toolProposal", "error", "usedMemories", "discard",
+                                          "cancelled", "canceled"))
+                             and not any(e.get("done") or e.get("proposalDiagnostics")
+                                         for e in events[:-1]))
+                    # Preserve strict baseline coverage even when repair returns text.
+                    ok = clean and not diagnostics
+                    recovered = (clean and diagnostics == {"initial": "invalid_json"}
+                                 and metrics.get("passes") == 2 and metrics.get("unfinished") is False)
                     item["turns"].append(dict(q=question, text=answer, done=ok,
+                        recovered_return=recovered,
                         first_ms=end.get("firstMs"), elapsed_ms=elapsed,
                         client_first_ms=first, metrics=metrics, chars=len(answer),
                         effort=[e["reasoning"] for e in events if "reasoning" in e],
