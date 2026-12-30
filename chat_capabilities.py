@@ -120,6 +120,7 @@ def scope_question(tool, kind):
 class ScopeQuestion:
     token: str
     guidance: str
+    choices: tuple[str, ...]
 
 
 def checked_proposal(data):
@@ -255,7 +256,7 @@ class PendingDrafts:
                 if exc.kind != "scope":
                     raise
                 self.items[owner] = (entry[0],replacement,entry[2],tool,None,entry[5])
-                return ScopeQuestion(replacement,exc.guidance)
+                return ScopeQuestion(replacement,exc.guidance,CATALOG[tool].choices)
             revised.update(contract=CATALOG[tool].contract(), draftToken=replacement,
                            dateLabel=date_label(entry[5],revised["query"]))
             self.items[owner] = (entry[0],replacement,entry[2],tool,revised["query"],entry[5])
@@ -411,7 +412,7 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
                 if retry is None:
                     raise
                 # Drain first. Never feed malformed output back or permit a third pass.
-                yield from _framed_stream(retry(),proposal,None,diagnostics,None,recovering=True)
+                yield from _framed_stream(retry(),proposal,None,diagnostics,None,recovering=True,clarification=clarification)
                 return
         except (ValueError, RecursionError) as exc:
             if diagnostics is not None:
@@ -427,7 +428,7 @@ def _framed_stream(chunks, proposal, retry, diagnostics, deepen, *, recovering=F
             return
         if escalate:
             # Drain first, then allow one pass with no retry or further escalation.
-            yield from _framed_stream(deepen(), proposal, None, diagnostics, None)
+            yield from _framed_stream(deepen(), proposal, None, diagnostics, None, clarification=clarification)
             return
         yield "建议" + CATALOG[proposal["tool"]].description + "。请核对范围，尚未执行。"
 

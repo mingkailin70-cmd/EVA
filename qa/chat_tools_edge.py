@@ -95,6 +95,9 @@ class Scripted:
                 yield "推理完成的合成答复"
             return
         if self.tool=="scope_question":
+            if "重新判断" not in args[1]:
+                yield "@EVA:{"
+                return
             yield '@EVA:{"tool":"tasks.conflicts","query":"invalid-scope"}'
             return
         if self.tool=="plan.review":
@@ -313,10 +316,21 @@ def check(root):
             assert asked["clarificationToken"] and not asked["toolProposal"]
             assert "invalid-scope" not in ask_scope.value.text()
             expect(box).to_have_count(0)
-            page.fill("#query","明日")
+            assert asked["proposalDiagnostics"]["initial"]=="invalid_json"
+            choices=page.locator(".scope-choices button")
+            expect(choices).to_have_count(3)
+            page.fill("#query","保留已有内容")
+            choices.nth(1).click()
+            expect(page.locator("#query")).to_have_value("保留已有内容")
+            page.fill("#query","")
+            choices.nth(0).click()
+            choices.nth(1).click()
+            expect(page.locator("#query")).to_have_value("明天")
+            expect(box).to_have_count(0)
             with page.expect_response("**/api/chat") as supply_scope:
                 page.click("#send")
             supplied=json.loads(supply_scope.value.text().splitlines()[-1])
+            expect(choices).to_have_count(0)
             assert supplied["draftAccepted"] and supplied["toolProposal"]["tool"]=="tasks.conflicts"
             assert supplied["toolProposal"]["query"]=="明天"
             assert supplied["toolProposal"]["draftToken"]!=asked["clarificationToken"]

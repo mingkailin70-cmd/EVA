@@ -1344,7 +1344,7 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(revised,chat_capabilities.ScopeQuestion):
                 events=[dict(text=revised.guidance+"尚未执行。"),
                         dict(done=True,toolProposal=None,draftAccepted=True,firstMs=0,
-                             clarificationToken=revised.token,model="本机提议管理")]
+                             clarificationToken=revised.token,scopeChoices=revised.choices,model="本机提议管理")]
                 return self.output("".join(json.dumps(e,ensure_ascii=False)+"\n" for e in events).encode(),
                                    kind="application/x-ndjson")
             if revised:
@@ -1635,7 +1635,9 @@ class Handler(BaseHTTPRequestHandler):
                     scope=proposal["query"]
                     proposal["dateLabel"]=chat_capabilities.date_label(reference_day,scope)
                 proposal["draftToken"]=DRAFTS.issue(session,proposal,snapshot[0],lifetime,day=reference_day)
-            if not deliver({"done": True, "toolProposal":proposal or None, "draftAccepted":draft is not None, "clarificationToken":clarification_token, "proposalDiagnostics":diagnostics, "lengthCheck":length_info or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
+            if not deliver({"done": True, "toolProposal":proposal or None, "draftAccepted":draft is not None, "clarificationToken":clarification_token,
+                            "scopeChoices":chat_capabilities.CATALOG[clarification["tool"]].choices if clarification_token else None,
+                            "proposalDiagnostics":diagnostics, "lengthCheck":length_info or None, "memoryProposal":suggestion, "usedMemories":used, "model": NAME, "firstMs": first_ms, "memorySaved": False,
                   "durationMs": round((time.monotonic() - started) * 1000)}):
                 send({"discard":True,"error":"授权状态已变化，已隐藏本轮结果，请刷新核对记录。"})
         except OSError:

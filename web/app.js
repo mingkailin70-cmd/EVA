@@ -830,7 +830,27 @@ el('ask').addEventListener('submit',async e=>{
           if(data.clarificationToken&&!data.toolProposal&&current===session&&requestEpoch===toolEpoch&&sameTurn(current,turn)){
             const draftToken=data.clarificationToken
             pendingDraft=()=>sameTurn(current,turn)&&session===current?draftToken:undefined
+            const choices=lifeNode(target,'span','')
+            choices.className='scope-choices'
+            choices.setAttribute('role','group')
+            choices.setAttribute('aria-label','填入时间范围，发送后再核对提议')
+            let filled=''
+            for(const scope of data.scopeChoices||[]){
+              const button=lifeNode(choices,'button','填入'+scope)
+              button.type='button'
+              button.className='quiet'
+              button.onclick=()=>{
+                if(streaming||switching||requestEpoch!==toolEpoch||pendingDraft?.()!==draftToken)return
+                const query=el('query')
+                if(!query.value||query.value===filled){
+                  query.value=filled=scope
+                  query.dispatchEvent(new Event('input',{bubbles:true}))
+                }else metric.textContent='输入框已有内容，已保留。清空后可点选范围。'
+                query.focus()
+              }
+            }
             disposeToolCard=keep=>{
+              choices.remove()
               if(!keep)fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
                 headers:{'Content-Type':'application/json'},body:JSON.stringify({session:current,draftToken})}).catch(()=>{})
             }

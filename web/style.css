@@ -85,6 +85,7 @@
 #proactive-cards li{align-items:flex-start;gap:.6rem} #proactive-cards button{flex-shrink:0;white-space:nowrap}
 #evidence small,#wiki-result small{display:block;overflow-wrap:anywhere;margin:.35rem 0}
 
+.scope-choices{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
 .proactive-actions{display:grid;gap:.35rem;flex-shrink:0} #review-launch-panel{margin:.6rem 0;border-left:2px solid currentColor;padding-left:.65rem}
 
 #project-results li,#review-launch-sources li{display:block;overflow-wrap:anywhere} #project-results li small{display:block;margin:.25rem 0} #project-results a{overflow-wrap:anywhere}

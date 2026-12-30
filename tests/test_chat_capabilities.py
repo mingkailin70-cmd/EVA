@@ -369,6 +369,17 @@ class ChatCapabilities(unittest.TestCase):
             clock[0]=10
             self.assertIsNone(cards.consume("me",card["draftToken"],1,at=now))
 
+    def test_second_pass_scope_question_preserves_only_tool(self):
+        for first in ('@EVA:{"reasoning":"high"}','@EVA:{'):
+            pending,proposal,diag={},{},{}
+            def second():
+                return ['@EVA:{"tool":"tasks.list","query":null}']
+            reply="".join(route_stream(iter(first),proposal,second,diag,deepen=second,clarification=pending))
+            self.assertEqual(pending,{"tool":"tasks.list"})
+            self.assertEqual(diag["schema_kind"],"missing_scope")
+            self.assertFalse(proposal)
+            self.assertIn("未执行",reply)
+
     def test_claim_after_prose(self):
         from chat_capabilities import guarded_answer, correction, NO_ACTION
         for text in ("稍等。已删除文件。","让我核对一下；邮件已经发送。","您的文件已经删除"):
