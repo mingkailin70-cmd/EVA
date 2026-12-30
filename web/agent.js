@@ -48,12 +48,26 @@ function report(result){
   yes.type=no.type='button';no.className='quiet';
   async function decide(action){
     if(decisionBusy)return;
+    let check=false;
     decisionBusy=true;yes.disabled=no.disabled=true;$('agent-start').disabled=true;
     try{
       const r=await post('/api/agent/decision',{proposal:d.proposal,action});
+      check=action!=='dismiss' && ['verify_required','unverified'].includes(r.state);
       writeStatus(r.text || r.note || r.error || '请刷新待办核对。');
-    }catch(_){writeStatus('连接中断，不能判断是否已处理，请从原待办页核对。');}
-    finally{decisionBusy=false;box.replaceChildren();$('agent-start').disabled=false;}
+    }catch(_){
+      check=action!=='dismiss';
+      writeStatus('连接中断，未收到结果，请核对待办。');
+    }finally{
+      decisionBusy=false;
+      if(check){
+        yes.textContent='核对改期结果';
+        yes.onclick=()=>decide('status');
+        yes.disabled=false;
+        no.hidden=true;
+        box.querySelector('h3').textContent='改期结果待核对';
+      }else box.replaceChildren();
+      $('agent-start').disabled=false;
+    }
   }
   yes.onclick=()=>decide('confirm');no.onclick=()=>decide('dismiss');
 }

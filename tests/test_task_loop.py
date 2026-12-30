@@ -32,6 +32,21 @@ class MoveRecovery(unittest.TestCase):
     def restart(self):
         return TaskLoop(self.connect, now=lambda: self.now)
 
+    def test_read_only_status_never_consumes_or_replays_proposal(self):
+        def status(loop,owner):
+            result,code=loop.decide(owner,self.key,"status")
+            self.assertEqual((code,result["writes"]),(200,0))
+            return result["state"]
+        self.assertEqual(status(self.loop,"owner"),"unverified")
+        self.assertIn(self.key,self.loop.pending)
+        self.assertEqual(self.loop.decide("owner",self.key,"confirm")[1],200)
+        loop=self.restart()
+        self.assertEqual(status(loop,"other"),"unverified")
+        self.assertEqual(status(loop,"owner"),"already_verified")
+        with closing(self.connect()) as db, db:
+            db.execute("UPDATE entries SET done=1")
+        self.assertEqual(status(loop,"owner"),"changed_since_commit")
+
     def test_lost_response_restart_and_later_edit(self):
         result, status = self.loop.decide("owner", self.key, "confirm")
         self.assertEqual(status, 200)

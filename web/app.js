@@ -94,12 +94,20 @@ function showPlan(plan){
   line('p',plan.time+'（北京时间）共 '+plan.together+' 条，包括：'+plan.other)
   line('p','待办 #'+plan.taskId+'：'+plan.title)
   if(!plan.proposal)return
-  line('p','只修改这条提醒：'+plan.time+' → '+plan.newTime+'。5 分钟内确认有效。')
+  const instruction=line('p','只修改这条提醒：'+plan.time+' → '+plan.newTime+'。5 分钟内确认有效。')
   const apply=line('button','确认改期')
   const dismiss=line('button','保持原样')
   apply.type=dismiss.type='button'
   dismiss.className='quiet'
   const owner=session
+  function offerCheck(message){
+    instruction.textContent='只读取这次改期的回执，不会重复提交。'
+    apply.textContent='核对改期结果'
+    apply.onclick=()=>decide('status')
+    dismiss.hidden=true
+    apply.disabled=false
+    el('metric').textContent=message
+  }
   async function decide(action){
     if(taskBusy||switching||streaming||session!==owner)return
     apply.disabled=dismiss.disabled=true
@@ -107,6 +115,10 @@ function showPlan(plan){
     try{
       const response=await post('/api/tasks/decision',{session:owner,proposal:plan.proposal,action})
       const result=await response.json()
+      if(action!=='dismiss' && (response.status>=500 || result.state==='unverified')){
+        offerCheck(result.text || result.error || '暂时无法核对改期结果。')
+        return
+      }
       if(!response.ok){
         if(result.review)showPlan(result.review)
         else clearPlan()
@@ -118,8 +130,8 @@ function showPlan(plan){
       }
       await refresh(false).catch(()=>notify('待办列表暂未刷新，请手动刷新。'))
     }catch(_){
-      clearPlan()
-      el('metric').textContent='没有收到确认结果，请先刷新核对，不要重复提交。'
+      if(action!=='dismiss')offerCheck('没有收到结果。核对只读取回执，不会再次改期。')
+      else {clearPlan();el('metric').textContent='未收到取消结果，请刷新待办。'}
     }finally{taskBusy=false;sessionBusy(false)}
   }
   apply.onclick=()=>decide('confirm')

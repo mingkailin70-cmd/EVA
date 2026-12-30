@@ -157,6 +157,13 @@ class TaskLoop:
     def decide(self, session, token, action):
         if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{48}", token):
             raise ValueError("token")
+        if action == "status":
+            # 只读核对必须早于取出提议，断线时原请求可能还在执行。
+            receipt = self._lookup_move(session, token)
+            if receipt is None:
+                return {"state": "unverified", "writes": 0,
+                        "text": "暂未查到有效回执，无法判断是否已改期。请稍后核对或刷新待办，勿重复提交。"}, 200
+            return {"state": receipt["state"], "writes": 0, "text": receipt["error"]}, 200
         if action not in ("confirm", "dismiss"):
             raise ValueError("action")
         with self.lock:
