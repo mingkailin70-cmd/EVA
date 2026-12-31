@@ -34,6 +34,7 @@ class FileNoticeWatch:
         self.current, self.subscribed, self.enabled = current, subscribed, enabled
         self.mode, self.event, self.lock = mode, None, RLock()
         self.captured, self.observer = False, None
+        self.closed = False
 
     def __init__(self, jobs, binding, current, subscribed, enabled, *, mode):
         self._scope(jobs, binding, current, subscribed, enabled, mode)
@@ -53,10 +54,10 @@ class FileNoticeWatch:
     def _grant(self, db):
         owner, _, _, project, *_ = self.binding
         try:
-            return (self.epoch is not None and owner not in self.jobs.host.access_pending
+            return (not self.closed and self.epoch is not None and owner not in self.jobs.host.access_pending
                     and self.jobs.epoch(db, owner) == self.epoch
                     and self.jobs.store.selected(owner) == project
-                    and self.current(*self.binding) is True)
+                    and self.current(*self.binding) is True and not self.closed)
         except Exception:
             return False
 
@@ -130,6 +131,7 @@ class FileNoticeWatch:
 
     def close(self):
         with self.lock:
+            self.closed = True
             self.event = None
             if self.mode == "metadata" and self.observer is not None:
                 self.observer.close()

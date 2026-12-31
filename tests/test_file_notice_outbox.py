@@ -214,3 +214,40 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(w.status(now)["state"],"uncertain")
         with closing(self.f.connect()) as db:
             self.assertEqual(db.execute("SELECT receipt_key FROM file_notice_claims").fetchone()[0],first["receipt_key"])
+
+    def test_closed_instance_cannot_deliver_reloaded_notice(self):
+        w=self.watch();self.touch();w.capture();now=self.ready(w)
+        w.close()
+        calls=[]
+        self.assertIsNone(w.dispatch(lambda *a:calls.append(a),now))
+        self.assertEqual(calls,[])
+        self.assertIsNone(w.status(now))
+        self.assertIsNotNone(self.restore(w,now).dispatch(self.sink,now))
+
+    def enroll(self,approved):
+        return self.f.jobs.enroll_file_notice(*self.binding[:-1],mode="metadata",
+            approved=approved,current=lambda *args:self.active and args[:-1]==self.binding[:-1],
+            subscribed=lambda b,s:self.subscribed and b[:-1]==self.binding[:-1],enabled=self.setting)
+
+    def test_host_grant_is_scoped_and_rechecked(self):
+        with self.assertRaises(Denied):
+            self.enroll(lambda *_:False)
+        def changed(mode,binding):
+            with closing(self.f.connect()) as db,db:
+                db.execute("UPDATE memory_acl_epoch SET rev=rev+1 WHERE session='alice'")
+            return True
+        with self.assertRaises(Denied):
+            self.enroll(changed)
+        grants=[]
+        def approve(mode,binding):
+            grants.append((mode,binding))
+            return True
+        w=self.enroll(approve)
+        self.addCleanup(w.close)
+        self.assertEqual(grants,[("metadata",w.binding)])
+        self.assertEqual(w.binding[:-1],self.binding[:-1])
+        self.assertNotEqual(w.binding[-1],self.binding[-1])
+        self.touch()
+        self.assertEqual(w.capture()["state"],"pending")
+        self.active=False
+        self.assertIsNone(w.dispatch(self.sink,self.ready(w)))

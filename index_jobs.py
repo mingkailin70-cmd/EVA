@@ -88,6 +88,8 @@ def validated_changes(raw,row,manifest):
     except (ValueError,TypeError,KeyError,AttributeError):return None
 
 def initialize(db):
+    from ports.environment.file_notice_outbox import initialize as initialize_notices
+    initialize_notices(db)
     db.execute("""CREATE TABLE IF NOT EXISTS project_index_jobs(
       owner TEXT NOT NULL,project TEXT NOT NULL,job TEXT NOT NULL,base_gen TEXT NOT NULL,target_gen TEXT NOT NULL,
       acl_epoch INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('accepted','reading','indexing','completed','cancelled','interrupted','failed','unknown')),
@@ -102,6 +104,40 @@ class IndexJobs:
     def __init__(self,connect,fence,host,store):
         self.connect,self.fence,self.host,self.store=connect,fence,host,store
         self.execution=threading.Lock()
+    def enroll_file_notice(self,owner,session,task,project,generation,file_id,sha256,
+                           *,mode,approved,current,subscribed,enabled):
+        """Trusted host only. Bind consent to a registered version, never a client path."""
+        from ports.environment.file_notice_outbox import FileNoticeOutbox
+        scope=(owner,session,task,project,generation,file_id,sha256)
+        if mode not in ("metadata","refresh") or not all(
+                type(x) is str and 1<=len(x)<=128 for x in scope):
+            raise Denied()
+        if not all(callable(f) for f in (approved,current,subscribed,enabled)):
+            raise Denied()
+        def check():
+            with self.host.lock,self.store.lock,closing(self.db(True)) as db:
+                epoch=self.epoch(db,owner)
+                if epoch is None or owner in self.host.access_pending or enabled() is not True:
+                    raise Denied()
+                key,gen,data=self.store.source_catalog(owner)
+                if (key,gen)!=(project,generation) or not any(
+                        item["fileId"]==file_id and item["sha256"]==sha256 for item in data["files"]):
+                    raise Denied()
+                return epoch
+        version=check()
+        binding=(*scope,secrets.token_hex(16))
+        # Never hold a database or host lock while waiting for consent.
+        if approved(mode,binding) is not True:
+            raise Denied()
+        with self.host.lock,self.store.lock:
+            if check()!=version:
+                raise Denied()
+            watch=FileNoticeOutbox(self,binding,current,subscribed,enabled,mode=mode)
+            if watch.epoch!=version:
+                watch.close()
+                raise Denied()
+            return watch
+
     def db(self,short=False):
         d=(self.fence if short else self.connect)();d.row_factory=sqlite3.Row;return d
     @staticmethod
