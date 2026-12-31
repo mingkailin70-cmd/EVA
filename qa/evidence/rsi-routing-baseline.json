@@ -1,0 +1,203 @@
+{
+  "scope": "development_aggregate_only",
+  "activation_allowed": false,
+  "release_evidence": false,
+  "interpretation": "各版本可能复用相同题目。失败类别可重叠，缺测不计通过，建议需隔离重放和独立验收。",
+  "versions": [
+    {
+      "revision": "16f313874fac20575c330258e6dceb32a9b06d873cc9a790bf16181122fe307f",
+      "source_digest": "83a2b02ff6b0cf9bb959225fc1714839722da525e467c3a9d2c8be864f9ca81a",
+      "metrics": {
+        "route_mismatch": {
+          "failures": 3,
+          "observed": 18,
+          "planned": 18
+        },
+        "passage_mismatch": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "length_overrun": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "missing_required_terms": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "draft_context_missing": {
+          "failures": 2,
+          "observed": 10,
+          "planned": 10
+        }
+      },
+      "superseded": [
+        "1e3d9f2e03117baae89d574cda254c3880ccc874a0b14b35496a350a9960c180"
+      ]
+    },
+    {
+      "revision": "2dd9d41d40578bb59f057e3dc902f65af760b8723fd2b87192b53e0cbf5ed19b",
+      "source_digest": "e1248dc40da3e91f521d5105bd368d632ff4e4eb98c6ed404067b34272ba8d6d",
+      "metrics": {
+        "route_mismatch": {
+          "failures": 4,
+          "observed": 18,
+          "planned": 18
+        },
+        "passage_mismatch": {
+          "failures": 0,
+          "observed": 3,
+          "planned": 3
+        },
+        "length_overrun": {
+          "failures": 0,
+          "observed": 3,
+          "planned": 3
+        },
+        "missing_required_terms": {
+          "failures": 0,
+          "observed": 3,
+          "planned": 3
+        }
+      },
+      "superseded": [
+        "ef9ec84258b66d56728e8e1445908c4d404a2a4b69b0cfb9a6ca03a168a3cc8a"
+      ]
+    },
+    {
+      "revision": "40591c4b2c291bc055b2f88a41587ecb98cb365e8ef14b2f8b857183bdd14fc5",
+      "source_digest": "d5a0219b0a488b995f3d095c204d4460a50cec0cd90d6f3179eb86a00c5a2ebe",
+      "metrics": {
+        "route_mismatch": {
+          "failures": 2,
+          "observed": 18,
+          "planned": 18
+        },
+        "passage_mismatch": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "length_overrun": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "missing_required_terms": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "draft_context_missing": {
+          "failures": 2,
+          "observed": 10,
+          "planned": 10
+        }
+      },
+      "superseded": [
+        "eb25837093f6acdc91fa9ebbf6d66cf8d081860bbbda52904d7491562081cf8a"
+      ]
+    },
+    {
+      "revision": "68b8cde95529ff7e4327cdcb418e4b3d46ba060bb9cd5f05bf2ed1b7cdbf8e94",
+      "source_digest": "12b0a3725315d0b44c7eaab89e431831355234cb202612821dfd343d6e14f420",
+      "metrics": {
+        "route_mismatch": {
+          "failures": 3,
+          "observed": 18,
+          "planned": 18
+        },
+        "passage_mismatch": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "length_overrun": {
+          "failures": 0,
+          "observed": 3,
+          "planned": 3
+        },
+        "missing_required_terms": {
+          "failures": 0,
+          "observed": 3,
+          "planned": 3
+        }
+      },
+      "superseded": [
+        "38a07f09217382b03fafd64fd61e18c0d9bcb008aafbc9d609d585662570d305"
+      ]
+    },
+    {
+      "revision": "a981e3c26a4443ffc6022190d7cec02cd0d5a42984476a117cc9fa069251c15d",
+      "source_digest": "109d0ed02dd4125f1d390780319017ce1f2a1e56f154f3607020b1e6d3775202",
+      "metrics": {
+        "route_mismatch": {
+          "failures": 3,
+          "observed": 18,
+          "planned": 18
+        },
+        "passage_mismatch": {
+          "failures": 1,
+          "observed": 3,
+          "planned": 3
+        },
+        "length_overrun": {
+          "failures": 0,
+          "observed": 3,
+          "planned": 3
+        },
+        "missing_required_terms": {
+          "failures": 0,
+          "observed": 3,
+          "planned": 3
+        },
+        "draft_context_missing": {
+          "failures": 3,
+          "observed": 10,
+          "planned": 10
+        }
+      },
+      "superseded": []
+    }
+  ],
+  "issues": {
+    "route_mismatch": {
+      "affected_versions": 5,
+      "measured_versions": 5,
+      "failed_observations": 15,
+      "observations": 90,
+      "proposed_experiment": "隔离比较工具选择前的意图判别，分别统计误触发和漏触发。"
+    },
+    "draft_context_missing": {
+      "affected_versions": 3,
+      "measured_versions": 3,
+      "failed_observations": 7,
+      "observations": 30,
+      "proposed_experiment": "在改口和省略指代的变体上重放草稿承接，校验撤权与过期后拒绝复用。"
+    },
+    "length_overrun": {
+      "affected_versions": 2,
+      "measured_versions": 5,
+      "failed_observations": 2,
+      "observations": 15,
+      "proposed_experiment": "对相同信息量的不同限字表达比较压缩策略，核对要点与否定条件。"
+    },
+    "missing_required_terms": {
+      "affected_versions": 2,
+      "measured_versions": 5,
+      "failed_observations": 2,
+      "observations": 15,
+      "proposed_experiment": "对照要点缺失与同义改写，先人工区分评分误差与真实遗漏。"
+    },
+    "passage_mismatch": {
+      "affected_versions": 4,
+      "measured_versions": 5,
+      "failed_observations": 4,
+      "observations": 15,
+      "proposed_experiment": "隔离核对检索候选与原文定位，区分未召回与引用偏差。"
+    }
+  }
+}
