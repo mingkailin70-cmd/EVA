@@ -22,13 +22,8 @@ def initialize(db):
         attempt TEXT, PRIMARY KEY(owner,binding_sha), UNIQUE(owner,receipt_key))""")
 
 
-class FileNoticeOutbox(FileNoticeWatch):
-    """Use the existing observer and guards, with a durable local handoff.
-
-    Only a trusted controller may reconstruct the exact original binding and ACL
-    subscription; its current callback must permanently reject revoked watch IDs.
-    No serialized event or transport result is accepted from the model/UI.
-    """
+class NoticeOutbox:
+    """Shared host-only durable dispatch state machine. Subclasses supply live evidence guards."""
 
     def _binding_sha(self):
         return sha256(json.dumps([self.mode, *self.binding], separators=(",", ":"),
@@ -50,46 +45,6 @@ class FileNoticeOutbox(FileNoticeWatch):
         if actual is None or dict(actual) != expected or bool(claim) != (state != "pending"):
             raise sqlite3.IntegrityError("notice_transition_not_persisted")
 
-    def _candidate(self, db, now):
-        if self.event is None or not self._grant(db) or self.enabled() is not True:
-            return None
-        factory = pending_metadata_notices if self.mode == "metadata" else pending_file_notices
-        notices = factory([self.event], now=now,
-            authorized=lambda *args: self._source(db, *args),
-            subscribed=lambda wid, status: self.subscribed(self.binding, status),
-            enabled=True)
-        if not notices:
-            return None
-        n = notices[0]
-        if (self.enabled() is not True or self.subscribed(self.binding, n["status"]) is not True
-                or not self._source(db, self.event["watch_id"], self.event["source_revision"],
-                                    self.event.get("target_revision"))):
-            return None
-        return n
-
-    def _load(self, db, row, now):
-        if row is None or row["acl_epoch"] != self.epoch or not self._grant(db):
-            return None
-        event = dict(status=row["status"], watch_id=self.binding[-1],
-                     source_revision=self.binding[4], observed_at=row["observed_at"],
-                     observation="file_metadata_only" if self.mode=="metadata" else "registered_refresh_receipt")
-        if self.mode == "refresh":
-            event["target_revision"] = row["target_revision"]
-        elif row["target_revision"] is not None:
-            return None
-        self.event = event
-        notice = self._candidate(db, now)
-        if notice is None or notice["receipt_key"] != row["receipt_key"]:
-            self.event = None
-            return None
-        return notice
-
-    def capture(self):
-        # 先完成现有可信观察，再在同一授权锁内耐久化；只有提交后才报告排队。
-        with self.lock, self.jobs.host.lock, self.jobs.store.lock:
-            super().capture()
-            return self.queue()
-
     def queue(self, now=None):
         """Retry persistence of the same in-memory observation after a DB failure."""
         now = now or datetime.now(timezone.utc)
@@ -103,7 +58,7 @@ class FileNoticeOutbox(FileNoticeWatch):
                 (owner,binding_sha,acl_epoch,receipt_key,status,target_revision,observed_at,state)
                 VALUES(?,?,?,?,?,?,?,'pending')""",
                 (owner,self._binding_sha(),self.epoch,n["receipt_key"],n["status"],
-                 self.event.get("target_revision"),n["observed_at"]))
+                 self._target_revision(n),n["observed_at"]))
             row = self._row(db)
             if (row is None or row["acl_epoch"] != self.epoch
                     or row["receipt_key"] != n["receipt_key"]):
@@ -116,23 +71,6 @@ class FileNoticeOutbox(FileNoticeWatch):
             if self._load(db, row, now) is None:
                 return None
             return {"state":row["state"],"receipt_key":row["receipt_key"]}
-
-    @classmethod
-    def restore(cls, jobs, binding, current, subscribed, enabled, *, mode, now=None):
-        """Host restores only an exact prior enrollment, never reopens a file."""
-        now = now or datetime.now(timezone.utc)
-        binding = tuple(binding)
-        if len(binding) != 8 or not all(type(x) is str and 1 <= len(x) <= 128 for x in binding):
-            raise ValueError("invalid_file_notice_scope")
-        obj = cls.__new__(cls)
-        obj._scope(jobs,binding,current,subscribed,enabled,mode)
-        obj.captured = True
-        with jobs.host.lock,jobs.store.lock,closing(jobs.db(True)) as db:
-            row = obj._row(db)
-            obj.epoch = row["acl_epoch"] if row is not None else None
-            if obj._load(db,row,now) is None:
-                raise Denied()
-        return obj
 
     def status(self, now=None):
         now = now or datetime.now(timezone.utc)
@@ -227,3 +165,72 @@ class FileNoticeOutbox(FileNoticeWatch):
     def claim(self, now=None):
         # 可靠模式必须走 dispatch + reconcile，不提供会把认领误作送达的旧接口。
         raise Denied()
+
+
+class FileNoticeOutbox(NoticeOutbox, FileNoticeWatch):
+    """Use the existing observer and guards, with a durable local handoff.
+
+    Only a trusted controller may reconstruct the exact original binding and ACL
+    subscription; its current callback must permanently reject revoked watch IDs.
+    No serialized event or transport result is accepted from the model/UI.
+    """
+
+    def _target_revision(self, notice):
+        return self.event.get("target_revision")
+
+    def _candidate(self, db, now):
+        if self.event is None or not self._grant(db) or self.enabled() is not True:
+            return None
+        factory = pending_metadata_notices if self.mode == "metadata" else pending_file_notices
+        notices = factory([self.event], now=now,
+            authorized=lambda *args: self._source(db, *args),
+            subscribed=lambda wid, status: self.subscribed(self.binding, status),
+            enabled=True)
+        if not notices:
+            return None
+        n = notices[0]
+        if (self.enabled() is not True or self.subscribed(self.binding, n["status"]) is not True
+                or not self._source(db, self.event["watch_id"], self.event["source_revision"],
+                                    self.event.get("target_revision"))):
+            return None
+        return n
+
+    def _load(self, db, row, now):
+        if row is None or row["acl_epoch"] != self.epoch or not self._grant(db):
+            return None
+        event = dict(status=row["status"], watch_id=self.binding[-1],
+                     source_revision=self.binding[4], observed_at=row["observed_at"],
+                     observation="file_metadata_only" if self.mode=="metadata" else "registered_refresh_receipt")
+        if self.mode == "refresh":
+            event["target_revision"] = row["target_revision"]
+        elif row["target_revision"] is not None:
+            return None
+        self.event = event
+        notice = self._candidate(db, now)
+        if notice is None or notice["receipt_key"] != row["receipt_key"]:
+            self.event = None
+            return None
+        return notice
+
+    def capture(self):
+        # 先完成现有可信观察，再在同一授权锁内耐久化；只有提交后才报告排队。
+        with self.lock, self.jobs.host.lock, self.jobs.store.lock:
+            super().capture()
+            return self.queue()
+
+    @classmethod
+    def restore(cls, jobs, binding, current, subscribed, enabled, *, mode, now=None):
+        """Host restores only an exact prior enrollment, never reopens a file."""
+        now = now or datetime.now(timezone.utc)
+        binding = tuple(binding)
+        if len(binding) != 8 or not all(type(x) is str and 1 <= len(x) <= 128 for x in binding):
+            raise ValueError("invalid_file_notice_scope")
+        obj = cls.__new__(cls)
+        obj._scope(jobs,binding,current,subscribed,enabled,mode)
+        obj.captured = True
+        with jobs.host.lock,jobs.store.lock,closing(jobs.db(True)) as db:
+            row = obj._row(db)
+            obj.epoch = row["acl_epoch"] if row is not None else None
+            if obj._load(db,row,now) is None:
+                raise Denied()
+        return obj

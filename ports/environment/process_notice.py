@@ -65,9 +65,17 @@ class ProcessNotice:
                 # Do not re-open a PID after it terminates or its identity is lost.
                 self._observation.close()
                 self._terminal = event
+            return self.pending(claimed=claimed, enabled=True)
+
+    def pending(self, *, now=None, claimed=(), enabled=False):
+        """Recheck an already sealed event without another OS observation."""
+        with self._lock:
+            self._check()
+            if enabled is not True or self._terminal is None:
+                return []
             event = self._terminal
             notices = pending_notices(
-                (event,), now=datetime.now(timezone.utc), claimed=claimed,
+                (event,), now=now or datetime.now(timezone.utc), claimed=claimed,
                 enabled=True,
                 authorized=lambda wid, rev: self._permitted(wid, rev, event["status"]))
             self._check()
