@@ -54,11 +54,13 @@ class SourceReapprovalTests(unittest.TestCase):
     def test_actual_csv_changed_requires_reapproval_old_index_preserved(self):
         source,key=self.register_csv()
         before=self.metadata(key)
-        source.write_bytes(b"metric,value\nchosen,999\n")
+        # Short decimal fragments can occur in unrelated random job IDs.
+        source.write_bytes(b"metric,value\nprivate-fixture-row,999182736451\n")
         result=self.failed_job(key)
         self.assertEqual(result["reason"],"source_scope_reapproval")
         self.assertEqual(self.metadata(key),before)
-        self.assertNotIn("999",json.dumps(result))
+        self.assertNotIn("private-fixture-row",json.dumps(result))
+        self.assertNotIn("999182736451",json.dumps(result))
         self.assertNotIn(source.name,json.dumps(result))
 
     def test_unrecognized_exception_is_generic_and_never_leaked(self):
