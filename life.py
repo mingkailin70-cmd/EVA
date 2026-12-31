@@ -91,8 +91,8 @@ def recall(db, session, question, *, topic_filter=None):
                   ('求职','简历','找工作','面试','应聘','职业方向','职业发展','开发的工作')]:
         if any(t in question for t in group):
             themes.append(group)
-    rows=db.execute("SELECT id,content FROM entries WHERE kind='memory' AND (review_at IS NULL OR review_at>?) ORDER BY id DESC",
-                    (datetime.now(UTC).isoformat(),)).fetchall()
+    # 统一用画像的时间点校验，不按带时区的 ISO 字符串字典序预筛。
+    rows=db.execute("SELECT id,content FROM entries WHERE kind='memory' ORDER BY id DESC").fetchall()
     active = profile_local.active_ids(db,session)
     rows = [row for row in rows if row["id"] in active and (topic_filter is None or topic_filter(row["content"]))]
     vectors=semantic_local.scores(question,rows)
@@ -112,8 +112,10 @@ def recall(db, session, question, *, topic_filter=None):
     # 语义排序期间可能撤权、到期或原地纠正。仅保留当前仍可用且原文
     # 未变的候选；同 id 的新内容不能沿用旧内容的分数。
     current = set(profile_local._active(db, session)[1])
-    return [text for _, eid, text in sorted(ranked, reverse=True)
-            if (eid, text) in current][:3]
+    # 同文只占一个召回位置。按原文精确去重，不合并限定或否定不同的偏好。
+    distinct = dict.fromkeys(text for _, eid, text in sorted(ranked, reverse=True)
+                             if (eid, text) in current)
+    return list(distinct)[:3]
 
 
 # Split before forming Chinese bigrams: "我习" and "惯的" should never
