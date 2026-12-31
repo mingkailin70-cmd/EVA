@@ -178,6 +178,8 @@ def identify(port, root, key, name):
 def matrix_path(model):
     # 不同执行器版本隔离；恢复时只接续同配置、同组的可见回复。
     files = ("p7_dialog.py", "sse_telemetry.py", "p7_window.py")
+    if model=="qwen":
+        files += ("p7_qwen.py","decode_metrics.py","../engine.py")
     digest = hashlib.sha256(DIGEST.encode())
     for file in files:
         digest.update((TREE/"qa"/file).read_bytes())
@@ -203,7 +205,7 @@ def pending(groups, path):
     require(next(cursor, None) is None, "unexpected checkpoint data")
 
 
-def screen(output, model, port, key, deadline):
+def screen(output, model, port, key, deadline, *, native=None):
     from qa.p7_dialog import messages, scope
     from qa.sse_telemetry import local_completion
     path = matrix_path(model)
@@ -216,8 +218,14 @@ def screen(output, model, port, key, deadline):
                 if remaining < 16:
                     return dict(attempted=count, ledger=path.name)
                 try:
-                    answer, metrics = local_completion(port,model,messages(group,replies),
-                        key=key,tokens=512,seconds=remaining,llama_b13718=model in LLAMA_MODELS)
+                    if native is not None:
+                        from qa.p7_qwen import native_completion
+                        require(model=="qwen", "wrong native engine")
+                        answer, metrics = native_completion(native,messages(group,replies),seconds=remaining)
+                    else:
+                        require(model!="qwen","native engine missing")
+                        answer, metrics = local_completion(port,model,messages(group,replies),
+                            key=key,tokens=512,seconds=remaining,llama_b13718=model in LLAMA_MODELS)
                 except TimeoutError:
                     answer, metrics = "", dict(usable=False,timeout=True)
                 row = dict(id=group["id"], turn=len(replies), matrix=DIGEST,
@@ -297,6 +305,30 @@ def worker(output):
         return candidate_window(output, matrix=model=="screen-neutrino")
     if model in LLAMA_MODELS:
         return candidate_window(output,model,matrix=True)
+    if model=="screen-qwen":
+        # A fresh Job worker only. Fixed assets, no server, personal DB or production log.
+        from qa.model_window import ROOT
+        require("engine" not in sys.modules and not any(k.startswith("EVA_") for k in os.environ),
+                "native worker environment")
+        os.environ.update(EVA_ENGINE_ASSETS=str(ROOT),EVA_CONTEXT="16384")
+        import engine
+        with tempfile.TemporaryDirectory() as tmp, resource_window() as stats:
+            engine.ROOT=Path(tmp)
+            (engine.ROOT/"state").mkdir()
+            native=engine.Engine()
+            begin=time.monotonic()
+            try:
+                native.start()
+                require(native.ready(),"native model unavailable")
+                setup=time.monotonic()-begin
+                decode=screen(output,"qwen",None,None,begin+83,native=native)
+            finally:
+                native.shutdown()
+        result=dict(model="qwen",scored=False,setup_seconds=round(setup,3),resources=stats,
+                    decode=decode,allocated_context=16384,input_plus_output_cap=8192,
+                    warmup=True,effort="off",temperature=None)
+        (output/"summary.json").write_text(json.dumps(result,indent=2),"utf8")
+        return
     require(model=="qwen","unknown candidate")
     groups = frozen()[:8]
     require(all(g["runner"]=="qa.blind_chat" for g in groups),"wrong adapter")
@@ -318,8 +350,20 @@ def launch(model="qwen"):
     frozen()
     require(not subprocess.check_output(["git","status","--porcelain"],cwd=TREE),"dirty tree")
     with exclusive(TREE/"state/qa-model-window.lock"):
+        if model in LLAMA_MODELS or model=="screen-qwen":
+            target="qwen" if model=="screen-qwen" else model
+            path=matrix_path(target)
+            prior=list((LAB/"results").glob(target+"-512-*.jsonl"))
+            require(not prior or path in prior, "prior configuration exists; review before rerun")
+            if target=="qwen":
+                from qa.model_window import ROOT
+                require((ROOT/"models/IQ4_XS/tokenizer.json").is_file() and
+                        (ROOT/"runtime/PolyStrata/strata-poly.exe").is_file(),"missing native assets")
+                if path.exists():
+                    from qa.p7_report import summarize
+                    summarize(path,frozen())
+            require(list(pending(frozen(),path)),"matrix already finished")
         if model in LLAMA_MODELS:
-            require(list(pending(frozen(),matrix_path(model))),"matrix already finished")
             llama_command(model,verify=True)
         if model=="screen-neutrino":
             require(not list((LAB/"results").glob("neutrino-2-512-*.jsonl")), "prior screen exists")
@@ -347,6 +391,8 @@ if __name__ == "__main__":
         launch("screen-neutrino")
     elif sys.argv[1:]==["--pilot-neutrino"]:
         launch("neutrino-2")
+    elif sys.argv[1:]==["--screen-qwen"]:
+        launch("screen-qwen")
     elif sys.argv[1:]==["--pilot-qwen"]:
         launch()
     elif len(sys.argv)==3 and sys.argv[1]=="--worker":

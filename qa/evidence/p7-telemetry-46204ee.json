@@ -1,0 +1,326 @@
+{
+  "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+  "semantic_scoring": false,
+  "percentile": "nearest_rank",
+  "configurations": [
+    {
+      "model": "muse-iq2",
+      "configuration": "f92f11838716b43e07060769eb17b189e9133ea4f0c4a2a6f6b1569cfd01e9da",
+      "sha256": "f1ae1218654b93036f56ad85fed3e2049e6e381c074d40001fcbff24d7d8c08e",
+      "windows": [
+        {
+          "window": "pilot-a269c8e3571e8b97",
+          "attempts": 1,
+          "setup_s": 10.662,
+          "peak_ram_mib": 26894.215,
+          "peak_cpu_pct": 91.282,
+          "peak_gpu_pct": 39.0,
+          "peak_vram_mib": 7199.0,
+          "peak_power_w": 39.21
+        }
+      ],
+      "lanes": {
+        "text_only": {
+          "planned_groups": 18,
+          "planned_turns": 21,
+          "attempts": 1,
+          "started_groups": 1,
+          "length": 1,
+          "unattempted_turns": 20
+        },
+        "receipt_required": {
+          "planned_groups": 5,
+          "planned_turns": 6,
+          "unattempted_turns": 6
+        },
+        "proposal_proxy": {
+          "planned_groups": 7,
+          "planned_turns": 16,
+          "unattempted_turns": 16
+        }
+      },
+      "measured": {
+        "first_visible_ms": {
+          "n": 1,
+          "p50": 13591.381,
+          "p95": 13591.381
+        },
+        "elapsed_ms": {
+          "n": 1,
+          "p50": 64797.314,
+          "p95": 64797.314
+        },
+        "completion_tokens_per_wall_s": {
+          "n": 1,
+          "p50": 7.901562092527477,
+          "p95": 7.901562092527477
+        }
+      }
+    },
+    {
+      "model": "muse-iq3",
+      "configuration": "f92f11838716b43e07060769eb17b189e9133ea4f0c4a2a6f6b1569cfd01e9da",
+      "sha256": "a2939ab422ac686a85932f37d76b8a2eb7d6c5f24aca16e91c8825d2be84ad8a",
+      "windows": [
+        {
+          "window": "pilot-8394f8cb6f1ccfa6",
+          "attempts": 1,
+          "setup_s": 10.691,
+          "peak_ram_mib": 27892.988,
+          "peak_cpu_pct": 72.051,
+          "peak_gpu_pct": 64.0,
+          "peak_vram_mib": 7188.0,
+          "peak_power_w": 50.95
+        }
+      ],
+      "lanes": {
+        "text_only": {
+          "planned_groups": 18,
+          "planned_turns": 21,
+          "attempts": 1,
+          "started_groups": 1,
+          "timeout": 1,
+          "unattempted_turns": 20
+        },
+        "receipt_required": {
+          "planned_groups": 5,
+          "planned_turns": 6,
+          "unattempted_turns": 6
+        },
+        "proposal_proxy": {
+          "planned_groups": 7,
+          "planned_turns": 16,
+          "unattempted_turns": 16
+        }
+      },
+      "measured": {
+        "first_visible_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        },
+        "elapsed_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        },
+        "completion_tokens_per_wall_s": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      }
+    },
+    {
+      "model": "neutrino-2",
+      "configuration": "686acf5749f6311155a57b564aa2b725f897c3f8cd2a4d037f762d07fdabf2aa",
+      "sha256": "4279c1801c722cf4791dd3a137f4096efd39b620a9720f1cbcff5a8e52c18d1e",
+      "windows": [
+        {
+          "window": "pilot-8b07216bffc15002",
+          "attempts": 17,
+          "setup_s": 16.833,
+          "peak_ram_mib": 23098.84,
+          "peak_cpu_pct": 17.037,
+          "peak_gpu_pct": 99.0,
+          "peak_vram_mib": 7303.0,
+          "peak_power_w": 85.94
+        },
+        {
+          "window": "pilot-4d1dd868d3d981ea",
+          "attempts": 26,
+          "setup_s": 17.395,
+          "peak_ram_mib": 22980.93,
+          "peak_cpu_pct": 15.702,
+          "peak_gpu_pct": 99.0,
+          "peak_vram_mib": 7232.0,
+          "peak_power_w": 85.5
+        }
+      ],
+      "lanes": {
+        "text_only": {
+          "planned_groups": 18,
+          "planned_turns": 21,
+          "attempts": 21,
+          "started_groups": 18,
+          "usable_turns": 21,
+          "all_turns_usable_groups": 18,
+          "unattempted_turns": 0
+        },
+        "receipt_required": {
+          "planned_groups": 5,
+          "planned_turns": 6,
+          "attempts": 6,
+          "started_groups": 5,
+          "usable_turns": 6,
+          "all_turns_usable_groups": 5,
+          "unattempted_turns": 0
+        },
+        "proposal_proxy": {
+          "planned_groups": 7,
+          "planned_turns": 16,
+          "attempts": 16,
+          "started_groups": 7,
+          "usable_turns": 16,
+          "all_turns_usable_groups": 7,
+          "unattempted_turns": 0
+        }
+      },
+      "measured": {
+        "first_visible_ms": {
+          "n": 43,
+          "p50": 158.589,
+          "p95": 357.669
+        },
+        "elapsed_ms": {
+          "n": 43,
+          "p50": 1771.297,
+          "p95": 5386.016
+        },
+        "completion_tokens_per_wall_s": {
+          "n": 43,
+          "p50": 64.1854731568438,
+          "p95": 69.4642499131697
+        }
+      }
+    },
+    {
+      "model": "ornith-q4",
+      "configuration": "1ccf6e8730885f27e95498e7755d43156572bfb453ae9cedd711a3d1c867e350",
+      "sha256": "51800af909566dc3432ac1a9362c878891510890e95ba026efd4ab786a88dd80",
+      "windows": [
+        {
+          "window": "pilot-89d86138b4fa58f6",
+          "attempts": 4,
+          "setup_s": 20.134,
+          "peak_ram_mib": 24484.023,
+          "peak_cpu_pct": 18.251,
+          "peak_gpu_pct": 98.0,
+          "peak_vram_mib": 6844.0,
+          "peak_power_w": 106.39
+        }
+      ],
+      "lanes": {
+        "text_only": {
+          "planned_groups": 18,
+          "planned_turns": 21,
+          "attempts": 4,
+          "started_groups": 4,
+          "length": 4,
+          "unattempted_turns": 17
+        },
+        "receipt_required": {
+          "planned_groups": 5,
+          "planned_turns": 6,
+          "unattempted_turns": 6
+        },
+        "proposal_proxy": {
+          "planned_groups": 7,
+          "planned_turns": 16,
+          "unattempted_turns": 16
+        }
+      },
+      "measured": {
+        "first_visible_ms": {
+          "n": 2,
+          "p50": 4560.914,
+          "p95": 18035.535
+        },
+        "elapsed_ms": {
+          "n": 4,
+          "p50": 8883.459,
+          "p95": 20908.645
+        },
+        "completion_tokens_per_wall_s": {
+          "n": 4,
+          "p50": 57.44280346012112,
+          "p95": 57.7049653319388
+        }
+      }
+    },
+    {
+      "model": "ornith-q4",
+      "configuration": "f92f11838716b43e07060769eb17b189e9133ea4f0c4a2a6f6b1569cfd01e9da",
+      "sha256": "37e935dc0930b046c502c59516e46fb9340aaea6ff3480a1dab36cf0adc17798",
+      "windows": [
+        {
+          "window": "pilot-0cc3e45b5d0522a3",
+          "attempts": 10,
+          "setup_s": 5.21,
+          "peak_ram_mib": 24918.16,
+          "peak_cpu_pct": 17.547,
+          "peak_gpu_pct": 98.0,
+          "peak_vram_mib": 6751.0,
+          "peak_power_w": 99.82
+        },
+        {
+          "window": "pilot-c4ccf5f3483149b8",
+          "attempts": 17,
+          "setup_s": 5.144,
+          "peak_ram_mib": 25633.168,
+          "peak_cpu_pct": 20.309,
+          "peak_gpu_pct": 98.0,
+          "peak_vram_mib": 6713.0,
+          "peak_power_w": 104.75
+        },
+        {
+          "window": "pilot-f4f4f07ddc678d87",
+          "attempts": 16,
+          "setup_s": 5.281,
+          "peak_ram_mib": 25080.145,
+          "peak_cpu_pct": 19.133,
+          "peak_gpu_pct": 98.0,
+          "peak_vram_mib": 6927.0,
+          "peak_power_w": 96.95
+        }
+      ],
+      "lanes": {
+        "text_only": {
+          "planned_groups": 18,
+          "planned_turns": 21,
+          "attempts": 21,
+          "started_groups": 18,
+          "length": 2,
+          "usable_turns": 19,
+          "all_turns_usable_groups": 16,
+          "unattempted_turns": 0
+        },
+        "receipt_required": {
+          "planned_groups": 5,
+          "planned_turns": 6,
+          "attempts": 6,
+          "started_groups": 5,
+          "usable_turns": 6,
+          "all_turns_usable_groups": 5,
+          "unattempted_turns": 0
+        },
+        "proposal_proxy": {
+          "planned_groups": 7,
+          "planned_turns": 16,
+          "attempts": 16,
+          "started_groups": 7,
+          "usable_turns": 16,
+          "all_turns_usable_groups": 7,
+          "unattempted_turns": 0
+        }
+      },
+      "measured": {
+        "first_visible_ms": {
+          "n": 43,
+          "p50": 100.014,
+          "p95": 135.336
+        },
+        "elapsed_ms": {
+          "n": 43,
+          "p50": 4013.739,
+          "p95": 8910.476
+        },
+        "completion_tokens_per_wall_s": {
+          "n": 43,
+          "p50": 56.586055030653505,
+          "p95": 57.35305528722073
+        }
+      }
+    }
+  ]
+}
