@@ -31,15 +31,23 @@ def save(db, query, now):
         raise ValueError("提醒时间已过，请重新指定。")
     utc=due.astimezone(timezone.utc)
     start=utc.replace(second=0,microsecond=0)
-    existing=db.execute("""SELECT id,due FROM entries WHERE kind='task' AND done=0 AND content=?
-        AND julianday(due)>=julianday(?) AND julianday(due)<julianday(?)
-        AND julianday(due)>julianday(?) ORDER BY julianday(due),id LIMIT 1""",
-        (title,start.isoformat(),(start+timedelta(minutes=1)).isoformat(),now.isoformat())).fetchone()
-    if existing:
-        actual=datetime.fromisoformat(existing[1])
-        if actual.tzinfo is None or not (start<=actual<start+timedelta(minutes=1)) or actual<=now:
+    # SQLite julianday loses submillisecond precision. Use it only to narrow
+    # candidates, then compare the actual instants before issuing a receipt.
+    end=start+timedelta(minutes=1)
+    padding=timedelta(milliseconds=1)
+    rows=db.execute("""SELECT id,due FROM entries WHERE kind='task' AND done=0 AND content=?
+        AND julianday(due) BETWEEN julianday(?) AND julianday(?)""",
+        (title,(start-padding).isoformat(),(end+padding).isoformat()))
+    matches=[]
+    for key,stamp in rows:
+        actual=datetime.fromisoformat(stamp)
+        if actual.tzinfo is None:
             raise RuntimeError("cannot verify reminder time")
-        return dict(state="already_exists",writes=0,id=existing[0],
+        if start<=actual<end and actual>now:
+            matches.append((actual,key))
+    if matches:
+        actual,key=min(matches)
+        return dict(state="already_exists",writes=0,id=key,
                     when=actual.astimezone(BJ).strftime("%Y-%m-%d %H:%M:%S"))
     stamp=utc.isoformat()
     key=db.execute("INSERT INTO entries(kind,content,due) VALUES ('task',?,?)",(title,stamp)).lastrowid

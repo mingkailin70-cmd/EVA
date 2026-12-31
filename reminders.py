@@ -71,7 +71,23 @@ def acknowledge(connect, entry_id, due):
                 AND EXISTS(SELECT 1 FROM life_rules WHERE id=life_inbox.rule_id)""",
                                    (-entry_id,due)).rowcount)
         bind_due_comparison(db)
-        return bool(db.execute("""
+        # A stale client must not consume an occurrence after the live task
+        # changed. Serialize eligibility, alias updates and readback together.
+        db.execute("BEGIN IMMEDIATE")
+        args = (entry_id, due)
+        if not db.execute(f"""SELECT 1 FROM entries e
+                WHERE e.id=? AND same_reminder_due(e.due,?) AND {UNREAD_TASK}""", args).fetchone():
+            return False
+        changed = db.execute("""
             UPDATE reminder_inbox SET acknowledged = 1
             WHERE entry_id = ? AND same_reminder_due(due,?) AND acknowledged=0
-        """, (entry_id, due)).rowcount)
+        """, args).rowcount
+        verified = db.execute("""SELECT 1 FROM entries e
+            JOIN reminder_inbox r ON r.entry_id=e.id AND same_reminder_due(r.due,e.due)
+            WHERE e.id=? AND same_reminder_due(e.due,?) AND e.kind='task' AND e.done=0
+            GROUP BY e.id HAVING count(*)=? AND sum(r.acknowledged=1)=?""",
+            (*args, changed, changed)).fetchone()
+        if not changed or not verified:
+            db.rollback()
+            return False
+        return True

@@ -215,3 +215,32 @@ class ReminderClock(TestCase):
         self.assertEqual(self.exercise_banner(receipts),1)
         self.assertEqual([r['id'] for r in reminders.pending(self.connect,self.now)],
             [e for e,d in receipts if e<0])
+
+    def test_ack_rechecks_live_task_before_consuming_receipt(self):
+        stamp = self.now.isoformat()
+        for change in ("UPDATE entries SET done=1", "UPDATE entries SET due=NULL",
+                       "UPDATE entries SET due='2026-12-27T01:00:00Z'", "DELETE FROM entries"):
+            with self.subTest(change=change):
+                eid = self.add(stamp)
+                reminders.collect(self.connect, self.now)
+                self.f.write(change + " WHERE id=?", (eid,))
+                self.assertFalse(reminders.acknowledge(self.connect, eid, stamp))
+                self.assertEqual(self.f.query("SELECT DISTINCT acknowledged FROM reminder_inbox"), [(0,)])
+
+    def test_ack_replay_cannot_claim_unread_alias_after_equivalent_read(self):
+        old = self.now.isoformat()
+        equivalent = self.now.astimezone(life.UTC).isoformat()
+        eid = self.add(old)
+        self.f.write("INSERT INTO reminder_inbox VALUES(?,?,1)", (eid, old))
+        self.f.write("INSERT INTO reminder_inbox VALUES(?,?,0)", (eid, equivalent))
+        self.assertFalse(reminders.acknowledge(self.connect, eid, equivalent))
+        self.assertEqual(self.f.query("SELECT acknowledged FROM reminder_inbox ORDER BY acknowledged"), [(0,), (1,)])
+
+    def test_ack_rolls_back_if_task_changed_during_write(self):
+        due = self.now.isoformat()
+        eid = self.add(due)
+        reminders.collect(self.connect, self.now)
+        self.f.write("CREATE TRIGGER conflict AFTER UPDATE ON reminder_inbox BEGIN UPDATE entries SET done=1; END")
+        self.assertFalse(reminders.acknowledge(self.connect, eid, due))
+        self.assertEqual(self.f.query("SELECT done FROM entries"), [(0,)])
+        self.assertEqual(self.f.query("SELECT acknowledged FROM reminder_inbox"), [(0,)])

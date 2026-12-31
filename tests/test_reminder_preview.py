@@ -66,3 +66,16 @@ class Reminders(unittest.TestCase):
             self.assertNotIn(r["when"],receipt_answer(self.db,key,self.now))
             self.db.execute("DELETE FROM entries")
             self.assertIn("失效",receipt_answer(self.db,key,self.now))
+
+    def test_duplicate_with_submillisecond_future_entry(self):
+        from datetime import timedelta
+        query="2027-01-01 00:30:45 合成"
+        now=fields(query)[0]-timedelta(seconds=30)
+        with self.db:
+            self.db.execute("begin immediate")
+            stamp=(now+timedelta(microseconds=1)).isoformat()
+            first=self.db.execute("insert into entries(kind,content,due) values('task','合成',?)",(stamp,))
+            retry=save(self.db,query,now)
+            self.assertEqual(retry["state"],"already_exists")
+            self.assertEqual(retry["id"],first.lastrowid)
+            self.assertEqual(self.db.execute("select count(*) from entries").fetchone()[0],1)
