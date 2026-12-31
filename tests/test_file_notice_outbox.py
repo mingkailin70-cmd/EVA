@@ -187,3 +187,30 @@ class OutboxTests(unittest.TestCase):
                                      mode="metadata",now=now)
         with closing(self.f.connect()) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM local_receipts").fetchone()[0],0)
+
+    def test_ignored_confirmation_cannot_claim_success(self):
+        import sqlite3
+        w=self.watch();self.touch();w.capture();now=self.ready(w)
+        first=w.dispatch(self.sink,now)
+        with closing(self.f.connect()) as db,db:
+            db.execute("""CREATE TRIGGER drop_confirmation BEFORE UPDATE ON file_notice_outbox
+                WHEN NEW.state='confirmed' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            w.reconcile(self.receipt,now)
+        r=self.restore(w,now,jobs=self.restarted_jobs())
+        self.assertEqual(r.status(now)["state"],"uncertain")
+        self.assertEqual(r.status(now)["attempt"],first["attempt"])
+        self.assertIsNone(r.dispatch(lambda *_:self.fail("duplicate"),now))
+
+    def test_tampered_retry_rolls_back_claim_deletion(self):
+        import sqlite3
+        w=self.watch();self.touch();w.capture();now=self.ready(w)
+        first=w.dispatch(lambda *a:self.sink(*a,state="not_accepted"),now)
+        with closing(self.f.connect()) as db,db:
+            db.execute("""CREATE TRIGGER corrupt_retry AFTER UPDATE ON file_notice_outbox
+                WHEN NEW.state='pending' BEGIN UPDATE file_notice_outbox SET state='confirmed'; END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            w.reconcile(self.receipt,now)
+        self.assertEqual(w.status(now)["state"],"uncertain")
+        with closing(self.f.connect()) as db:
+            self.assertEqual(db.execute("SELECT receipt_key FROM file_notice_claims").fetchone()[0],first["receipt_key"])

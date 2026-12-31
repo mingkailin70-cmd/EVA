@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import secrets
+import sqlite3
 
 from goal_host import Denied
 from ports.environment.file_notice_watch import FileNoticeWatch, initialize as initialize_claims
@@ -37,6 +38,17 @@ class FileNoticeOutbox(FileNoticeWatch):
         return db.execute("""SELECT * FROM file_notice_outbox
             WHERE owner=? AND binding_sha=?""",
             (self.binding[0], self._binding_sha())).fetchone()
+
+    def _verify_transition(self, db, previous, state, attempt):
+        # A trigger can suppress or rewrite a transition without raising.
+        # Verify the claim and outbox together before the transaction commits.
+        expected = dict(previous)
+        expected.update(state=state, attempt=attempt)
+        actual = self._row(db)
+        claim = db.execute("SELECT 1 FROM file_notice_claims WHERE owner=? AND receipt_key=?",
+                           (previous["owner"], previous["receipt_key"])).fetchone()
+        if actual is None or dict(actual) != expected or bool(claim) != (state != "pending"):
+            raise sqlite3.IntegrityError("notice_transition_not_persisted")
 
     def _candidate(self, db, now):
         if self.event is None or not self._grant(db) or self.enabled() is not True:
@@ -149,6 +161,7 @@ class FileNoticeOutbox(FileNoticeWatch):
             db.execute("""UPDATE file_notice_outbox SET state='uncertain',attempt=?
                 WHERE owner=? AND binding_sha=? AND state='pending'""",
                 (attempt,owner,self._binding_sha()))
+            self._verify_transition(db,row,"uncertain",attempt)
             return dict(n,attempt=attempt) if attempt is not None else None
 
     def dispatch(self, local_receiver, now=None):
@@ -208,6 +221,7 @@ class FileNoticeOutbox(FileNoticeWatch):
             db.execute("""UPDATE file_notice_outbox SET state=?,attempt=?
                 WHERE owner=? AND binding_sha=? AND state='uncertain'""",
                 (state,None if state=="pending" else row["attempt"],owner,self._binding_sha()))
+            self._verify_transition(db,row,state,None if state=="pending" else row["attempt"])
             return state
 
     def claim(self, now=None):
