@@ -41,7 +41,10 @@ SUITES = {
     "scheduler": ("tests/test_evaluation_dispatch.py", "tests/test_evaluation_queue.py",
                   "qa/evaluation_dispatch.py", "qa/evaluation_queue.py", "qa/model_window.py",
                   "qa/p7_window.py"),
-    "node": ("tests/mobile-task-card.test.mjs", "web/mobile-task-card.mjs"),
+    "replay": ("tests/test_rsi_archive.py", "tests/test_rsi_replay.py",
+               "qa/rsi_archive.py", "qa/rsi_replay.py"),
+    "node": ("tests/mobile-task-card.test.mjs", "web/mobile-task-card.mjs",
+             "tests/reminder-ack.test.mjs", "web/app.js"),
 }
 
 

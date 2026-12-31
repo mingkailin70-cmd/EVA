@@ -892,25 +892,37 @@ el('ask').addEventListener('submit',async e=>{
     streaming=false;sessionBusy(false)
   }
 })
+let reminderSeq=0
 async function refreshReminders(){
+  const seq=++reminderSeq
   const list=el('reminders');
   try {
     const {reminders}=await req('/api/reminders');
+    if(seq!==reminderSeq)return
     list.replaceChildren();
     for(const reminder of reminders){
       const row=document.createElement('li'), label=document.createElement('span'), ack=document.createElement('button');
       label.textContent=reminder.content;
       ack.textContent='已读'; ack.className='quiet';
       ack.onclick=async()=>{
-        ack.disabled=true;
-        try{await req('/api/reminders/ack',{id:reminder.id,due:reminder.due});await refreshReminders()}
-        catch(e){notify(e.message);ack.disabled=false}
+        if(ack.disabled)return
+        ack.disabled=true
+        const unknown='未能核对已读结果，请查看最新提醒列表。'
+        try{
+          const response=await post('/api/reminders/ack',{id:reminder.id,due:reminder.due})
+          const receipt=await response.json()
+          if(receipt?.ok===false&&(response.status===404||response.ok))
+            notify('提醒状态已变化，本次未标记已读。请核对最新列表。')
+          else if(!response.ok||receipt?.ok!==true)notify(unknown)
+        }catch{notify(unknown)}
+        // Only reconcile with a fresh read; never replay an uncertain write.
+        await refreshReminders()
       };
       row.append(label,ack);list.append(row)
     }
     if(!reminders.length){const row=document.createElement('li');row.className='muted';row.textContent='暂无未读提醒';list.append(row)}
   } catch(e) {
-    list.textContent='暂时无法加载提醒';
+    if(seq===reminderSeq)list.textContent='暂时无法加载提醒';
   }
 }
 // Separate suggestion inbox: no OS banner and no calendar mutation.
