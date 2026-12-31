@@ -1,0 +1,58 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from qa import local_regression as reg
+
+
+class Regression(unittest.TestCase):
+    def test_selection(self):
+        self.assertEqual(reg.select(["chat_capabilities.py"]), ["receipts"])
+        self.assertEqual(reg.select(["project_report.py"]), ["weekly", "edge"])
+        self.assertEqual(reg.select(["web/mobile-task-card.mjs"]), ["node"])
+        self.assertEqual(reg.select(["unexpected", "project_report.py"]), list(reg.SUITES))
+
+    def test_dependency_sample_and_unknown_invalidate(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            dep = root/"dependency"
+            dep.write_bytes(b"one")
+            key = reg.fingerprint({"sample": 1}, ["dependency"], root)
+            previous = dict(key=key, passed=True)
+            current = dict(key=key, unknown_changes=False)
+            self.assertTrue(reg.comparable(previous, current))
+            self.assertFalse(reg.comparable(previous, dict(current, unknown_changes=True)))
+            self.assertFalse(reg.comparable(dict(previous, passed=False), current))
+            self.assertNotEqual(key, reg.fingerprint({"sample": 2}, ["dependency"], root))
+            dep.write_bytes(b"two")
+            self.assertFalse(reg.comparable(previous, dict(current,
+                key=reg.fingerprint({"sample": 1}, ["dependency"], root))))
+
+    def test_failures_and_redaction(self):
+        for code, expected in [
+            ("print('private-marker'); raise RuntimeError('private-marker')", "failed"),
+            ("import time; time.sleep(10)", "timeout"),
+            ("import eva_nonexistent_package_for_regression_test", "missing_dependency"),
+            ("print('Ran 1 test in 0.01s'); print('OK (skipped=1)')", "skipped"),
+            ("print('Ran 0 tests in 0.01s')", "failed")]:
+            with self.subTest(expected=expected):
+                result = reg.execute([sys.executable, "-B", "-c", code], 1)
+                self.assertEqual(result["status"], expected)
+                self.assertNotIn("private-marker", json.dumps(result))
+
+    def test_failure_blocks_even_with_matching_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            latest = Path(tmp)/"latest.json"
+            latest.write_text('{"key":"a","passed":true}')
+            with patch.object(reg, "OUT", Path(tmp)), patch.object(sys, "argv", ["check"]), \
+                 patch.object(reg, "snapshot", side_effect=lambda: dict(
+                     key="a", suites=["receipts"], unknown_changes=False)), \
+                 patch.object(reg, "execute", return_value={"status":"failed"}) as execute, \
+                 patch("builtins.print"):
+                self.assertEqual(reg.main(), 1)
+                execute.assert_called_once()
+            report = json.loads(latest.read_text())
+            self.assertTrue(report["prior_comparable"])
+            self.assertFalse(report["passed"])
