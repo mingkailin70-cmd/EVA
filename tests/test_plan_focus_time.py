@@ -92,3 +92,18 @@ class PlanFocusTime(TestCase):
         self.assertIn('synthetic-goal-2',note)
         self.f.write('UPDATE entries SET done=1 WHERE id=?',(self.first,))
         with self.assertRaises(PermissionError):port.host_review(run.results)
+
+    def test_incomplete_goal_link_omitted_until_repaired(self):
+        def links():
+            with closing(self.connect()) as db:
+                db.execute("PRAGMA query_only=ON")
+                plan = day_plan.plan(db, "a", self.now)
+                card = next(c for c in plan["focus"] if c["kind"] == "conflict")
+                self.assertEqual(card["sourceCount"], 2)
+                return [g["goal_id"] for g in card["goalRefs"]]
+        self.f.write("UPDATE goals SET total=2 WHERE id=1")
+        self.assertEqual(links(), [2])
+        self.f.write("UPDATE goals SET total='invalid' WHERE id=1")
+        self.assertEqual(links(), [2])
+        self.f.write("UPDATE goals SET total=1 WHERE id=1")
+        self.assertEqual(links(), [1, 2])

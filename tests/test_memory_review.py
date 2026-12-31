@@ -122,6 +122,28 @@ class MemoryReviewTests(unittest.TestCase):
         self.text = "我的预算是三千。我的预算是三千"
         self.assertIsNotNone(self.say())
 
+    def test_preference_corrected_or_revoked_while_ranking(self):
+        self.text = "我最喜欢的饮料是牛奶"
+        old = self.text
+        self.assertEqual(self.review.decide("a", self.say()["token"], "confirm")[1], 200)
+        self.text = "我最喜欢的饮料是豆浆"
+        change = self.say()
+
+        def correct(_, rows):
+            self.assertEqual([r["content"] for r in rows], [old])
+            self.assertEqual(self.review.decide("a", change["token"], "confirm")[1], 200)
+            return {rows[0]["id"]: 1.0}
+
+        def revoke(_, rows):
+            self.assertEqual([r["content"] for r in rows], [self.text])
+            with closing(self.connect()) as db, db:
+                db.execute("DELETE FROM memory_access WHERE session='a'")
+            return {rows[0]["id"]: 1.0}
+
+        for update in (correct, revoke):
+            with patch.object(life.semantic_local, "scores", side_effect=update):
+                self.assertEqual(life.recall(self.db, "a", "饮料"), [])
+
     def test_expiration_during_review(self):
         item = self.say()
         self.db.execute("INSERT INTO context_expiry VALUES('a','2001-01-01T00:00:00+00:00')")

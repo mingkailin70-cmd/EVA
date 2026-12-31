@@ -12,6 +12,7 @@ import time
 
 BJ = timezone(timedelta(hours=8))
 UTC = timezone.utc
+MOVE_RECEIPT_TTL = 86400
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,7 @@ def _record_move(db, session, token, task_id, now):
         receipt BLOB PRIMARY KEY, task_id INTEGER NOT NULL,
         snapshot BLOB NOT NULL, expires REAL NOT NULL)""")
     db.execute("DELETE FROM task_move_receipts WHERE expires<=?", (now,))
-    receipt = (_digest(session, token), task_id, _snapshot(db, task_id, token), now + 86400)
+    receipt = (_digest(session, token), task_id, _snapshot(db, task_id, token), now + MOVE_RECEIPT_TTL)
     db.execute("INSERT INTO task_move_receipts VALUES(?,?,?,?)", receipt)
     db.execute("DELETE FROM task_move_receipts WHERE rowid IN "
                "(SELECT rowid FROM task_move_receipts ORDER BY rowid DESC LIMIT -1 OFFSET 256)")
@@ -149,9 +150,13 @@ class TaskLoop:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
                               "AND name='task_move_receipts'").fetchone():
                 return None
+            # SQLite 的 REAL 列仍可存文本。拒绝损坏的回执与时钟回拨到提交前的查询。
+            now = self.now().timestamp()
             row = db.execute("SELECT task_id,snapshot FROM task_move_receipts "
-                             "WHERE receipt=? AND expires>?",
-                             (_digest(session, token), self.now().timestamp())).fetchone()
+                             "WHERE receipt=? AND typeof(expires) IN ('real','integer') "
+                             "AND expires>? AND expires<=? AND typeof(task_id)='integer' "
+                             "AND typeof(snapshot)='blob' AND length(snapshot)=32",
+                             (_digest(session, token), now, now + MOVE_RECEIPT_TTL)).fetchone()
             if row is None:
                 return None
             if _snapshot(db, row[0], token) != row[1]:

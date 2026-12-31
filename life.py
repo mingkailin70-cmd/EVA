@@ -107,7 +107,13 @@ def recall(db, session, question, *, topic_filter=None):
             continue
         score=similarity+min(literal,3)*0.12+0.19*theme+0.24*category
         ranked.append((score,row['id'],row['content']))
-    return [x[2] for x in sorted(ranked,reverse=True)[:3]]
+    if not ranked:
+        return []
+    # 语义排序期间可能撤权、到期或原地纠正。仅保留当前仍可用且原文
+    # 未变的候选；同 id 的新内容不能沿用旧内容的分数。
+    current = set(profile_local._active(db, session)[1])
+    return [text for _, eid, text in sorted(ranked, reverse=True)
+            if (eid, text) in current][:3]
 
 
 # Split before forming Chinese bigrams: "我习" and "惯的" should never

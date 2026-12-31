@@ -161,9 +161,12 @@ def _build(db, session, now):
             continue
         for ref in card["refs"]:
             if ref["kind"]!="task":continue
-            row=db.execute("""SELECT g.id,g.title FROM goal_steps s JOIN goals g ON g.id=s.goal_id
+            row=db.execute("""SELECT g.id,g.title,g.total FROM goal_steps s JOIN goals g ON g.id=s.goal_id
                               WHERE s.entry_id=? AND g.stopped=0""",(ref["id"],)).fetchone()
-            if row and not _project_goal(db, has_projects, row[0]):
+            if row is None:
+                continue
+            state, source = _personal_snapshot(db, has_projects, row, now)
+            if state == goal_watch.ACTIVE and source and ref["id"] in source["sourceIds"]:
                 card["goalRefs"].append(dict(task_id=ref["id"],goal_id=row[0],title=_short(row[1],32)))
     if not focus:
         focus=[{"kind":"none","title":"暂无需要立即关注的登记提醒或目标复查","reason":"可以继续查看下方日常建议；未核对外部日历。","refs":[],"sourceCount":0}]
@@ -197,8 +200,12 @@ def _watch_action(db, session, now, card, notes):
             f"{_short(detail['title'], 32)} → {_short(item['title'])}。{suggestion}")
 
 
-def _project_goal(db, has_projects, gid):
-    return has_projects and db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?", (gid,)).fetchone()
+def _personal_snapshot(db, has_projects, row, now):
+    # Keep invalid goal links out of both watch ranking and conflict attribution.
+    if type(row["total"]) is not int or (
+            has_projects and db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?", (row["id"],)).fetchone()):
+        return None, None
+    return goal_watch.snapshot(db, row["id"], now.astimezone(life.UTC))
 
 
 def _watch_focus(db,session,now,has_projects):
@@ -207,35 +214,32 @@ def _watch_focus(db,session,now,has_projects):
         return None
     # At most eight explicit active watches; one attention card from actual current rows.
     # An old check is a dated snapshot, not the current state.
-    active=db.execute("""SELECT g.id,g.title,w.expires,w.next_due
+    active=db.execute("""SELECT g.id,g.title,g.total,w.expires,w.next_due
         FROM goal_watches w JOIN goals g ON g.id=w.goal_id WHERE w.state='active'
         ORDER BY w.next_due,g.id LIMIT 8""").fetchall()
     if not active:return None
     cards=[]
     for r in active:
-        if _project_goal(db, has_projects, r["id"]):
-            continue
         try:
             if goal_watch.utc(datetime.fromisoformat(r["expires"])) <= now:
                 continue
         except (ValueError, TypeError):
             continue
-        state,current=goal_watch.snapshot(db,r["id"],now.astimezone(life.UTC))
-        previous=goal_watch.view(db,r["id"])
+        state,current = _personal_snapshot(db, has_projects, r, now)
         if current is None:
-            reason="目标原记录缺失或已停止，后台复查将停止；请回原目标核对。";rank=2.5;record_ids=[]
-        else:
-            reason=f"当前登记完成 {current['done']}/{current['total']}、逾期 {current['overdue']}、未定 {current['undated']}。"
-            record_ids=current["sourceIds"]
-            old=previous["summary"]
-            changed=old is not None and (old["sourceDigest"]!=current["sourceDigest"] or old["overdue"]!=current["overdue"])
-            if old:
-                stamp=datetime.fromisoformat(previous["checked"]).astimezone(life.BJ)
-                reason+=f"上次后台检查 {stamp:%m-%d %H:%M}：完成 {old['done']}/{old['total']}。"
-                if changed:reason+="记录或逾期状态已变化，以本次当前登记为准。"
-            else:reason+="后台首次检查尚未完成。"
-            if state=="completed":reason+="实际已全部完成，后台将自动结束。"
-            rank=2.5 if current["overdue"] or state=="completed" or changed else 5
+            continue
+        previous=goal_watch.view(db,r["id"])
+        reason=f"当前登记完成 {current['done']}/{current['total']}、逾期 {current['overdue']}、未定 {current['undated']}。"
+        record_ids=current["sourceIds"]
+        old=previous["summary"]
+        changed=old is not None and (old["sourceDigest"]!=current["sourceDigest"] or old["overdue"]!=current["overdue"])
+        if old:
+            stamp=datetime.fromisoformat(previous["checked"]).astimezone(life.BJ)
+            reason+=f"上次后台检查 {stamp:%m-%d %H:%M}：完成 {old['done']}/{old['total']}。"
+            if changed:reason+="记录或逾期状态已变化，以本次当前登记为准。"
+        else:reason+="后台首次检查尚未完成。"
+        if state=="completed":reason+="实际已全部完成，后台将自动结束。"
+        rank=2.5 if current["overdue"] or state=="completed" or changed else 5
         title="目标复查 · "+_short(r["title"])
         card={"kind":"watch","title":title,"reason":reason,"refs":[{"kind":"goal","id":r["id"]}]+[{"kind":"task","id":i} for i in record_ids[:3]],"sourceCount":len(record_ids),"sourceIds":record_ids}
         cards.append((rank,r["next_due"] or "",card))

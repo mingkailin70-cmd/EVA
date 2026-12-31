@@ -71,3 +71,16 @@ class WatchedAction(TestCase):
         cards = self.watches()
         self.assertEqual([card["sourceIds"] for card in cards], [[eid]])
         self.assertIn(f"跟进目标 #8 · 待办 #{eid}", self.text())
+
+    def test_stale_watch_cannot_displace_actionable_goal_before_scheduler(self):
+        fixture = self.fixture
+        eid, = fixture.goal(8, None)
+        with closing(fixture.connect()) as db, db:
+            goal_watch.change(db, dict(action="watch_start", id=8, revision=None), self.now)
+        fixture.write("UPDATE goals SET stopped=1 WHERE id=7")
+        self.assertEqual([c["sourceIds"] for c in self.watches()], [[eid]])
+        fixture.write("UPDATE goals SET stopped=0,total=3 WHERE id=7")
+        self.assertEqual([c["sourceIds"] for c in self.watches()], [[eid]])
+        fixture.write("UPDATE goals SET total='invalid' WHERE id=7")
+        self.assertEqual([c["sourceIds"] for c in self.watches()], [[eid]])
+        self.assertIn(f"跟进目标 #8 · 待办 #{eid}", self.text())

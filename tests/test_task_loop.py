@@ -69,6 +69,28 @@ class MoveRecovery(unittest.TestCase):
         self.assertEqual(self.loop.decide("owner", self.key, "dismiss")[1], 200)
         self.assertNotIn("state", self.loop.decide("owner", self.key, "confirm")[0])
 
+    def test_receipt_time_range_and_malformed_proof_fail_closed(self):
+        result, code = self.loop.decide("owner", self.key, "confirm")
+        self.assertEqual(code, 200)
+        committed = self.now
+        with closing(self.connect()) as db:
+            proof, until = db.execute("SELECT snapshot,expires FROM task_move_receipts").fetchone()
+        for seconds, snapshot, expiry in (
+                (-1, proof, until), (86400, proof, until), (0, proof, "invalid"),
+                (0, proof, float("inf")), (0, b"short", until)):
+            with self.subTest(seconds=seconds, expiry=expiry):
+                self.now = committed + timedelta(seconds=seconds)
+                with closing(self.connect()) as db, db:
+                    db.execute("UPDATE task_move_receipts SET snapshot=?,expires=?", (snapshot, expiry))
+                loop = self.restart()
+                status, code = loop.decide("owner", self.key, "status")
+                self.assertEqual((code, status["state"], status["writes"]), (200, "unverified", 0))
+                replay, code = loop.decide("owner", self.key, "confirm")
+                self.assertEqual(code, 409)
+                self.assertNotIn("state", replay)
+                with closing(self.connect()) as db:
+                    self.assertEqual(db.execute("SELECT due FROM entries WHERE id=2").fetchone()[0], result["due"])
+
     def test_silent_receipt_loss_or_corruption_rolls_back_move(self):
         with closing(self.connect()) as db, db:
             db.execute("CREATE TABLE task_move_receipts(receipt BLOB PRIMARY KEY, "
