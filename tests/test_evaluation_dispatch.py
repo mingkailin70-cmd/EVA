@@ -17,8 +17,8 @@ class SingleWindow(unittest.TestCase):
         reset = int(time.time()) + 3600
         limits = dict(limit_id="codex", primary=dict(window_minutes=300, used_percent=99),
                       secondary=dict(window_minutes=10080, used_percent=99, resets_at=reset))
-        flag = "EVA_QA_USE_RESERVE_UNTIL"
-        with patch.dict(d.os.environ, {flag: str(reset)}):
+        flag = "_RESERVE_UNTIL"
+        with patch.object(d, flag, str(reset)):
             d.verify_limits(limits)
             for key in ("primary", "secondary"):
                 for bad in (100, True, -1, None, float("nan")):
@@ -27,7 +27,7 @@ class SingleWindow(unittest.TestCase):
             limits["secondary"]["resets_at"] += 1
             with self.assertRaises(RuntimeError):
                 d.verify_limits(limits)
-        with patch.dict(d.os.environ, {flag: "1"}), self.assertRaises(RuntimeError):
+        with patch.object(d, flag, "1"), self.assertRaises(RuntimeError):
             limits["secondary"]["resets_at"] = 1
             d.verify_limits(limits)
 

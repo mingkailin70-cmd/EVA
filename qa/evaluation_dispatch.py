@@ -10,13 +10,18 @@ import sys
 from qa.evaluation_queue import host, p7, inspect_queue, require, REVISION
 
 
+# Read this host-only option once at the CLI boundary. The production
+# preflight rejects EVA_* settings and workers must not inherit this flag.
+_RESERVE_UNTIL = None
+
+
 def verify_limits(limits):
     require(limits.get("limit_id")=="codex","unknown quota")
     # Explicit, cycle-scoped host instruction. Missing or expired requests
     # always retain the normal reserve. This never changes account limits.
     reset = limits.get("secondary", {}).get("resets_at")
     use_reserve = (type(reset) is int and reset > datetime.now(timezone.utc).timestamp()
-                   and os.environ.get("EVA_QA_USE_RESERVE_UNTIL") == str(reset))
+                   and _RESERVE_UNTIL == str(reset))
     for field, minutes, threshold in (("primary",300,90),("secondary",10080,85)):
         entry=limits[field]
         used=entry["used_percent"]
@@ -87,6 +92,7 @@ def run_once(expected):
 
 
 if __name__=="__main__":
+    _RESERVE_UNTIL = os.environ.pop("EVA_QA_USE_RESERVE_UNTIL", None)
     if len(sys.argv)==1:
         quota()
         snapshot=inspect_queue()
