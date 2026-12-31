@@ -122,6 +122,8 @@ def expires(db, memories, *, now=None, owner=None):
     """, (*memories, owner, owner))
     missing, deadlines = set(memories), []
     for text, until in rows:
+        if not text.strip():
+            continue
         if until is not None:
             try:
                 end = datetime.fromisoformat(until)
@@ -153,11 +155,11 @@ def chat_valid(db, owner, snapshot, now):
     before, end, guarded = snapshot
     if not guarded:
         return True
-    return (not end or now.isoformat() < end) and epoch(db, owner) == before
+    return (not end or now.astimezone(timezone.utc).isoformat() < end) and epoch(db, owner) == before
 
 
 def protect(db, owner, before, end, now):
-    if epoch(db, owner) != before or (end and end <= now.isoformat()):
+    if epoch(db, owner) != before or (end and end <= now.astimezone(timezone.utc).isoformat()):
         reset(db, owner)
     elif end:
         db.execute(

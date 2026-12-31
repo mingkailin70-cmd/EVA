@@ -215,25 +215,11 @@ class AgentLoop:
             if self._active:
                 return {"state": "busy", "note": "本机 Agent 正忙，没有排第二个规划。"}, 429
             self._active[key] = stop
-        timer = threading.Timer(BUDGET_SECONDS, stop.set)
-        timer.daemon = True
-        timer.start()
+        timer = None
         deadline = now + BUDGET_SECONDS
         trail, observations, proposal = [], {}, None
         required = AGENDA_READ if goal == "agenda-read" else ()
         agenda = {} if required else None
-        catalog = self._tools.catalog(mode)
-        if required:
-            catalog = {name: catalog[name] for name in required}
-        if project:
-            required=(pp.KB_SEARCH,) if kb else (pp.SUMMARY,pp.PREVIEW) if not review else ()
-            project_catalog={k:[] for k in permitted("project_kb" if kb else "project",memory=True,
-                                                     catalog=KB_TOOLS if kb else PROJECT_TOOLS)}
-            catalog=project_catalog.copy()
-            if review:
-                agenda={}
-                catalog.update({k:v for k,v in self._tools.catalog("inspect").items() if k in AGENDA_READ})
-                if personal and "memory.recall" in permitted("workspace",memory=True):catalog["memory.recall"]=[]
         retry = True
         tool_errors=[]
         selected=set()
@@ -278,6 +264,23 @@ class AgentLoop:
                           note="按实际观察形成只读复盘建议；未核实真实空闲，未修改记录。")
 
         try:
+            timer = threading.Timer(BUDGET_SECONDS, stop.set)
+            timer.daemon = True
+            timer.start()
+            catalog = self._tools.catalog(mode)
+            if required:
+                if any(name not in catalog for name in required):
+                    raise Rejected("required_tool_unavailable")
+                catalog = {name: catalog[name] for name in required}
+            if project:
+                required=(pp.KB_SEARCH,) if kb else (pp.SUMMARY,pp.PREVIEW) if not review else ()
+                project_catalog={k:[] for k in permitted("project_kb" if kb else "project",memory=True,
+                                                         catalog=KB_TOOLS if kb else PROJECT_TOOLS)}
+                catalog=project_catalog.copy()
+                if review:
+                    agenda={}
+                    catalog.update({k:v for k,v in self._tools.catalog("inspect").items() if k in AGENDA_READ})
+                    if personal and "memory.recall" in permitted("workspace",memory=True):catalog["memory.recall"]=[]
             port=None
             if project:
                 guard=self._goal_grant(session,request_id)
@@ -486,7 +489,8 @@ class AgentLoop:
                 return finish("unavailable",503,note="日程读取未取得完整组合证据，已停止；没有补造结果或写入。",toolErrors=tool_errors.copy())
             return finish("unavailable", 503, note="本机推理或读取失败，已停止；没有自动重试或写入。")
         finally:
-            timer.cancel()
+            if timer is not None:
+                timer.cancel()
             with self._lock:
                 if self._active.pop(key, None) is not None:
                     self._remember(key)

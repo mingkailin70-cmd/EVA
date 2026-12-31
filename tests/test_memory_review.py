@@ -169,6 +169,32 @@ class MemoryReviewTests(unittest.TestCase):
             with patch.object(life.semantic_local, "scores", side_effect=update):
                 self.assertEqual(life.recall(self.db, "a", "饮料"), [])
 
+    def test_duplicate_text_does_not_evict_distinct_active_memories(self):
+        now = datetime.now(timezone.utc)
+        same = "我喜欢散步"
+        others = ["我喜欢画画", "我喜欢摄影"]
+        self.db.executemany("INSERT INTO entries(kind,content,review_at) VALUES('memory',?,?)",
+                            [(v,None) for v in others] + [(same,None), (same,None),
+                            (same,(now-timedelta(days=1)).isoformat())])
+        with patch.object(life.semantic_local,"scores",return_value={}):
+            values = life.recall(self.db,"a","我的长期记忆")
+        self.assertCountEqual(values,[same,*others])
+        self.assertIsNone(session_memory.expires(self.db,values,now=now,owner="a"))
+        self.db.execute("DELETE FROM memory_access WHERE session='a'")
+        self.assertEqual(session_memory.expires(self.db,values,now=now,owner="a"),now.isoformat())
+
+    def test_recall_and_snapshot_compare_instants_across_offsets(self):
+        now = datetime.now(timezone.utc)
+        west = timezone(-timedelta(hours=8))
+        end = (now+timedelta(hours=1)).astimezone(west)
+        self.db.execute("INSERT INTO entries(kind,content,review_at) VALUES('memory',?,?)",
+                        (self.text,end.isoformat()))
+        with patch.object(life.semantic_local,"scores",return_value={}):
+            self.assertEqual(life.recall(self.db,"a","我的长期记忆"),[self.text])
+        snap = session_memory.chat_snapshot(self.db,"a",[self.text],"",[],now)
+        self.assertTrue(session_memory.chat_valid(self.db,"a",snap,now))
+        self.assertFalse(session_memory.chat_valid(self.db,"a",snap,end))
+
     def test_expiration_during_review(self):
         item = self.say()
         self.db.execute("INSERT INTO context_expiry VALUES('a','2001-01-01T00:00:00+00:00')")
