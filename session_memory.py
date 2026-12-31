@@ -36,11 +36,22 @@ def reset(db, owner):
     )
 
 
+def _utc(value):
+    # 旧库可能带任意时区偏移。无效或无时区的截止时间不能延长授权。
+    try:
+        when = datetime.fromisoformat(value) if isinstance(value, str) else value
+        if isinstance(when, datetime) and when.tzinfo is not None:
+            return when.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        pass
+    return datetime.min.replace(tzinfo=timezone.utc)
+
+
 def working(db, owner, now):
     row = db.execute(
-        "SELECT body FROM working_notes WHERE session=? AND expires>?", (owner, now.isoformat())
+        "SELECT body,expires FROM working_notes WHERE session=?", (owner,)
     ).fetchone()
-    return row[0] if row else ""
+    return row[0] if row and _utc(row[1]) > now else ""
 
 
 def remember(db, owner, text, now):
@@ -51,7 +62,7 @@ def remember(db, owner, text, now):
     if text:
         db.execute(
             "INSERT OR REPLACE INTO working_notes VALUES(?,?,?)",
-            (owner, text, (now + timedelta(hours=8)).isoformat()),
+            (owner, text, (now.astimezone(timezone.utc) + timedelta(hours=8)).isoformat()),
         )
         return "已记入当前会话，8 小时后失效。不会转入长期记忆。"
     db.execute("DELETE FROM working_notes WHERE session=?", (owner,))
@@ -59,24 +70,22 @@ def remember(db, owner, text, now):
 
 
 def purge(db, now):
+    db.create_function("eva_deadline_utc", 1, lambda value: _utc(value).isoformat())
+    stamp = now.astimezone(timezone.utc).isoformat()
     for row in db.execute(
-        "SELECT session FROM working_notes WHERE expires<=? UNION SELECT session FROM context_expiry WHERE expires<=?",
-        (now.isoformat(), now.isoformat()),
+        "SELECT session FROM working_notes WHERE eva_deadline_utc(expires)<=? "
+        "UNION SELECT session FROM context_expiry WHERE eva_deadline_utc(expires)<=?",
+        (stamp, stamp),
     ).fetchall():
         reset(db, row[0])
-    db.execute("DELETE FROM working_notes WHERE expires<=?", (now.isoformat(),))
+    db.execute("DELETE FROM working_notes WHERE eva_deadline_utc(expires)<=?", (stamp,))
 
 
 def history(db, owner, now):
-    expired = db.execute(
-        "SELECT 1 FROM working_notes WHERE session=? AND expires<=?", (owner, now.isoformat())
-    ).fetchone()
-    if (
-        expired
-        or db.execute(
-            "SELECT 1 FROM context_expiry WHERE session=? AND expires<=?", (owner, now.isoformat())
-        ).fetchone()
-    ):
+    deadlines = db.execute(
+        "SELECT expires FROM working_notes WHERE session=? UNION ALL "
+        "SELECT expires FROM context_expiry WHERE session=?", (owner, owner))
+    if any(_utc(row[0]) <= now for row in deadlines):
         return []
     return [
         dict(r)
@@ -146,7 +155,7 @@ def chat_snapshot(db, owner, memories, note, history, now):
         row = db.execute("SELECT expires FROM context_expiry WHERE session=?", (owner,)).fetchone()
         if row:
             deadlines.append(row[0])
-    end = min((v for v in deadlines if v), default=None)
+    end = min((_utc(v).isoformat() for v in deadlines if v is not None), default=None)
     guarded = bool(note or memories or (history and (before[1] or end)))
     return before, end, guarded
 
@@ -155,15 +164,16 @@ def chat_valid(db, owner, snapshot, now):
     before, end, guarded = snapshot
     if not guarded:
         return True
-    return (not end or now.astimezone(timezone.utc).isoformat() < end) and epoch(db, owner) == before
+    return (end is None or now < _utc(end)) and epoch(db, owner) == before
 
 
 def protect(db, owner, before, end, now):
-    if epoch(db, owner) != before or (end and end <= now.astimezone(timezone.utc).isoformat()):
+    if epoch(db, owner) != before or (end is not None and _utc(end) <= now):
         reset(db, owner)
     elif end:
+        db.create_function("eva_deadline_utc", 1, lambda value: _utc(value).isoformat())
         db.execute(
             """INSERT INTO context_expiry VALUES(?,?) ON CONFLICT(session)
-          DO UPDATE SET expires=min(expires,excluded.expires)""",
-            (owner, end),
+          DO UPDATE SET expires=min(eva_deadline_utc(expires),excluded.expires)""",
+            (owner, _utc(end).isoformat()),
         )

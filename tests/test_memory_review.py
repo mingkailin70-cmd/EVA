@@ -195,6 +195,40 @@ class MemoryReviewTests(unittest.TestCase):
         self.assertTrue(session_memory.chat_valid(self.db,"a",snap,now))
         self.assertFalse(session_memory.chat_valid(self.db,"a",snap,end))
 
+    def test_offset_context_legacy_deadlines_and_purge(self):
+        east, west = timezone(timedelta(hours=8)), timezone(-timedelta(hours=7))
+        now = datetime(2027,1,1,1,30,tzinfo=east)
+        end = now + timedelta(hours=1)
+        later = (now + timedelta(hours=2)).astimezone(west)
+        session_memory.remember(self.db,"a","note",now)
+        self.assertEqual(session_memory.epoch(self.db,"a")[2],
+                         (now.astimezone(timezone.utc)+timedelta(hours=8)).isoformat())
+        self.db.execute("UPDATE working_notes SET expires=?",(later.isoformat(),))
+        self.db.execute("INSERT INTO context_expiry VALUES('a',?)",(end.isoformat(),))
+        self.db.execute("INSERT INTO messages(session,role,content) VALUES('a','user','hi')")
+        session_memory.purge(self.db,now)
+        note = session_memory.working(self.db,"a",now)
+        history = session_memory.history(self.db,"a",now)
+        self.assertEqual(note,"note")
+        self.assertTrue(history)
+        before, deadline, guarded = session_memory.chat_snapshot(self.db,"a",[],note,history,now)
+        self.assertTrue(guarded)
+        self.assertEqual(deadline,end.astimezone(timezone.utc).isoformat())
+        session_memory.protect(self.db,"a",before,later.isoformat(),now)
+        self.assertTrue(session_memory.history(self.db,"a",end-timedelta(microseconds=1)))
+        self.assertFalse(session_memory.history(self.db,"a",end.astimezone(west)))
+        session_memory.purge(self.db,end.astimezone(west))
+        self.assertFalse(session_memory.history(self.db,"a",end))
+        self.assertEqual(session_memory.working(self.db,"a",end),"note")
+        session_memory.purge(self.db,later.astimezone(east))
+        self.assertFalse(self.db.execute("SELECT 1 FROM working_notes").fetchone())
+
+    def test_missing_memory_in_eastern_zone_expires_immediately(self):
+        now = datetime(2027,1,2,0,1,tzinfo=timezone(timedelta(hours=8)))
+        snap = session_memory.chat_snapshot(self.db,"a",["missing"],"",[],now)
+        self.assertEqual(snap[1],now.astimezone(timezone.utc).isoformat())
+        self.assertFalse(session_memory.chat_valid(self.db,"a",snap,now))
+
     def test_expiration_during_review(self):
         item = self.say()
         self.db.execute("INSERT INTO context_expiry VALUES('a','2001-01-01T00:00:00+00:00')")
