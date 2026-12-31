@@ -768,7 +768,9 @@ class Handler(BaseHTTPRequestHandler):
                 owner=session_key(payload["session"])
                 try:
                     if payload["action"]=="cancel":return self.output(GOAL_HOST.report_cancel(owner,payload["token"]))
-                    if payload["action"]=="save":return self.output(GOAL_HOST.report_save(owner,payload["token"],PROJECTS))
+                    if payload["action"] in ("save","save_docx"):
+                        kind="docx" if payload["action"]=="save_docx" else "txt"
+                        return self.output(GOAL_HOST.report_save(owner,payload["token"],PROJECTS,format_name=kind))
                     raise ValueError("report_action")
                 except project_report.WriteUncertain:
                     return self.output({"state":"verify_required","writes":None,"note":"本机保存状态不能安全确认，请核查指定输出目录；不会自动重试。"},503)

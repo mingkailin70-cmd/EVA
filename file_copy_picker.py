@@ -256,7 +256,7 @@ class NativeFilePicker(NativePicker):
             self.selected[task]=(operation,preview["token"])
             return {"target":preview["target"]}
 
-    def confirm_local(self, task):
+    def confirm_local(self, task, *, comparison_commit=None):
         # 本机二次确认后消费；已经提交的副本不自动撤回或重试。
         with self.lock:
             self._active(task)
@@ -264,6 +264,7 @@ class NativeFilePicker(NativePicker):
             if not self.selected.get(task):
                 raise PermissionError("file_picker_no_preview")
             copying, token = self.selected[task]
+            comparison_scope = self.rename_scopes[task]
             self.selected[task] = None  # 确认已消费，取消仍能使发布前的 guard 失败。
             publish = self.jobs[task][0]
             if getattr(copying, "rename_operation", False):
@@ -272,23 +273,29 @@ class NativeFilePicker(NativePicker):
             self.copy_receipts.pop(owner,None)
         try:
             # 转换和文件操作不持选择器锁，撤权无需等待复制结束。
-            result = copying.confirm(owner, token)
-            with self.lock:
-                self._active(task)
-                copying.guard()
-                internal = result.pop("local_receipt", None)
-                copied = result.pop("local_copy_receipt", None)
-                publish(result)
-                self.settled.pop(task, None)
-                if internal is not None:
-                    if len(self.rename_receipts) >= 16:
-                        self.rename_receipts.pop(next(iter(self.rename_receipts)))
-                    self.rename_receipts[owner] = (self.rename_scopes[task], copying.root, internal, time.monotonic()+60)
-                if copied is not None and self.rename_scopes[task] is not None:
-                    if len(self.copy_receipts)>=16:
-                        self.copy_receipts.pop(next(iter(self.copy_receipts)))
-                    self.copy_receipts[owner]=(self.rename_scopes[task],copying.root,copied,time.monotonic()+60)
-                return result
+            from contextlib import nullcontext
+            if comparison_commit is not None:
+                from comparison_copy_dependency import ComparisonWriteCommit
+                if type(comparison_commit) is not ComparisonWriteCommit:
+                    raise PermissionError("comparison_commit_scope")
+            with (comparison_commit.hold(copying, owner, task, comparison_scope) if comparison_commit is not None else nullcontext()):
+                result = copying.confirm(owner, token)
+                with self.lock:
+                    self._active(task)
+                    copying.guard()
+                    internal = result.pop("local_receipt", None)
+                    copied = result.pop("local_copy_receipt", None)
+                    publish(result)
+                    self.settled.pop(task, None)
+                    if internal is not None:
+                        if len(self.rename_receipts) >= 16:
+                            self.rename_receipts.pop(next(iter(self.rename_receipts)))
+                        self.rename_receipts[owner] = (self.rename_scopes[task], copying.root, internal, time.monotonic()+60)
+                    if copied is not None and self.rename_scopes[task] is not None:
+                        if len(self.copy_receipts)>=16:
+                            self.copy_receipts.pop(next(iter(self.copy_receipts)))
+                        self.copy_receipts[owner]=(self.rename_scopes[task],copying.root,copied,time.monotonic()+60)
+                    return result
         finally:
             self.discard(task)
 

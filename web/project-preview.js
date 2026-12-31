@@ -380,22 +380,31 @@ $('project-confirm').onclick=async()=>{
    put(box,'h3','周报草稿（待人工核对，尚未写文件）');
    put(box,'p','登记来源 '+d.sourceCount+' 条；待办 '+d.taskCount+' 项；待核冲突 '+d.conflictCount+' 项。'+(canSave?' 保存目录 '+d.outputDirectory:' 未配置获准保存目录，仅可预览。'));
    const preview=put(box,'pre',d.text);preview.style.whiteSpace='pre-wrap';preview.id='report-text';
-   const save=put(box,'button','确认保存新UTF-8周报');save.type='button';save.id='report-save';
+   const draft=reportTicket;
+   const save=put(box,'button','确认保存 TXT');save.type='button';save.id='report-save';
+   const word=put(box,'button','确认保存 Word 文档');word.type='button';word.id='report-save-docx';
    const cancel=put(box,'button','取消草稿');cancel.type='button';cancel.id='report-discard';
    const status=put(box,'p','');status.setAttribute('role','status');status.id='report-save-status';
-   cancel.onclick=()=>{discardReport();clear('已取消周报草稿，未写入文件。')};
-   if(!canSave){save.disabled=true;status.textContent='保存不可用：未配置获准目录。此预览未写文件。';return}
-   save.onclick=async()=>{
-    const draft=reportTicket;if(!draft||draft.s!==owner())return;
-    reportTicket=null;save.disabled=cancel.disabled=true;
-    try{const result=await reportPost(draft.s,'save',draft.token);
-     if(result.state!=='saved'){status.textContent=result.note||'保存未确认；不自动重试。';return}
+   cancel.onclick=()=>{if(reportTicket===draft&&preview.isConnected){clear('已取消周报草稿，未写入文件。')}};
+   if(!canSave){save.disabled=word.disabled=true;status.textContent='未配置获准目录，仅可预览。';return}
+   async function saveReport(action){
+    if(!draft||draft!==reportTicket||draft.s!==owner()||!preview.isConnected||preview.textContent!==d.text)return;
+    reportTicket=null;save.disabled=word.disabled=cancel.disabled=true;
+    try{const result=await reportPost(draft.s,action,draft.token);
+     if(draft.s!==owner()||!preview.isConnected)return;
+     if(result.state!=='saved'){status.textContent=result.note||'保存未确认，不自动重试。';return}
      status.textContent='已保存并读回 '+result.filename+' · SHA-256 '+result.sha256;
+     const data=action==='save_docx'?Uint8Array.from(atob(result.docxBase64),c=>c.charCodeAt(0)):new TextEncoder().encode(result.text);
+     if(data.length!==result.bytes)throw Error('size');
      const dl=put(box,'button','下载已保存的周报');dl.type='button';dl.id='report-download';
-     dl.onclick=()=>{const u=URL.createObjectURL(new Blob([new TextEncoder().encode(result.text)],{type:result.format}));
+     dl.onclick=()=>{
+      if(draft.s!==owner()||!preview.isConnected)return;
+      const u=URL.createObjectURL(new Blob([data],{type:result.format}));
       const a=document.createElement('a');a.href=u;a.download=result.filename;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-    }catch(_){status.textContent='保存回执未确认，请核查指定目录；不会自动重试。'}
-   };
+    }catch(_){status.textContent='保存回执未确认，请核查指定目录，不会自动重试。'}
+   }
+   save.onclick=()=>saveReport('save');
+   word.onclick=()=>saveReport('save_docx');
    return
   }
   if(x.completion==='registered_project_kb_search'){

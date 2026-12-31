@@ -270,7 +270,8 @@ class GoalHost:
             self.report_drafts.pop(token,None)
             return {"state":"cancelled","writes":0}
 
-    def report_save(self,owner,token,store):
+    def report_save(self,owner,token,store,*,format_name="txt"):
+        if format_name not in ("txt","docx"):raise Denied()
         # Same lock order as first-byte fencing: host -> project -> store -> DB.
         # Only a host-minted one-use token can cause the bounded filesystem write.
         with self.lock:
@@ -298,7 +299,8 @@ class GoalHost:
                         if (not rev or tuple(rev)!=(data["revision"],data["acl"]) or owner in self.access_pending or self.clock()>=data["expires"]):
                             raise Denied()
                         binding.check()
-                        return self.report_output.save(data["report"]["text"],data["report"]["sha256"],p.files.pin.root)
+                        save=self.report_output.save_docx if format_name=="docx" else self.report_output.save
+                        return save(data["report"]["text"],data["report"]["sha256"],p.files.pin.root)
                     finally:
                         try:db.rollback()
                         except sqlite3.Error:pass

@@ -5,6 +5,7 @@ import os,tempfile,secrets,hashlib,msvcrt
 from project_files import approved_root,open_checked,Close,identity,Refused
 
 MAX_REPORT_BYTES=32768
+MAX_REPORT_DOCX_BYTES=262144
 class WriteUncertain(RuntimeError):pass
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 
@@ -56,6 +57,48 @@ def build(body,project_name,scope):
     return {"text":text,"sha256":sha(raw),"bytes":len(raw),"sourceCount":len(preview["records"]),
             "taskCount":len(agenda["items"]),"conflictCount":len(preview["conflicts"])},preview
 
+def render_report_docx(text, expected):
+    """Render only the existing bounded, already-approved report text."""
+    from kb_excerpt_docx import _text, _paragraph, XML_DECL, TYPES, RELS
+    import io,zipfile
+    from xml.etree import ElementTree as ET
+    if type(text) is not str:raise ValueError("report_text")
+    raw=text.encode("utf8")
+    if not 1<=len(raw)<=MAX_REPORT_BYTES or sha(raw)!=expected:
+        raise ValueError("report_digest_mismatch")
+    _text(text,MAX_REPORT_BYTES,True)
+    lines=text.split("\n")
+    w="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    doc=XML_DECL+'<w:document xmlns:w="'+w[1:-1]+'"><w:body>'+''.join(_paragraph(line) for line in lines)+'<w:sectPr/></w:body></w:document>'
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_STORED) as package:
+        for name,data in (("[Content_Types].xml",TYPES),("_rels/.rels",RELS),("word/document.xml",doc)):
+            package.writestr(zipfile.ZipInfo(name),data.encode("utf8"))
+    payload=stream.getvalue()
+    if len(payload)>MAX_REPORT_DOCX_BYTES:raise ValueError("report_docx_bound")
+    # 校验段落顺序、正文和空行不变。
+    with zipfile.ZipFile(io.BytesIO(payload)) as package:
+        if package.namelist()!=["[Content_Types].xml","_rels/.rels","word/document.xml"] or package.testzip():
+            raise ValueError("report_docx_package")
+        if package.read("[Content_Types].xml")!=TYPES.encode("utf8") or package.read("_rels/.rels")!=RELS.encode("utf8"):
+            raise ValueError("report_docx_package")
+        root=ET.fromstring(package.read("word/document.xml"))
+        if root.tag!=w+"document" or len(root)!=1 or root[0].tag!=w+"body":
+            raise ValueError("report_docx_structure")
+        body=root[0]
+        if not len(body) or body[-1].tag!=w+"sectPr":raise ValueError("report_docx_structure")
+        observed=[]
+        for p in list(body)[:-1]:
+            if p.tag!=w+"p" or len(p)!=1 or p[0].tag!=w+"r":raise ValueError("report_docx_structure")
+            parts=[]
+            for n in p[0]:
+                if n.tag==w+"t" and not len(n):parts.append(n.text or "")
+                elif n.tag==w+"tab" and not len(n) and not n.text:parts.append("\t")
+                else:raise ValueError("report_docx_structure")
+            observed.append("".join(parts))
+        if observed!=lines:raise ValueError("report_docx_text_readback")
+    return payload
+
 class TempOutput:
     """Only a trusted host-provided dedicated local temporary directory."""
     def __init__(self,raw):
@@ -69,6 +112,15 @@ class TempOutput:
     def save(self,text,expected,project_root):
         raw=text.encode("utf8")
         if not 1<=len(raw)<=MAX_REPORT_BYTES or sha(raw)!=expected:raise ValueError("report_digest_mismatch")
+        return self._save(raw,text,project_root,"txt","text/plain; charset=utf-8",MAX_REPORT_BYTES)
+
+    def save_docx(self,text,expected,project_root):
+        raw=render_report_docx(text,expected)
+        result=self._save(raw,text,project_root,"docx","application/vnd.openxmlformats-officedocument.wordprocessingml.document",MAX_REPORT_DOCX_BYTES)
+        import base64
+        return dict(result,report_sha256=expected,docxBase64=base64.b64encode(raw).decode("ascii"))
+
+    def _save(self,raw,text,project_root,extension,mime,limit):
         source=Path(project_root)
         if self.root==source or self.root in source.parents or source in self.root.parents:raise Refused("output_overlaps_source")
         # Deny-delete pinned destination directory during exclusive file creation/readback.
@@ -76,7 +128,7 @@ class TempOutput:
         path=None;created=False;fileid=None
         try:
             if identity(h)!=self.instance:raise Refused("output_directory_changed")
-            name="EVA-report-"+secrets.token_hex(12)+".txt";path=root/name
+            name="EVA-report-"+secrets.token_hex(12)+"."+extension;path=root/name
             fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_BINARY,0o600);created=True
             try:
                 fileid=identity(msvcrt.get_osfhandle(fd))
@@ -88,12 +140,12 @@ class TempOutput:
             try:
                 if identity(read)!=fileid:raise Refused("output_file_changed")
                 rd=msvcrt.open_osfhandle(read,os.O_RDONLY|os.O_BINARY);read=None
-                with os.fdopen(rd,"rb") as f:actual=f.read(MAX_REPORT_BYTES+1)
+                with os.fdopen(rd,"rb") as f:actual=f.read(limit+1)
             finally:
                 if read is not None:Close(read)
             if actual!=raw:raise ValueError("report_readback_mismatch")
             return {"state":"saved","filename":name,"path":str(path),"sha256":sha(actual),"bytes":len(actual),
-                    "text":actual.decode("utf8"),"format":"text/plain; charset=utf-8","writes":1}
+                    "text":text,"format":mime,"writes":1}
         except BaseException as exc:
             # Never report zero writes unless cleanup of our exact file is verified.
             if created and path is not None:

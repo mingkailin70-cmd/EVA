@@ -1,0 +1,59 @@
+{
+  "matrix": "059d5371f6b491449cf60aee83e192b54f1bcc2b666a1d91c657106c0e95d87e",
+  "semantic_scoring": false,
+  "window_seconds": 93.7,
+  "model": "qwen",
+  "configuration": "b08af44e5c9dd11f9c46c6088a479b03a2b3f26da52e98af755443f9bac60818",
+  "sha256": "b1684dea24d1ad343c86ef1dd6384d426966951381a1090e512f544102087582",
+  "windows": [
+    {
+      "window": "pilot-1c20c8e470ead3ab",
+      "attempts": 7,
+      "setup_s": 12.985,
+      "peak_ram_mib": 29324.055,
+      "peak_cpu_pct": 51.282,
+      "peak_gpu_pct": 98.0,
+      "peak_vram_mib": 6935.0,
+      "peak_power_w": 63.72
+    }
+  ],
+  "lanes": {
+    "text_only": {
+      "planned_groups": 18,
+      "planned_turns": 21,
+      "attempts": 7,
+      "started_groups": 7,
+      "length": 3,
+      "usable_turns": 4,
+      "all_turns_usable_groups": 4,
+      "unattempted_turns": 14
+    },
+    "receipt_required": {
+      "planned_groups": 5,
+      "planned_turns": 6,
+      "unattempted_turns": 6
+    },
+    "proposal_proxy": {
+      "planned_groups": 7,
+      "planned_turns": 16,
+      "unattempted_turns": 16
+    }
+  },
+  "measured": {
+    "first_visible_ms": {
+      "n": 7,
+      "p50": 609.084,
+      "p95": 1165.769
+    },
+    "elapsed_ms": {
+      "n": 7,
+      "p50": 8932.075,
+      "p95": 12491.816
+    },
+    "completion_tokens_per_wall_s": {
+      "n": 7,
+      "p50": 55.67280382191786,
+      "p95": 60.74438927092733
+    }
+  }
+}
