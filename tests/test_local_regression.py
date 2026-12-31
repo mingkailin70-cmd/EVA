@@ -10,9 +10,19 @@ from qa import local_regression as reg
 class Regression(unittest.TestCase):
     def test_selection(self):
         self.assertEqual(reg.select(["chat_capabilities.py"]), ["receipts"])
-        self.assertEqual(reg.select(["project_report.py"]), ["weekly", "edge"])
+        self.assertEqual(reg.select(["project_report.py"]), ["weekly", "edge", "comparison"])
         self.assertEqual(reg.select(["web/mobile-task-card.mjs"]), ["node"])
         self.assertEqual(reg.select(["unexpected", "project_report.py"]), list(reg.SUITES))
+
+    def test_offline_scope(self):
+        self.assertEqual(reg.select(["local_projects.py"]), ["weekly", "comparison", "source"])
+        self.assertEqual(reg.select(["session_memory.py"]), ["memory"])
+        self.assertEqual(reg.select(["qa/model_window.py"]), ["scheduler"])
+        self.assertEqual(len(reg.test_files("comparison")), 3)
+        for key in reg.SUITES:
+            self.assertTrue(reg.test_files(key))
+            for name in reg.SUITES[key]:
+                self.assertTrue((reg.ROOT / name).is_file(), name)
 
     def test_dependency_sample_and_unknown_invalidate(self):
         with tempfile.TemporaryDirectory() as path:

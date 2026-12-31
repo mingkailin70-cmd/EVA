@@ -27,8 +27,22 @@ SUITES = {
                "project_port.py", "project_files.py", "server.py"),
     "edge": ("tests/test_report_card.py", "web/agent.html", "web/project-preview.js",
              "project_report.py", "project_files.py"),
+    "memory": ("tests/test_memory_review.py", "session_memory.py", "memory_review.py",
+               "profile_local.py", "memory_proposals.py"),
+    "comparison": ("tests/test_keyed_comparison_report.py", "keyed_comparison_report.py",
+                   "local_projects.py", "project_files.py", "project_report.py",
+                   "project_numeric_compare.py", "file_copy_port.py",
+                   "tests/test_project_keyed_compare.py", "tests/test_docx_keyed_compare.py"),
+    "source": ("tests/test_source_reapproval.py", "local_projects.py", "project_files.py"),
+    "scheduler": ("tests/test_evaluation_dispatch.py", "tests/test_evaluation_queue.py",
+                  "qa/evaluation_dispatch.py", "qa/evaluation_queue.py", "qa/model_window.py",
+                  "qa/p7_window.py"),
     "node": ("tests/mobile-task-card.test.mjs", "web/mobile-task-card.mjs"),
 }
+
+
+def test_files(key):
+    return [name for name in SUITES[key] if name.startswith("tests/")]
 
 
 def select(changes):
@@ -126,7 +140,7 @@ def snapshot():
         "qa/local_regression.py", "tests/test_local_regression.py"}
     meta = dict(commit=git("rev-parse", "HEAD"), change_count=len(changes),
                 diff=fingerprint(changes, set(changes) & known), environment=environment(),
-                suites=chosen, sample_version=fingerprint({}, [SUITES[k][0] for k in chosen]),
+                suites=chosen, sample_version=fingerprint({}, [test for k in chosen for test in test_files(k)]),
                 unknown_changes=bool(set(changes)-known))
     meta["key"] = fingerprint(meta, known)
     return meta
@@ -154,12 +168,12 @@ def main():
     report["prior_comparable"] = isinstance(old, dict) and comparable(old, report)
     results = {}
     for key in report["suites"]:
-        test = SUITES[key][0]
+        cases = test_files(key)
         if key == "node":
-            command = ["node", "--test", "--test-reporter=tap", test]
+            command = ["node", "--test", "--test-reporter=tap", *cases]
         else:
             command = [str(DEV) if key == "receipts" else sys.executable, "-B", "-X", "utf8",
-                       "-m", "unittest", test]
+                       "-m", "unittest", *cases]
         results[key] = execute(command, args.timeout, key == "node")
     report["results"] = results
     report["stable"] = snapshot()["key"] == report["key"]
