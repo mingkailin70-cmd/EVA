@@ -54,6 +54,16 @@ class Regression(unittest.TestCase):
                 self.assertEqual(result["status"], expected)
                 self.assertNotIn("private-marker", json.dumps(result))
 
+    def test_incomplete_success_summaries_are_not_evidence(self):
+        for output, node in [
+            ("Ran 1 test in 0.01s", False),
+            ("Ran 1 test in 0.01s\nOK (expected failures=1)", False),
+            ("# tests 2\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 1", True),
+            ("# tests 2\n# pass 2", True),
+        ]:
+            result = reg.execute([sys.executable, "-B", "-c", f"print({output!r})"], 3, node)
+            self.assertEqual(result["status"], "failed")
+
     def test_failure_blocks_even_with_matching_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             latest = Path(tmp)/"latest.json"

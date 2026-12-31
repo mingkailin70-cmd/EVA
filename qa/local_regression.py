@@ -127,6 +127,17 @@ def execute(command, timeout, node=False):
             status = "failed"
         elif skipped:
             status = "skipped"
+        elif node:
+            # TAP TODO and cancelled cases do not prove a passing check.
+            totals = {name: re.findall(rb"(?m)^# "+name+rb" (\d+)\r?$", data)
+                      for name in (b"tests", b"pass", b"fail", b"cancelled", b"skipped", b"todo")}
+            passed = all(values == [str(count if name in (b"tests", b"pass") else 0).encode()]
+                         for name, values in totals.items())
+            status = "passed" if passed else "failed"
+        elif (len(re.findall(rb"(?m)^Ran \d+ tests? in ", data)) != 1
+              or not re.search(rb"(?m)^OK\r?$", data)
+              or re.search(rb"(?m)^(?:FAILED|OK \()", data)):
+            status = "failed"
         else:
             status = "passed"
     except subprocess.TimeoutExpired:
