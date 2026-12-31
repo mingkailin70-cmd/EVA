@@ -16,6 +16,8 @@ class Regression(unittest.TestCase):
 
     def test_offline_scope(self):
         self.assertEqual(reg.select(["local_projects.py"]), ["weekly", "comparison", "source"])
+        self.assertEqual(reg.select(["agent_loop.py"]), ["receipts", "planner"])
+        self.assertEqual(reg.select(["life.py"]), ["reminders", "memory"])
         self.assertEqual(reg.select(["session_memory.py"]), ["memory"])
         self.assertEqual(reg.select(["qa/model_window.py"]), ["scheduler"])
         self.assertEqual(len(reg.test_files("comparison")), 3)
