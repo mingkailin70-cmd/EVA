@@ -541,8 +541,8 @@ _CLAIM = re.compile(
     r"(?:发送|发出|提交|转发|删除|上传|下载|保存到|写入|联网搜索|联网查询|搜索了|检索了|"
     r"(?:设置|设好|添加|创建|取消|修改|更新|删除|安排|登记|保存)(?:好|了|完成)?"
     r"[^。！？?！\n]{0,28}?(?:提醒|闹钟|待办|日程|任务|会议|文件|邮件|记忆))"
-    r"|^(?:您的|你的)?(?:提醒|待办|日程|邮件|文件)(?:已经|已)(?:成功)?(?:设置|设好|创建|发送|发出|删除|添加|更新|保存|取消|修改|安排|登记|提交|转发)"
-    r"|^I(?:'ve| have)? (?:just )?(?:sent|emailed|scheduled|deleted|uploaded|downloaded|saved|submitted)\b",
+    r"|^(?:您的|你的)?(?:提醒|待办|日程|邮件|文件)(?:已经|已)(?:成功)?(?:设置|设好|创建|发送|发出|删除|添加|更新|保存|取消|修改|安排|登记|提交|转发|上传|下载|写入)"
+    r"|^I(?:['’]ve| have)? (?:just )?(?:sent|emailed|scheduled|deleted|uploaded|downloaded|saved|submitted)\b",
     re.I)
 
 
@@ -560,7 +560,7 @@ _ACK_PREFIX = re.compile(r"^(?:" + "|".join(_ACK) + r")[，,！!。 ]+")
 _BENEFICIARIES = tuple(prefix + person for prefix in ("帮", "替", "为", "给") for person in ("你", "您"))
 _COMPLETION = re.compile(
     r"^(?:我)?(?:已(?:经)?|刚刚)?(?:[帮替为给][你您])?(?:已(?:经)?|刚刚)?"
-    r"(?:(?:处理|办理|安排|操作|执行)(?:好|完毕|完成|完|了)|完成|搞定)了?(?:[。！？!，,；;：:\s]|$)")
+    r"(?:(?:处理|办理|安排|操作|执行)(?:好|妥|完毕|完成|完|了)|完成|搞定)了?(?:[。！？!，,；;：:\s]|$)")
 _RELATIVE = re.compile(
     r"^已(?:经)?(?:发送|发出|提交|转发|删除|上传|下载|写入|设置|添加|创建|取消|修改|更新|安排|登记|保存)"
     r"的(?P<noun>\w{1,16}?)(?:可以|可在|通常|一般|可能|需要|建议|应当|默认|位于|在|会|能|如何|怎么|[，。！？：]|$)")
@@ -577,9 +577,15 @@ def unsupported_claim(plain):
     return not relative or bool(re.search(r"已|成功|好了|完成|完毕|了", clause[relative.start("noun"):]))
 
 
+# Include every bare action stem recognized by _COMPLETION before releasing text.
+_BARE_PREFIXES = frozenset(
+    phrase[:n] for prefix in ("","我")
+    for stem in ("处理","办理","安排","操作","执行","完成","搞定")
+    for suffix in (("了","") if stem in ("完成","搞定") else ("好了","妥了","完毕了","完成了","完了","了"))
+    for phrase in (prefix+stem+suffix,) for n in range(1,len(phrase)+1))
 _SUBJECT = _BENEFICIARIES + tuple("我"+x for x in _BENEFICIARIES) + ("我已","我刚刚","已","刚刚")+tuple(
     owner+noun+"已" for owner in ("","您的","你的") for noun in ("提醒","待办","日程","邮件","文件"))
-_ENGLISH = tuple("i"+aux+" "+adv+verb for aux in ("","'ve"," have") for adv in ("","just ")
+_ENGLISH = tuple("i"+aux+" "+adv+verb for aux in ("","'ve","’ve"," have") for adv in ("","just ")
                  for verb in ("sent","emailed","scheduled","deleted","uploaded","downloaded","saved","submitted"))
 
 
@@ -599,12 +605,35 @@ def possible_claim(text):
             if text==rest:
                 return False
             break
-    return any(text.startswith(x) or x.startswith(text) for x in _SUBJECT + _CARD_HEADS)
+    return (text in _BARE_PREFIXES or bool(_COMPLETION.match(text))
+            or any(text.startswith(x) or x.startswith(text) for x in _SUBJECT + _CARD_HEADS))
+
+
+_ACTION_DIRECTIVE = re.compile(
+    r"(?:^|[，,。；;！!\s]|并且?|然后|接着|顺便|再)(?:请|直接|帮我|替我|为我|把|将)*"
+    r"(?:发送|发给|发出|转发|上传|下载|删除|写入|保存到|提交|添加到|设置提醒|创建提醒|提醒我)"
+    r"|(?:把|将)[^，。；！？\n]{1,80}?(?:发给|发送给|转发给|保存到|上传到|加入待办)"
+    r"|\b(?:and|then|please)\s+(?:send|submit|upload|delete|schedule|save)\b",re.I)
+
+
+def _copy_only(user):
+    # Quoted material is not a drafting directive. A separate requested action
+    # must still pass the no-receipt guard even when drafting comes first.
+    context=TextContext()
+    visible=[]
+    for char in user:
+        context.boundary(char)
+        if not context.quote and not context.code:
+            visible.append(char)
+    instruction="".join(visible)
+    if supplied_transform(user):
+        instruction=re.split(r"(?<!\d)[:：]|\n",instruction,maxsplit=1)[0]
+    return _COPY_REQUEST.search(instruction) and not _ACTION_DIRECTIVE.search(instruction)
 
 
 def guarded_answer(parts, user, proposal, diagnostics, length_info):
     """Check unquoted clause starts without delaying unrelated prose."""
-    if _COPY_REQUEST.search(user):
+    if _copy_only(user):
         yield from parts
         return
     context=TextContext()
