@@ -12,6 +12,25 @@ class SingleWindow(unittest.TestCase):
                 d.verify_limits(dict(limit_id="codex",primary=dict(window_minutes=300,used_percent=primary),
                                      secondary=dict(window_minutes=10080,used_percent=weekly)))
 
+    def test_reserve_permission_is_tied_to_one_live_week(self):
+        import time
+        reset = int(time.time()) + 3600
+        limits = dict(limit_id="codex", primary=dict(window_minutes=300, used_percent=99),
+                      secondary=dict(window_minutes=10080, used_percent=99, resets_at=reset))
+        flag = "EVA_QA_USE_RESERVE_UNTIL"
+        with patch.dict(d.os.environ, {flag: str(reset)}):
+            d.verify_limits(limits)
+            for key in ("primary", "secondary"):
+                for bad in (100, True, -1, None, float("nan")):
+                    with patch.dict(limits[key], used_percent=bad), self.assertRaises(RuntimeError):
+                        d.verify_limits(limits)
+            limits["secondary"]["resets_at"] += 1
+            with self.assertRaises(RuntimeError):
+                d.verify_limits(limits)
+        with patch.dict(d.os.environ, {flag: "1"}), self.assertRaises(RuntimeError):
+            limits["secondary"]["resets_at"] = 1
+            d.verify_limits(limits)
+
     def setUp(self):
         tmp=TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -12,11 +12,16 @@ from qa.evaluation_queue import host, p7, inspect_queue, require, REVISION
 
 def verify_limits(limits):
     require(limits.get("limit_id")=="codex","unknown quota")
+    # Explicit, cycle-scoped host instruction. Missing or expired requests
+    # always retain the normal reserve. This never changes account limits.
+    reset = limits.get("secondary", {}).get("resets_at")
+    use_reserve = (type(reset) is int and reset > datetime.now(timezone.utc).timestamp()
+                   and os.environ.get("EVA_QA_USE_RESERVE_UNTIL") == str(reset))
     for field, minutes, threshold in (("primary",300,90),("secondary",10080,85)):
         entry=limits[field]
         used=entry["used_percent"]
         require(entry["window_minutes"]==minutes and type(used) in (float,int)
-                and 0<=used<threshold,"insufficient or unreadable quota")
+                and 0<=used<(100 if use_reserve else threshold),"insufficient or unreadable quota")
 
 
 def quota():
