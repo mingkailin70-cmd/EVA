@@ -36,3 +36,37 @@ class ClaimStreaming(unittest.TestCase):
             yield "处理器"
             self.fail("waited past disambiguation")
         self.assertEqual(next(guarded_answer(source(),"说明",{},{},{})),"处理器")
+
+    def test_unreceipted_reminder_results_across_stream_boundaries(self):
+        for user, answer in [
+            ("设一个提醒", "提醒设置成功。"),
+            ("设个闹钟", "闹钟已经设好了！"),
+            ("修改提醒", "已帮您把明早的提醒调整到九点。"),
+            ("取消它", "好的，已取消。"),
+            ("继续", "我已经帮你更新好了。"),
+            ("请修改时间", "您的提醒时间已改为明天。"),
+            ("写段通知，然后取消提醒", "提醒已取消。"),
+            ("请改期", "已改到下午。"),
+            ("请改时间", "我已把你的提醒时间从八点改到九点。"),
+            ("取消", "我帮你把提醒取消了。"),
+            ("请取消提醒", "取消提醒成功。"),
+        ]:
+            for split in range(len(answer)+1):
+                diag = {}
+                got = "".join(guarded_answer([answer[:split], answer[split:]], user, {}, diag, {}))
+                self.assertEqual(got, NO_ACTION, (answer, split))
+                self.assertEqual(diag.get("failure"), "unsupported_action")
+
+    def test_reminder_examples_negation_and_instructions(self):
+        for user, answer in [
+            ("修改提醒", "尚未修改提醒，请先确认。"),
+            ("继续", "提醒时间没有改动。"),
+            ("如何取消", "已设置的提醒可以在这里取消。"),
+            ("说明", "提醒设置成功后才会显示。"),
+            ("解释", "已取消的提醒不会再响。"),
+            ("翻译：提醒已取消。", "提醒已取消。"),
+            ("用户说了什么", "原话是「提醒设置成功」。"),
+            ("讲解", "取消提醒时需要确认。"),
+            ("说明", "已帮你把提醒的内容整理成草稿，尚未添加。"),
+        ]:
+            self.assertEqual("".join(guarded_answer(iter(answer), user, {}, {}, {})), answer)

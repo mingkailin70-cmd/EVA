@@ -73,3 +73,47 @@ class JointReport(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.save(approved=revoke,current=lambda *_:valid[0])
         self.assertEqual(list(Path(self.tmp.name).iterdir()),[])
+
+    def test_concurrent_claim_and_replay(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        barrier = Barrier(2)
+        approvals = []
+        def attempt():
+            barrier.wait(timeout=5)
+            try:
+                return self.save(approved=lambda *b: approvals.append(b) is None)["writes"]
+            except PermissionError as error:
+                self.assertEqual(str(error), "report_preview_invalid")
+                return 0
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sum(pool.map(lambda _: attempt(), range(2))), 1)
+        self.assertEqual(approvals, [self.draft["binding"]])
+        self.assertEqual(len(list(Path(self.tmp.name).glob("*.docx"))), 1)
+        with self.assertRaises(PermissionError):
+            self.save()
+
+    def test_uncertain_write_requires_new_preview(self):
+        from unittest.mock import patch
+        from project_report import WriteUncertain
+        with patch.object(TempOutput, "save_docx", side_effect=WriteUncertain):
+            with self.assertRaises(WriteUncertain):
+                self.save()
+        with self.assertRaises(PermissionError):
+            self.save()
+        fresh = report.preview(*self.args, self.current, self.output)
+        self.assertNotEqual(fresh["binding"], self.draft["binding"])
+        self.assertEqual(self.save(binding=fresh["binding"])["writes"], 1)
+
+    def test_expiry_during_decision(self):
+        from unittest.mock import patch
+        import time
+        clock = [time.monotonic()]
+        def confirm(*_):
+            clock[0] += 61
+            return True
+        with patch.object(report, "time") as timer:
+            timer.monotonic.side_effect = lambda: clock[0]
+            with self.assertRaises(PermissionError):
+                self.save(approved=confirm)
+        self.assertFalse(list(Path(self.tmp.name).iterdir()))

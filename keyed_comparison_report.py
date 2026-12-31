@@ -2,6 +2,8 @@
 from contextlib import ExitStack
 import hashlib
 import json
+import secrets
+import time
 from project_numeric_compare import deliver_keyed_numeric_comparison
 from project_report import TempOutput, MAX_REPORT_BYTES
 from file_copy_port import pinned_bytes
@@ -47,7 +49,20 @@ def preview(project,ticket,left,right,metric,unit,current,output):
     if type(output) is not TempOutput:raise PermissionError("report_output_scope")
     def make(result):
         draft,_=_draft(project,result,output)
-        project.guard(ticket)
+        # Tickets use object identity. Closing/reopening the project invalidates
+        # every outstanding preview, even if the inputs are byte-identical.
+        with project.lock:
+            project.guard(ticket)
+            now = time.monotonic()
+            pending = project.pending_reports
+            for token, (_, expiry) in list(pending.items()):
+                if now >= expiry:
+                    del pending[token]
+            if len(pending) >= 32:
+                raise PermissionError("report_preview_limit")
+            nonce = secrets.token_urlsafe(24)
+            pending[nonce] = (draft["binding"], min(ticket.expires, now + 60))
+            draft["binding"] += (nonce,)
         return draft
     return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,make)
 
@@ -58,7 +73,10 @@ def save(project,ticket,left,right,metric,unit,current,output,approved_binding,a
     def publish(result):
         draft,sources=_draft(project,result,output)
         binding=draft["binding"]
-        if binding!=approved_binding:raise PermissionError("report_binding_changed")
+        if (type(approved_binding) is not tuple or approved_binding[:-1] != binding
+                or type(approved_binding[-1]) is not str):
+            raise PermissionError("report_binding_changed")
+        nonce = approved_binding[-1]
         pin=project.files.pin
         with ExitStack() as stack:
             # 双源持有原实例，防止确认后、写入前发生替换或修改。
@@ -67,10 +85,18 @@ def save(project,ticket,left,right,metric,unit,current,output,approved_binding,a
                 if (actual,_digest(raw))!=(instance,expected):
                     raise PermissionError("comparison_source_changed")
             project.guard(ticket)
-            if current(*scope) is not True or approved(*binding) is not True:
+            # Claim before calling untrusted/reentrant approval logic. A denial,
+            # exception or uncertain write requires a fresh preview and decision.
+            with project.lock:
+                project.guard(ticket)
+                grant = project.pending_reports.pop(nonce, None)
+                if grant is None or grant[0] != binding or time.monotonic() >= grant[1]:
+                    raise PermissionError("report_preview_invalid")
+            if current(*scope) is not True or approved(*approved_binding) is not True:
                 raise PermissionError("report_scope_changed")
             project.guard(ticket)
             if current(*scope) is not True:raise PermissionError("report_scope_changed")
             project.guard(ticket)
+            if time.monotonic() >= grant[1]:raise PermissionError("report_preview_expired")
             return output.save_docx(draft["text"],draft["sha256"],pin.root)
     return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,publish)

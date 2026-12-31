@@ -212,6 +212,7 @@ class RegisteredProject:
   self.lock=threading.RLock();self.closed=False;self.ticket=Ticket(time.monotonic()+ttl)
   self.files=StoreFiles(self);self.rows=None;self.excluded=0;self.kb_rows=None
   self.kb_observer=None
+  self.pending_reports={}
   self.timer=threading.Timer(ttl,self.close);self.timer.daemon=True;self.timer.start()
  def knowledge_version(self):
   # 同一只读连接观察登记库提交。任何登记变化都保守要求重新授权。
@@ -342,6 +343,7 @@ class RegisteredProject:
   with self.lock,self.store.lock:
    if self.closed:return
    self.closed=True;self.timer.cancel()
+   self.pending_reports.clear()
    if self.kb_observer is not None:self.kb_observer.close()
    if self.files.pin:self.files.pin.close()
 

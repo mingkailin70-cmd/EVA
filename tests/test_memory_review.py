@@ -58,6 +58,31 @@ class MemoryReviewTests(unittest.TestCase):
             self.assertFalse(life.recall(self.db,"b","学习目标"))
             self.assertIsNone(self.say())
 
+    def test_next_day_reconfirmed_value_survives_expired_twin_until_revocation(self):
+        old = self.text
+        self.db.execute("INSERT INTO entries(kind,content,review_at) VALUES('memory',?,'2001-01-01T00:00:00+00:00')",(old,))
+        self.text = "我的学习目标是绘画"
+        self.assertEqual(self.review.decide("a",self.say()["token"],"confirm")[1],200)
+        self.text = old
+        result,status = self.review.decide("a",self.say()["token"],"confirm")
+        self.assertEqual(status,200)
+        tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+        with closing(self.connect()) as db, db, patch.object(life.semantic_local,"scores",return_value={}):
+            db.row_factory = sqlite3.Row
+            db.execute("INSERT INTO memory_access VALUES('b')")
+            recalled = life.recall(db,"b","学习目标")
+            self.assertEqual(recalled,[old])
+            snap = session_memory.chat_snapshot(db,"b",recalled,"",[],tomorrow)
+            self.assertEqual(snap[1],result["reviewAt"])
+            self.assertTrue(session_memory.chat_valid(db,"b",snap,tomorrow))
+            self.assertFalse(session_memory.chat_valid(db,"b",snap,datetime.fromisoformat(result["reviewAt"])))
+            db.execute("DELETE FROM memory_access WHERE session='b'")
+            self.assertFalse(session_memory.chat_valid(db,"b",snap,tomorrow))
+            db.execute("DELETE FROM entries WHERE id=?",(result["id"],))
+            self.assertEqual(life.recall(db,"a","学习目标"),[])
+            stale = session_memory.chat_snapshot(db,"a",recalled,"",[],tomorrow)
+            self.assertFalse(session_memory.chat_valid(db,"a",stale,tomorrow))
+
     def test_correction_invalidates_older_source_and_pending_token(self):
         first = self.say()
         self.assertEqual(self.review.decide("a",first["token"],"confirm")[1],200)

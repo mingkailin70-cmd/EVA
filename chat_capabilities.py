@@ -566,9 +566,30 @@ _RELATIVE = re.compile(
     r"的(?P<noun>\w{1,16}?)(?:可以|可在|通常|一般|可能|需要|建议|应当|默认|位于|在|会|能|如何|怎么|[，。！？：]|$)")
 
 
+# No model-generated chat clause is an execution receipt. Keep just the
+# candidate opening buffered, including topic-first and elliptical replies.
+_SCHEDULE_TOPICS = tuple(owner + noun for owner in ("", "您的", "你的", "该", "这条")
+                         for noun in ("提醒", "闹钟", "待办", "日程"))
+_SCHEDULE_ACTIONS = ("设置", "设好", "创建", "新增", "添加", "调整", "修改", "更新",
+                     "改期", "更改", "改", "取消", "移除", "删除", "关闭")
+_SCHEDULE_TOPIC = "(?:" + "|".join(_SCHEDULE_TOPICS) + ")(?:的?时间)?"
+_SCHEDULE_ACTION = "(?:" + "|".join(_SCHEDULE_ACTIONS) + ")"
+_RESULT_END = r"了?(?=[。！？!，,；;：:\s]|$|到|为|至|成(?!功))"
+_SCHEDULE_DONE = _SCHEDULE_ACTION + r"(?:好|完毕|完成|成功)?" + _RESULT_END
+_SCHEDULE_TARGET = (r"(?:把|将)[^。！？?！\n]{0,28}?" + _SCHEDULE_TOPIC
+                    + r"(?:从[^。！？?！\n]{1,12}?)?")
+_SCHEDULE_RESULT = re.compile(
+    rf"^(?:{_SCHEDULE_TOPIC}(?:已(?:经)?(?:成功)?{_SCHEDULE_DONE}"
+    rf"|{_SCHEDULE_ACTION}(?:成功|完成|好了){_RESULT_END})"
+    rf"|{_SCHEDULE_ACTION}{_SCHEDULE_TOPIC}(?:成功|完成){_RESULT_END}"
+    rf"|(?:我)?(?:已(?:经)?|刚刚)(?:成功)?(?:[帮替为给][你您])?"
+    rf"(?:{_SCHEDULE_TARGET})?{_SCHEDULE_DONE}"
+    rf"|(?:我)?[帮替为给][你您](?:{_SCHEDULE_TARGET})?{_SCHEDULE_ACTION}(?:好了|成功|完成|了){_RESULT_END})")
+
+
 def unsupported_claim(plain):
     clause = _ACK_PREFIX.sub("", plain)
-    if _COMPLETION.match(clause):
+    if _COMPLETION.match(clause) or _SCHEDULE_RESULT.match(clause):
         return True
     if not _CLAIM.match(plain):
         return False
@@ -606,12 +627,12 @@ def possible_claim(text):
                 return False
             break
     return (text in _BARE_PREFIXES or bool(_COMPLETION.match(text))
-            or any(text.startswith(x) or x.startswith(text) for x in _SUBJECT + _CARD_HEADS))
+            or any(text.startswith(x) or x.startswith(text) for x in _SUBJECT + _CARD_HEADS + _SCHEDULE_TOPICS + _SCHEDULE_ACTIONS))
 
 
 _ACTION_DIRECTIVE = re.compile(
     r"(?:^|[，,。；;！!\s]|并且?|然后|接着|顺便|再)(?:请|直接|帮我|替我|为我|把|将)*"
-    r"(?:发送|发给|发出|转发|上传|下载|删除|写入|保存到|提交|添加到|设置提醒|创建提醒|提醒我)"
+    r"(?:发送|发给|发出|转发|上传|下载|删除|写入|保存到|提交|添加到|(?:设置|创建|更新|修改|取消|调整|更改|关闭)(?:一?个|这条|该)?(?:提醒|闹钟|日程|待办)|提醒我)"
     r"|(?:把|将)[^，。；！？\n]{1,80}?(?:发给|发送给|转发给|保存到|上传到|加入待办)"
     r"|\b(?:and|then|please)\s+(?:send|submit|upload|delete|schedule|save)\b",re.I)
 

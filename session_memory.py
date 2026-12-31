@@ -1,5 +1,5 @@
 """临时记忆和聊天上下文的有效期。历史可见不等于允许再次送入模型。"""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 def initialize(db):
     # 记忆失效后保留聊天记录，但不再把旧回复送给模型。
@@ -105,19 +105,39 @@ def epoch(db, session):
     )
 
 
-def expires(db, memories):
+def expires(db, memories, *, now=None, owner=None):
     if not memories:
         return None
+    import profile_local
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     marks = ",".join("?" for _ in memories)
-    return db.execute(
-        "SELECT min(review_at) FROM entries WHERE kind='memory' AND content IN (" + marks + ")", memories
-    ).fetchone()[0]
+    # 同一句话在过期重述、纠正后可能有多个版本，不能用旧记录的
+    # 截止时间否决本次确认。缺少任何有效原文则立即使快照失效。
+    rows = db.execute(f"""
+        SELECT e.content,e.review_at FROM entries e
+        LEFT JOIN profile_current c ON c.slot=({profile_local._slot_sql('e.content')})
+        WHERE e.kind='memory' AND e.content IN ({marks})
+          AND (c.slot IS NULL OR c.entry_id=e.id)
+          AND (? IS NULL OR EXISTS(SELECT 1 FROM memory_access WHERE session=?))
+    """, (*memories, owner, owner))
+    missing, deadlines = set(memories), []
+    for text, until in rows:
+        if until is not None:
+            try:
+                end = datetime.fromisoformat(until)
+            except (TypeError, ValueError):
+                continue
+            if end.tzinfo is None or end <= now:
+                continue
+            deadlines.append(end.astimezone(timezone.utc).isoformat())
+        missing.discard(text)
+    return now.isoformat() if missing else min(deadlines, default=None)
 
 
 def chat_snapshot(db, owner, memories, note, history, now):
     """把本轮实际引用的有效期和授权版本固定在同一个读取事务内。"""
     before = epoch(db, owner)
-    deadlines = [expires(db, memories)]
+    deadlines = [expires(db, memories, now=now, owner=owner)]
     if note:
         deadlines.append(before[2])
     if history:
