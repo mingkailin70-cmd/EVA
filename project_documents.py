@@ -86,7 +86,7 @@ def plain_table_paragraphs(table, *, single=False):
     return items
 
 
-def docx_segments(raw, *, literal_only=False, literal_tables=False, single=False):
+def docx_segments(raw, *, literal_only=False, literal_tables=False, single=False, table_selection=None):
     if not 0<len(raw)<=DOCX_LIMIT:raise ParseRefused("docx_size_bound")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -168,7 +168,26 @@ def docx_segments(raw, *, literal_only=False, literal_tables=False, single=False
                 for n,p in enumerate(cell.findall(W+"p"),1):
                     table_locations[p]=f"docx_table_{t}_{r}_{c}_{n}"
     direct=set(body.findall(W+"p"))
-    if literal_only and literal_tables:
+    if table_selection is not None:
+        # 仅接受明确指定的普通表格行列，拒绝无法定位的表格。
+        if not (literal_only and literal_tables and single and type(table_selection) is tuple
+                and len(table_selection)==5 and all(type(n) is int for n in table_selection)):
+            raise ParseRefused("word_table_scope")
+        table_no,key_col,val_col,first,last=table_selection
+        tables=body.findall(W+"tbl")
+        if not (1<=table_no<=len(tables) and 1<=key_col<=32 and 1<=val_col<=32
+                and key_col!=val_col and 1<=first<=last<=128 and last-first<32):
+            raise ParseRefused("word_table_scope")
+        table=tables[table_no-1]
+        allowed=plain_table_paragraphs(table,single=True)
+        if not allowed:raise ParseRefused("word_table_ambiguous")
+        rows=table.findall(W+"tr")
+        if last>len(rows) or max(key_col,val_col)>len(rows[0].findall(W+"tc")):
+            raise ParseRefused("word_table_scope")
+        direct={p for r in rows[first-1:last] for c in (key_col,val_col)
+                for p in r.findall(W+"tc")[c-1].findall(W+"p")}
+        if not direct<=allowed:raise ParseRefused("word_table_ambiguous")
+    elif literal_only and literal_tables:
         for table in body.findall(W+"tbl"):direct.update(plain_table_paragraphs(table, single=single))
     segments=[];count=0
     for number,p in enumerate(paragraphs,1):
@@ -179,7 +198,7 @@ def docx_segments(raw, *, literal_only=False, literal_tables=False, single=False
         count+=len(text)
         if count>MAX_DOC_CHARS:raise ParseRefused("docx_text_bound")
         if text.strip():segments.append((table_locations.get(p,"paragraph"),number,text))
-    if not segments:raise ParseRefused("docx_no_body_text")
+    if not segments and table_selection is None:raise ParseRefused("docx_no_body_text")
     return segments
 
 

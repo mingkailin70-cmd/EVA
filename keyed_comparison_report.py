@@ -1,0 +1,76 @@
+"""Host-only handoff from literal-key observation to a confirmed new Word report."""
+from contextlib import ExitStack
+import hashlib
+import json
+from project_numeric_compare import deliver_keyed_numeric_comparison
+from project_report import TempOutput, MAX_REPORT_BYTES
+from file_copy_port import pinned_bytes
+
+def _digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+def _draft(project, result, output):
+    pin=project.files.pin
+    _,_,catalog=project.store.source_catalog(project.owner)
+    sources=[]
+    lines=["Keyed numeric comparison (literal source cells)",
+           "Metric: "+result["metric"]+" | Declared unit: "+result["unit"]+" (not verified)",
+           "Delta = right - left; unresolved keys have no inferred values."]
+    for side,sel in (("Left",result["leftSelection"]),("Right",result["rightSelection"])):
+        matches=[f["file"] for f in catalog["files"] if (f["fileId"],f["sha256"])==sel[:2]]
+        if len(matches)!=1:raise PermissionError("comparison_source_changed")
+        name=matches[0];source=pin.sources[name]
+        if source["sha256"]!=sel[1]:raise PermissionError("comparison_source_changed")
+        sources.append((name,source["instance"],source["sha256"]))
+        lines.extend([side+": "+json.dumps(name,ensure_ascii=False)+" | File ID: "+sel[0],
+                      "SHA256: "+sel[1],
+                      ("Word table: "+str(sel[2]) if type(sel[2]) is int else "Sheet: "+json.dumps(sel[2],ensure_ascii=False))+" | key column "+str(sel[3])+
+                      " | value column "+str(sel[4])+" | rows "+str(sel[5])+"-"+str(sel[6])])
+    lines.append("Results:")
+    for pair in result["pairs"]:
+        label=json.dumps(pair.get("key"),ensure_ascii=False)
+        line=(label+" | "+pair["state"]+" | left rows "+str(pair["leftRows"])+
+              " | right rows "+str(pair["rightRows"]))
+        if pair["state"] in ("equal","different"):
+            line+=" | left="+pair["left"]+" | right="+pair["right"]+" | delta="+pair["delta"]
+        lines.append(line)
+    text="\n".join(lines);raw=text.encode("utf8")
+    if not 1<=len(raw)<=MAX_REPORT_BYTES:raise ValueError("report_bytes_limit")
+    digest=_digest(raw)
+    # Bind the approved draft to exact selections, versions and output directory.
+    binding=(project.owner,project.key,project.generation,result["leftSelection"],
+             result["rightSelection"],result["metric"],result["unit"],digest,
+             str(output.root),output.instance)
+    return {"text":text,"sha256":digest,"binding":binding},sources
+
+def preview(project,ticket,left,right,metric,unit,current,output):
+    if type(output) is not TempOutput:raise PermissionError("report_output_scope")
+    def make(result):
+        draft,_=_draft(project,result,output)
+        project.guard(ticket)
+        return draft
+    return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,make)
+
+def save(project,ticket,left,right,metric,unit,current,output,approved_binding,approved):
+    """Recompute after approval and retain both NTFS source handles through publication."""
+    if type(output) is not TempOutput or not callable(approved):raise PermissionError("report_output_scope")
+    scope=(project.owner,project.key,project.generation,left,right,metric,unit,"explicit_text_key")
+    def publish(result):
+        draft,sources=_draft(project,result,output)
+        binding=draft["binding"]
+        if binding!=approved_binding:raise PermissionError("report_binding_changed")
+        pin=project.files.pin
+        with ExitStack() as stack:
+            # 双源持有原实例，防止确认后、写入前发生替换或修改。
+            for name,instance,expected in sources:
+                actual,raw=stack.enter_context(pinned_bytes(pin.root,name))
+                if (actual,_digest(raw))!=(instance,expected):
+                    raise PermissionError("comparison_source_changed")
+            project.guard(ticket)
+            if current(*scope) is not True or approved(*binding) is not True:
+                raise PermissionError("report_scope_changed")
+            project.guard(ticket)
+            if current(*scope) is not True:raise PermissionError("report_scope_changed")
+            project.guard(ticket)
+            return output.save_docx(draft["text"],draft["sha256"],pin.root)
+    return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,publish)

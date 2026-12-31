@@ -8,12 +8,12 @@ from office_preview import output_root
 import project_xlsx as x
 
 
-def _snapshot(root, path):
-    if (path.parent != root or path.suffix.lower() != ".xlsx" or
+def _snapshot(root, path, suffix=".xlsx", limit=x.XLSX_LIMIT):
+    if (path.parent != root or path.suffix.lower() != suffix or
             path.is_symlink() or path.is_junction() or path.resolve(strict=True) != path):
         raise PermissionError("copy_path")
     st = path.stat()
-    if st.st_nlink != 1 or not 0 < st.st_size <= x.XLSX_LIMIT:
+    if st.st_nlink != 1 or not 0 < st.st_size <= limit:
         raise PermissionError("copy_identity")
     identity = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
     with path.open("rb") as stream:
@@ -21,7 +21,7 @@ def _snapshot(root, path):
         opened = os.fstat(stream.fileno())
         if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != identity:
             raise PermissionError("copy_changed")
-        raw = stream.read(x.XLSX_LIMIT + 1)
+        raw = stream.read(limit + 1)
     after = path.stat()
     if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != identity or len(raw) != st.st_size:
         raise PermissionError("copy_changed")

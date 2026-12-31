@@ -96,6 +96,9 @@ class GeneralBingSession:
             if time.monotonic()>=self.deadline:raise PermissionError("research_expired")
             scope_ok(self.owner,self.session,self.task,self.current)
             if web.network()!=self.route:raise OSError("network_changed_new_confirmation")
+            # Recheck after route lookup: it may finish after revocation or expiry.
+            scope_ok(self.owner,self.session,self.task,self.current)
+            if self.stop.is_set() or time.monotonic()>=self.deadline:raise PermissionError("research_expired_or_revoked")
         except Exception:self.cancel();raise
     def _search(self,q):
         self.guard()
@@ -160,9 +163,12 @@ class GeneralBingSession:
 
     def host_discovery(self):
         self.guard()
-        if set(self.searches)!=set(self.queries):raise PermissionError("discovery_incomplete")
         with self.lock:
-            return {"hits":[{k:v for k,v in x.items() if k!="provider_opaque"} for x in self.hits.values()],"search_receipts":deepcopy(self.searches),"parsed_candidates_by_query":deepcopy(self.parsed_by_query),"trust":"unverified_proxy","sources":[]}
+            self.guard()
+            if set(self.searches)!=set(self.queries):raise PermissionError("discovery_incomplete")
+            result={"hits":[{k:v for k,v in x.items() if k!="provider_opaque"} for x in self.hits.values()],"search_receipts":deepcopy(self.searches),"parsed_candidates_by_query":deepcopy(self.parsed_by_query),"trust":"unverified_proxy","sources":[]}
+            self.guard()
+            return result
     def prepare_sources(self,owner,ids,terms,topic,*,visual=False,cache_retry=False):
         self.guard()
         if owner!=self.owner or self.proposal is not None or set(self.searches)!=set(self.queries) or type(ids) not in (tuple,list) or not 1<=len(ids)<=2 or len(set(ids))!=len(ids):raise PermissionError("host_source_selection_required")
@@ -270,8 +276,12 @@ class GeneralBingSession:
         return {"state":status}
     def host_review(self):
         self.guard()
-        if self.comparison is None:raise PermissionError("evidence_incomplete")
-        return deepcopy(self.comparison)
+        with self.lock:
+            self.guard()
+            if self.comparison is None:raise PermissionError("evidence_incomplete")
+            result=deepcopy(self.comparison)
+            self.guard()
+            return result
     def recovery_offer(self):
         # Host diagnostic only, including after revoke. No automatic replay/mint.
         return {"never_started_queries":[q for q in self.queries if q not in self.attempts],"queries_started_no_automatic_replay":deepcopy(self.attempts),"body_attempts_no_automatic_replay":deepcopy(self.read_attempts),"selected_not_started_need_fresh_discovery":[u for u in self.selected_urls if u not in self.read_attempts],"old_scope_revoked":self.stop.is_set(),"new_confirmation_and_new_observation_required":True,"sources":[]}
