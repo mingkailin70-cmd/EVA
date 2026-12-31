@@ -235,3 +235,15 @@ class MemoryReviewTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(self.review.decide("a",item["token"],"confirm")[1],409)
         self.assertIsNone(self.review.automatic("a",self.text))
+
+    def test_latest_rejects_expired_offset_even_if_wall_clock_is_later(self):
+        self.say()
+        now = datetime.now(timezone.utc)
+        east = (now-timedelta(minutes=10)).astimezone(timezone(timedelta(hours=8)))
+        west = (now+timedelta(minutes=10)).astimezone(timezone(-timedelta(hours=7)))
+        self.db.execute("INSERT INTO working_notes VALUES('a','note',?)", (west.isoformat(),))
+        self.assertEqual(memory_review.latest(self.db, "a")[1], self.text)
+        self.db.execute("INSERT INTO context_expiry VALUES('a',?)", (east.isoformat(),))
+        self.assertIsNone(memory_review.latest(self.db, "a"))
+        self.db.execute("UPDATE context_expiry SET expires='malformed'")
+        self.assertIsNone(memory_review.latest(self.db, "a"))

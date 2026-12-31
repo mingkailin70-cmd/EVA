@@ -17,13 +17,16 @@ CONSTRAINTS=("我的预算是","我的时间限制是","我的饮食限制是","
 
 def latest(db,session):
  # 历史列表仍可见，但已隔离或过期的原话不能重新送入提取模型。
- now=datetime.now(timezone.utc).isoformat()
- row=db.execute("""SELECT id,content FROM messages WHERE session=? AND role='user'
+ row=db.execute("""SELECT id,content,
+   (SELECT expires FROM working_notes WHERE session=?),
+   (SELECT expires FROM context_expiry WHERE session=?)
+   FROM messages WHERE session=? AND role='user'
    AND id>coalesce((SELECT last_id FROM history_floor WHERE session=?),0)
-   AND NOT EXISTS(SELECT 1 FROM working_notes WHERE session=? AND expires<=?)
-   AND NOT EXISTS(SELECT 1 FROM context_expiry WHERE session=? AND expires<=?)
-   ORDER BY id DESC LIMIT 1""",(session,session,session,now,session,now)).fetchone()
- return tuple(row) if row else None
+   ORDER BY id DESC LIMIT 1""",(session,)*4).fetchone()
+ now=datetime.now(timezone.utc)
+ if row is None or any(value is not None and session_memory._utc(value)<=now for value in row[2:]):
+  return None
+ return tuple(row[:2])
 
 def direct(text):
  if not source_allowed(text,**SOURCE) or _EXTRA_VETO.search(text):return None,None
