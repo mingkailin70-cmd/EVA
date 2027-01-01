@@ -356,6 +356,32 @@ class OutboxTests(unittest.TestCase):
         self.addCleanup(controller.close)
         return controller
 
+    def test_workspace_notice_actions(self):
+        from ports.environment.notice_actions import NoticeActions
+        api = NoticeActions(self.f.jobs)
+        def call(action, **args):
+            return api.handle("alice", dict(action="notice_"+action, session="alice", **args))
+        binding = dict(zip(("generation","fileId","sha256"), self.binding[4:7]))
+        with self.assertRaises(Denied):
+            call("preview", path="untrusted", **binding)
+        preview, commit = call("preview", **binding)
+        commit(lambda: 1)
+        with self.assertRaises(Denied):
+            call("decide", nonce=preview["nonce"], confirmed=1)
+        enrolled, _ = call("decide", nonce=preview["nonce"], confirmed=True)
+        token = enrolled["token"]
+        self.addCleanup(api.entries["alice"][1].close)
+        with self.assertRaises(Denied):
+            api.handle("bob", dict(action="notice_check", session="bob", token=token))
+        self.touch()
+        result, deliver = call("check", token=token)
+        self.assertIn(result["state"], ("unread", "pending"))
+        deliver(lambda: 1)
+        self.assertEqual(call("revoke", token=token)[0]["state"], "revoked")
+        with self.assertRaises(Denied):
+            deliver(lambda: self.fail("revoked"))
+        self.assertFalse(api.entries)
+
     def test_notice_preview_first_byte_fence(self):
         c = self.controller()
         args = self.binding[4:7]

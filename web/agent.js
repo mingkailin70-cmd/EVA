@@ -954,6 +954,7 @@ for(const app of ['Word','Excel']){
             const label=put(box,'label','');const check=put(label,'input','');check.type='checkbox';
             put(label,'span',file.file+' · SHA-256 '+file.sha256);
             choices.push({check,file});
+            fileNoticeControls(box,job.owner,current,r.generation,file);
           }
         }catch{if(box.isConnected)put(box,'p','登记文件清单无法确认，请取消或明确恢复全项目结果。')}
       });
@@ -1791,4 +1792,78 @@ function offerExcerpt(row,job,offer,items,current,api,method,canJoin=false){
       };
     }catch{status.textContent='预览失效或资料已变化，请重新检索。';}
   };
+}
+
+function fileNoticeControls(box,owner,current,generation,file){
+  const row=put(box,'div','');
+  const live=()=>current() && row.isConnected;
+  const call=(action,data)=>post('/api/projects',{session:owner,action:'notice_'+action,...data});
+  let token=null;
+  function button(text,fn){
+    const b=put(row,'button',text);
+    b.type='button';
+    b.onclick=async()=>{
+      if(!live()||b.disabled)return;
+      const buttons=[...row.querySelectorAll('button')];
+      buttons.forEach(el=>el.disabled=true);
+      try{await fn();}
+      catch{
+        if(live()){
+          row.replaceChildren();
+          put(row,'p','未能核实操作。授权最长持续 60 秒，请稍后重试。');
+          start();
+        }
+      }
+    };
+  }
+  function end(message){
+    token=null;
+    row.replaceChildren();
+    put(row,'small',message);
+    start();
+  }
+  function controls(message,receipt){
+    row.replaceChildren();
+    put(row,'p',message);
+    if(receipt){
+      button('标为已读',async()=>{
+        const a=await call('ack',{token,receipt});
+        if(!a.opened)throw Error();
+        if(live())end('已读，检查结束。');
+      });
+    }else if(receipt!==false)button('查看检查结果',async()=>{
+      const r=await call('check',{token});
+      if(!live())return;
+      if(r.state==='unread')controls(r.content,r.receipt_key);
+      else if(r.state==='pending')controls('通知待送达，稍后可再查看。');
+      else if(r.state==='no_notice')controls('本次没有可展示的通知。检查已消耗，不会持续监控。',false);
+      else throw Error();
+    });
+    button('结束并撤销',async()=>{
+      const r=await call('revoke',{token});
+      if(r.state!=='revoked')throw Error();
+      if(live())end('已撤销。');
+    });
+  }
+  function start(){
+    button('预览一次变化检查',async()=>{
+      const p=await call('preview',{generation,fileId:file.fileId,sha256:file.sha256});
+      if(!live())return;
+      if(p.state!=='preview'||p.generation!==generation||p.fileId!==file.fileId||p.sha256!==file.sha256||p.mode!=='metadata')throw Error();
+      row.replaceChildren();
+      put(row,'p',file.file+' · 确认后 60 秒内点击查看，检查一次文件元数据变化。只在本地显示，不读取正文。');
+      for(const confirmed of [false,true])button(confirmed?'确认开始检查':'取消',async()=>{
+        const r=await call('decide',{nonce:p.nonce,confirmed});
+        if(!live()){
+          if(r.token)await call('revoke',{token:r.token});
+          return;
+        }
+        if(!confirmed&&r.state==='dismissed')return end('已取消。');
+        if(r.state!=='enrolled'||!r.token)throw Error();
+        token=r.token;
+        controls('请在 60 秒内查看，首次查看即执行一次检查。');
+      });
+    });
+  }
+  start();
 }

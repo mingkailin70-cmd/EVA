@@ -180,6 +180,8 @@ if (os.getenv("EVA_PROJECT_GOALS")=="1" and "EVA_DB" in os.environ and "EVA_PROJ
         return str(row[0]) if row else None
     PROJECT_GOALS=project_goal_binding.ProjectGoals(PROJECTS,connect,binding_epoch)
 INDEX_JOBS=index_jobs.IndexJobs(connect,goal_fence,GOAL_HOST,PROJECTS)
+from ports.environment.notice_actions import NoticeActions
+NOTICE_ACTIONS = NoticeActions(INDEX_JOBS)
 AGENT = AgentLoop(connect, plan_agent, goal_grant=GOAL_HOST.grant)
 
 
@@ -639,6 +641,12 @@ class Handler(BaseHTTPRequestHandler):
                 owner=session_key(payload["session"])
                 action=payload.get("action")
                 try:
+                    if isinstance(action,str) and action.startswith("notice_"):
+                        try:
+                            body,commit=NOTICE_ACTIONS.handle(owner,payload)
+                            return self.output_goal(body,200,commit)
+                        except PermissionError:
+                            raise Denied() from None
                     if action in ("file_list","kb_source_status") and set(payload)=={"session","action"}:
                         from contextlib import nullcontext
                         from registered_file_list import snapshot,directory_stamp,registered_status
