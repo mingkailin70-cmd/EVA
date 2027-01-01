@@ -165,7 +165,8 @@ def check(root):
         guard()
         calls.append(url)
         assert urlsplit(url).hostname=="cn.bing.com"
-        assert parse_qs(urlsplit(url).query)["q"]==["atlas"]
+        words=parse_qs(urlsplit(url).query)["q"]
+        assert words in (["atlas"],["atlas archive"])
         html='<title>Fixture</title><h2><a href="https://developer.mozilla.org/en-US/">Atlas overview</a></h2><h2><a href="https://docs.python.org/3/">Atlas handbook</a></h2>'
         events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
         return html
@@ -305,6 +306,19 @@ def check(root):
             assert key not in s.research_desk.jobs
             with closing(s.connect()) as db:
                 assert not db.execute("select 1 from messages where content like '%手册%' or content like '%handbook%'").fetchone()
+            propose("web.search")
+            run.click()
+            expect(run).to_have_text("确认搜索")
+            run.click()
+            press("换一组公开检索词")
+            box.get_by_label("新的公开检索词").fill("atlas archive")
+            press("预览新检索词")
+            expect(box).to_contain_text("仅向 Bing 发送「atlas archive」")
+            assert len(calls)==2 and len(pages_read)==2
+            press("确认补充搜索")
+            expect(box).to_contain_text("补充搜索「atlas archive」返回 2 条可展示链接")
+            assert len(calls)==3 and len(pages_read)==2
+            assert parse_qs(urlsplit(calls[-1]).query)["q"]==["atlas archive"]
             propose("project.search_passages")
             run.click()
             expect(run).to_have_text("同意本次读取")
@@ -615,7 +629,7 @@ def check(root):
             expect(page.locator("#chat")).not_to_contain_text("撤销前的片段")
             expect(page.locator("#query")).to_have_value("检查中途授权变化")
             expect(box).to_have_count(0)
-            assert not errors and len(calls)==1
+            assert not errors and len(calls)==3
             with closing(s.connect()) as db:
                 assert not db.execute("select 1 from messages where content like '%授权变化%' or content like '%片段%'").fetchone()
                 assert [tuple(r) for r in db.execute("select content,done from entries")]==[("synthetic review",0)]

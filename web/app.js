@@ -750,25 +750,76 @@ function showToolCard(p,owner,turn){
       if(!contract.output_schema.required.every(key=>Object.hasOwn(r,key)))throw Error('回执字段不完整。')
       if(web){
         if(r.queries?.length!==1||r.queries[0]!==approvedQuery||!Object.hasOwn(r.search_receipts||{},approvedQuery))throw Error('未获得对应的搜索回执。')
-        let count=0
-        if(Array.from(query).length<=60)sources=chatSources(box,call,current,query,
-          r.title_match_hint?.query===query?r.title_match_hint.candidate_ids:[])
-        for(const hit of r.hits||[]){
-          let url
-          try{url=new URL(hit.url)}catch{continue}
-          if(url.protocol!=='https:'||url.username||url.password||hit.query!==approvedQuery)continue
-          count++
-          const row=lifeNode(box,'p','')
-          const a=lifeNode(row,'a',count+'. '+(hit.title||url.hostname))
-          a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
-          lifeNode(row,'small',' · '+url.hostname)
-          const cue=hit.title_overlap?.find(o=>o.query===approvedQuery&&o.title===hit.title)
-          if(cue?.query_terms>0&&Number.isInteger(cue.matched_terms)){
-            lifeNode(row,'small',' · 标题匹配 '+cue.matched_terms+'/'+cue.query_terms+' 个检索词片段，正文未核实')
+        function showHits(r,query){
+          let count=0
+          if(Array.from(query).length<=60)sources=chatSources(box,call,current,query,
+            r.title_match_hint?.query===query?r.title_match_hint.candidate_ids:[])
+          for(const hit of r.hits||[]){
+            let url
+            try{url=new URL(hit.url)}catch{continue}
+            if(url.protocol!=='https:'||url.username||url.password||!hit.seen_queries?.includes(query)&&hit.query!==query)continue
+            count++
+            const row=lifeNode(box,'p','')
+            const a=lifeNode(row,'a',count+'. '+(hit.title||url.hostname))
+            a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
+            lifeNode(row,'small',' · '+url.hostname)
+            const cue=hit.title_overlap?.find(o=>o.query===query&&o.title===hit.title)
+            if(cue?.query_terms>0&&Number.isInteger(cue.matched_terms)){
+              lifeNode(row,'small',' · 标题匹配 '+cue.matched_terms+'/'+cue.query_terms+' 个检索词片段，正文未核实')
+            }
+            sources?.add(row,hit.url,hit.id)
           }
-          sources?.add(row,hit.url,hit.id)
+          return count
         }
+        const count=showHits(r,query)
         msg.textContent=count?'Bing 返回 '+count+' 条可展示链接，尚未核验原页。':'未找到可展示结果，未切换搜索引擎。'
+        const refine=lifeNode(box,'button','换一组公开检索词')
+        refine.type='button'
+        refine.onclick=()=>{
+          if(!current()||!ticket||refine.disabled)return
+          refine.disabled=true
+          const field=lifeNode(box,'input','')
+          field.value=query
+          field.maxLength=100
+          field.setAttribute('aria-label','新的公开检索词')
+          field.select()
+          const review=lifeNode(box,'button','预览新检索词')
+          review.type='button'
+          const note=lifeNode(box,'p','仅填写可公开的关键词，确认前不会发送。')
+          let preview
+          review.onclick=async()=>{
+            if(!current()||!ticket||review.disabled)return
+            const q=field.value.trim().replace(/\s+/g,' ')
+            if(!preview&&(q===query||Array.from(q).length<2||q.includes('://'))){
+              note.textContent='请填写不同的公开检索词，不含网址。'
+              return
+            }
+            review.disabled=field.disabled=true
+            askFromCard=null
+            try{
+              if(!preview){
+                preview=await call({action:'followup_prepare',id:ticket,query:q})
+                if(!current())return
+                if(preview.query!==q||preview.engine!=='Bing'||!preview.nonce)throw Error('范围未核实。')
+                note.textContent='仅向 Bing 发送「'+q+'」，不会自动读取原页。'
+                review.textContent='确认补充搜索'
+                review.disabled=false
+                return
+              }
+              if(q!==preview.query)throw Error('内容已变化。')
+              const next=await call({action:'followup',id:ticket,nonce:preview.nonce})
+              if(!current())return
+              if(next.queries?.length!==2||next.queries[0]!==query||next.queries[1]!==q||
+                !Object.hasOwn(next.search_receipts||{},q))throw Error('未核实补充搜索回执。')
+              sources?.close()
+              note.textContent='补充搜索「'+q+'」返回 '+showHits(next,q)+' 条可展示链接，正文未核实。'
+              release()
+            }catch(e){
+              if(current()){note.textContent=e.message+' 未自动重试。';release()}
+            }
+          }
+        }
+        if(!count)askFromCard=()=>false
         if(count){
           const label=lifeNode(box,'label','')
           const check=lifeNode(label,'input','')
@@ -776,6 +827,7 @@ function showToolCard(p,owner,turn){
           label.append('下条消息仅追问前 '+Math.min(count,10)+' 条标题（临时，不联网、不保存）')
           askFromCard=text=>{
             if(!current()||!check.checked||!ticket)return false
+            refine.disabled=true
             check.disabled=true
             askFromCard=null
             const field=el('query')
