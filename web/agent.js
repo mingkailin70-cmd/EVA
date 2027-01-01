@@ -1575,7 +1575,7 @@ function offerVerification(box,link,word){
 {
   const start=$('file-list-start'),versions=$('file-index-status'),status=$('file-list-state'),out=$('file-list-result');
   let generation=0;
-  const busy=value=>{start.disabled=versions.disabled=value;};
+  const busy=value=>{start.disabled=versions.disabled=$('file-notice-start').disabled=value;};
   const clear=()=>{generation++;out.replaceChildren();busy(false);status.textContent='请重新明确读取当前登记目录。';};
   addEventListener('eva.projectRegistryChanged',clear);
   addEventListener('storage',e=>{if(e.key===null||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))clear();});
@@ -1608,6 +1608,25 @@ function offerVerification(box,link,word){
     }catch{if(rev===generation)status.textContent='文件状态未核实，不自动重试。';}
     finally{if(rev===generation)busy(false);}
   }
+  $('file-notice-start').onclick=async()=>{
+    const owner=localStorage.getItem('eva.activeSession'),rev=++generation;
+    const current=()=>rev===generation&&owner===localStorage.getItem('eva.activeSession');
+    out.replaceChildren();
+    if(!owner){clear();return;}
+    busy(true);
+    status.textContent='正在读取当前项目登记清单。';
+    try{
+      const r=await post('/api/projects',{session:owner,action:'kb_sources'});
+      if(!current())return;
+      if(r.state!=='registered_sources'||!Array.isArray(r.files))throw Error();
+      for(const file of r.files){
+        const li=put(out,'li',file.file+' · SHA-256 '+file.sha256);
+        fileNoticeControls(li,owner,current,r.generation,file);
+      }
+      status.textContent=r.files.length?'请选择一个文件。预览不会启动检查。':'当前项目没有登记文件。';
+    }catch{if(current())status.textContent='无法读取登记清单，请核对项目和会话授权。';}
+    finally{if(current())busy(false);}
+  };
   start.onclick=()=>read(false);
   versions.onclick=()=>{if(confirm('仅对当前已登记且仍为原身份的安全文件读取字节摘要。不会打开或解析新文件、不会写入或刷新索引。是否继续？'))read(true);};
 }
