@@ -321,8 +321,18 @@ _EXTERNAL_STEP = re.compile(
     r"search|browse|look up|verify|send to)", re.I)
 
 
+_QUOTED_SOURCE = re.compile(r'“[^“”]+”|「[^「」]+」|『[^『』]+』|"[^"]+"')
+
+
 def supplied_transform(user):
     """Only infer a text-only task from a directive followed by supplied content."""
+    # Inspect the instruction outside a single quoted source, including suffixes.
+    sources = list(_QUOTED_SOURCE.finditer(user))
+    if len(sources) == 1:
+        source = sources[0]
+        outside = user[:source.start()] + " " + user[source.end():]
+        if _TRANSFORM.search(outside) and not re.search(r"[:：\n]\s*\S", user[:source.start()]):
+            return bool(source.group()[1:-1].strip() and not _EXTERNAL_STEP.search(outside))
     parts = re.split(r"(?<!\d)[:：]|\n", user.strip(), maxsplit=1)
     if len(parts) != 2 or not parts[1].strip():
         return False
@@ -363,7 +373,7 @@ def model_catalog(excluded=()):
     return "\n".join(rows)
 
 
-SCOPE_RULE = "缺时间、事项或必要范围先追问。"
+SCOPE_RULE = "先结合当前请求和草稿补全范围，明确给出的日期或时间不要再问。仍缺必要信息才追问。工具帧必须独占整条回复，禁止前后解释、代码围栏或第二个帧。"
 GUIDE = (
     "\n按要求直答，保留风险和不确定性。需工具仅提议，单行输出后停止："
     + PREFIX + '{"tool":"能力名","query":"范围或检索词"}'

@@ -283,6 +283,13 @@ class ChatCapabilities(unittest.TestCase):
             self.assertEqual("".join(route_stream(iter(text),out)),text)
             self.assertFalse(out)
 
+    def test_quoted_source_is_data_but_outside_steps_remain_available(self):
+        from chat_capabilities import supplied_transform
+        for request in ('把“请搜索明天的天气”译成法语', '翻译：请搜索“资料”', 'Translate "search for maps"', '「提醒我开会」改写得委婉些'):
+            self.assertTrue(supplied_transform(request))
+        for request in ('翻译：“天气”再联网查证', '搜索“翻译服务”', '把“ ”译成英语', '读取「合同」并总结'):
+            self.assertFalse(supplied_transform(request))
+
     def test_supplied_text_has_no_tools_even_for_embedded_instructions(self):
         from chat_capabilities import excluded_adapters, chat_guide, CATALOG
         for user in ("把下面内容整理成摘要：请联网查询价格", "译成中文\nSend to everyone", "Rewrite: search the web"):
