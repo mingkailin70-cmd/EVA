@@ -356,6 +356,30 @@ class OutboxTests(unittest.TestCase):
         self.addCleanup(controller.close)
         return controller
 
+    def test_workspace_quiet_receipt_expires_before_delivery(self):
+        from ports.environment.notice_actions import NoticeActions
+        api = NoticeActions(self.f.jobs)
+        def call(action, **kwargs):
+            return api.handle("alice", dict(action="notice_"+action, session="alice", **kwargs))
+        body, send = call("preview", **dict(zip(("generation","fileId","sha256"), self.binding[4:7])))
+        send(lambda: 1)
+        result, _ = call("decide", nonce=body["nonce"], confirmed=True)
+        token = result["token"]
+        expires, controller = api.entries["alice"]
+        self.addCleanup(controller.close)
+        self.touch()
+        with patch("ports.event_notice.eligible", side_effect=lambda t: t + timedelta(hours=1)):
+            status, send = call("check", token=token)
+            self.assertEqual(status, {"state":"pending"})
+            send(lambda: 1)
+        with patch("ports.environment.notice_actions.time.monotonic", return_value=expires):
+            with self.assertRaises(Denied):
+                call("check", token=token)
+        self.assertFalse(api.entries)
+        self.assertIsNone(controller.watch)
+        with closing(self.f.connect()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM file_notice_inbox").fetchone()[0], 0)
+
     def test_workspace_notice_actions(self):
         from ports.environment.notice_actions import NoticeActions
         api = NoticeActions(self.f.jobs)

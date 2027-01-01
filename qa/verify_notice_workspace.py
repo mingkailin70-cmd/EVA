@@ -36,7 +36,7 @@ def run(root):
             page.set_default_timeout(4000)
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
-            page.add_init_script("localStorage.setItem('eva.activeSession','alice')")
+            page.add_init_script(f"if(location.origin==='{base}')localStorage.setItem('eva.activeSession','alice')")
             page.goto(base+"/agent")
             page.locator("#file-notice-start").click()
             def click(name):
@@ -85,6 +85,24 @@ def run(root):
                 assert second.closed and "alice" not in server.NOTICE_ACTIONS.entries
                 with closing(server.connect()) as db:
                     assert db.execute("SELECT count(*) FROM file_notice_inbox WHERE opened=1").fetchone()[0]==1
+            for leave in ("replace", "navigate"):
+                click("预览一次变化检查")
+                click("确认开始检查")
+                expect(box).to_contain_text("查看检查结果")
+                abandoned = server.NOTICE_ACTIONS.entries["alice"][1].watch
+                if leave == "replace":
+                    page.locator("#file-notice-start").click()
+                else:
+                    page.goto("about:blank")
+                import time
+                deadline = time.monotonic() + 3
+                while not abandoned.closed and time.monotonic() < deadline:
+                    time.sleep(.03)
+                assert abandoned.closed and abandoned.observer.closed, leave
+                if leave == "navigate":
+                    page.goto(base+"/agent")
+                    page.locator("#file-notice-start").click()
+                expect(box).to_contain_text("example.txt")
             click("预览一次变化检查")
             expect(box).to_contain_text("确认开始检查")
             with closing(server.connect()) as db, db:

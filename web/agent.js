@@ -1817,7 +1817,32 @@ function fileNoticeControls(box,owner,current,generation,file){
   const row=put(box,'div','');
   const live=()=>current() && row.isConnected;
   const call=(action,data)=>post('/api/projects',{session:owner,action:'notice_'+action,...data});
-  let token=null;
+  let token=null,timer=null,observer=null;
+  function detach(){
+    clearTimeout(timer);
+    observer?.disconnect();
+    window.removeEventListener('pagehide',abandon);
+    token=null;
+  }
+  function abandon(){
+    const old=token;
+    detach();
+    if(!old)return;
+    post('/api/projects',{session:owner,action:'notice_revoke',token:old},true).catch(()=>{});
+    row.replaceChildren();
+    if(live())start();
+  }
+  function track(value){
+    token=value;
+    window.addEventListener('pagehide',abandon);
+    observer=new MutationObserver(()=>{if(!live())abandon();});
+    observer.observe(document.body,{childList:true,subtree:true});
+    timer=setTimeout(()=>{
+      if(token!==value)return;
+      abandon();
+      if(live())end('检查授权已到期。');
+    },60000);
+  }
   function button(text,fn){
     const b=put(row,'button',text);
     b.type='button';
@@ -1827,6 +1852,7 @@ function fileNoticeControls(box,owner,current,generation,file){
       buttons.forEach(el=>el.disabled=true);
       try{await fn();}
       catch{
+        if(token)abandon();
         if(live()){
           row.replaceChildren();
           put(row,'p','未能核实操作。授权最长持续 60 秒，请稍后重试。');
@@ -1836,7 +1862,7 @@ function fileNoticeControls(box,owner,current,generation,file){
     };
   }
   function end(message){
-    token=null;
+    detach();
     row.replaceChildren();
     put(row,'small',message);
     start();
@@ -1851,10 +1877,11 @@ function fileNoticeControls(box,owner,current,generation,file){
         if(live())end('已读，检查结束。');
       });
     }else if(receipt!==false)button('查看检查结果',async()=>{
+      const requested=token;
       const r=await call('check',{token});
-      if(!live())return;
+      if(!live()||token!==requested)return;
       if(r.state==='unread')controls(r.content,r.receipt_key);
-      else if(r.state==='pending')controls('通知待送达，稍后可再查看。');
+      else if(r.state==='pending')controls('通知暂未送达。只能在本次 60 秒授权内重查，静默期结束前若授权已过期，需重新申请。');
       else if(r.state==='no_notice')controls('本次没有可展示的通知。检查已消耗，不会持续监控。',false);
       else throw Error();
     });
@@ -1879,7 +1906,7 @@ function fileNoticeControls(box,owner,current,generation,file){
         }
         if(!confirmed&&r.state==='dismissed')return end('已取消。');
         if(r.state!=='enrolled'||!r.token)throw Error();
-        token=r.token;
+        track(r.token);
         controls('请在 60 秒内查看，首次查看即执行一次检查。');
       });
     });
