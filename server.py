@@ -71,6 +71,8 @@ file_copies = None
 unknown_native = None
 LIMIT = threading.BoundedSemaphore(1)
 GENERATION = GenerationQueue()
+from chat_numeric_compare import ChatComparisons
+COMPARISONS = ChatComparisons()
 DRAFTS = chat_capabilities.PendingDrafts()
 REMINDER_RECEIPTS = chat_capabilities.PendingDrafts()
 
@@ -510,14 +512,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
             agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
-            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/prepare","/api/chat/discard","/api/chat/reminder","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
+            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/compare","/api/chat/prepare","/api/chat/discard","/api/chat/reminder","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
+
+            if self.path == "/api/chat/compare":
+                if self.headers.get("Origin")!="http://"+self.headers["Host"]:
+                    return self.output({"error":"请从本机聊天页操作。"},403)
+                if set(payload)!={"session","requestId","confirmed"}:
+                    raise ValueError()
+                try:
+                    return COMPARISONS.decide(session_key(payload["session"]),payload["requestId"],
+                                              payload["confirmed"],self.output)
+                except (Denied,PermissionError,ProjectRefused,ValueError):
+                    return self.output({"error":"比较范围失效或原文件已变化，请重新选择。"},409)
 
             if self.path == "/api/chat/prepare":
                 if self.headers.get("Origin")!="http://"+self.headers["Host"]:
                     return self.output({"error":"请从本机聊天页操作。"},403)
-                if set(payload)!={"session","tool","draftToken","query"}:
+                expected={"session","tool","draftToken","query"}
+                if payload.get("tool")=="project.compare_values":
+                    expected.update(("left","right","metric","unit","alignment"))
+                if set(payload)!=expected:
                     raise ValueError()
                 owner=session_key(payload.pop("session"))
                 tool=payload.pop("tool")
@@ -527,7 +543,10 @@ class Handler(BaseHTTPRequestHandler):
                         return session_memory.epoch(db,session)
                 try:
                     epoch=chat_epoch(owner)
-                    if tool=="web.search":
+                    if tool=="project.compare_values":
+                        preview=COMPARISONS.prepare(PROJECTS,DRAFTS,owner,epoch,payload,
+                            lambda who,snapshot: chat_epoch(who)==snapshot)
+                    elif tool=="web.search":
                         from chat_web_adapter import prepare_chat_web
                         preview=prepare_chat_web(research_desk,DRAFTS,owner,epoch,payload,
                             current=lambda who,snapshot: chat_epoch(who)==snapshot)

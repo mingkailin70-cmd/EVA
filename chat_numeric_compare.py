@@ -149,3 +149,54 @@ class ComparisonPreview:
             self.stop.set()
             with self.lock:self.active=False
             if self.report_stage is None:p.close()
+
+
+class ChatComparisons:
+    """Hold one short-lived, server-owned selection per conversation."""
+    def __init__(self):
+        self.lock = Lock()
+        self.entries = {}
+
+    def _expire(self, owner, offer):
+        with self.lock:
+            item = self.entries.get(owner)
+            if not item or item[0] is not offer:
+                return
+            del self.entries[owner]
+        offer.cancel()
+
+    def prepare(self, store, drafts, owner, epoch, payload, current):
+        from threading import Timer
+        from time import monotonic
+        until = monotonic() + 60
+        def live(user, version):
+            return monotonic() < until and current(user, version) is True
+        offer, review = prepare_chat_comparison(store, drafts, owner, epoch, payload, current=live)
+        timer = Timer(60, self._expire, args=(owner, offer))
+        timer.daemon = True
+        with self.lock:
+            if owner not in self.entries and len(self.entries) >= 16:
+                offer.cancel()
+                raise PermissionError()
+            old = self.entries.get(owner)
+            self.entries[owner] = (offer, timer)
+        if old:
+            old[1].cancel()
+            old[0].cancel()
+        timer.start()
+        return review
+
+    def decide(self, owner, request_id, confirmed, deliver):
+        if type(confirmed) is not bool or type(request_id) is not str:
+            raise ValueError()
+        with self.lock:
+            item = self.entries.get(owner)
+            if not item or item[0].request_id != request_id:
+                raise PermissionError()
+            del self.entries[owner]
+        offer, timer = item
+        timer.cancel()
+        if not confirmed:
+            offer.cancel()
+            return deliver({"state":"dismissed","writes":0})
+        return offer.confirm(owner, request_id, True, deliver)
