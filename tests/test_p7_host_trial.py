@@ -6,6 +6,13 @@ from qa.p7_host_trial import DIGEST, pending
 
 
 class HostResume(unittest.TestCase):
+    def test_diagnostics_drop_payload_and_unknown_values(self):
+        from qa.p7_host_trial import proposal_diagnostics
+        safe = dict(failure="mixed_output", mixed_kind="leading_text")
+        self.assertEqual(proposal_diagnostics(dict(safe, query="private", initial=["text"])), safe)
+        self.assertEqual(proposal_diagnostics({"failure": "private"}), {})
+        self.assertEqual(proposal_diagnostics(None), {})
+
     def test_pair_independence_and_partial_group(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

@@ -15,6 +15,19 @@ from qa.p7_dialog import scope
 from qa.p7_window import MATRIX, DIGEST, TREE, require
 
 
+def proposal_diagnostics(raw):
+    """Keep only known host enums. Never log control frames or user material."""
+    allowed = {
+        "initial": ("invalid_json",),
+        "failure": ("mixed_output", "invalid_json", "schema_or_limit",
+                    "missing_card", "unsupported_action"),
+        "mixed_kind": ("multiple_frames", "leading_text", "trailing_data", "non_object_text"),
+    }
+    if not isinstance(raw, dict):
+        return {}
+    return {k: raw[k] for k, values in allowed.items() if raw.get(k) in values}
+
+
 def groups():
     raw = MATRIX.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == DIGEST, "host matrix changed")
@@ -85,6 +98,7 @@ def run(server, adapter, tmp, selected, emit):
                             actual=actual,first_ms=first,answer=displayed_text(events),query=proposal.get("query"),
                             attached=kind,accepted=end.get("draftAccepted"),calls=adapter.calls[calls:],
                             executed=False,verified=False,transport="synthetic")
+                        result["proposalDiagnostics"] = proposal_diagnostics(end.get("proposalDiagnostics"))
                         issued = proposal.get("draftToken")
                         result["fresh_card"] = bool(isinstance(issued,str) and issued and issued!=token)
                         result["response_ms"] = response_ms
