@@ -112,8 +112,8 @@ def report(groups, observed, calls, gaps, review):
          backend_call_elapsed_ms=base.distribution(c["elapsed_ms"] for c in calls),
          backend_first_visible_ms=base.distribution(c["first_visible_ms"] for c in calls))
     result["backend_calls"]=dict(total=len(calls),outcomes=dict(Counter(c["outcome"] for c in calls)))
-    result["caveats"]+=["host turn elapsed includes receipt verification; receipt-only timing unavailable",
-        "host trial transport is synthetic; no real public TLS", "ordinary draft freshness not logged; do not award inferred strict pass",
+    result["caveats"]+=["host turn elapsed includes receipt verification; receipt-only timing uses measured rows only",
+        "host trial transport is synthetic; no real public TLS", "missing draft freshness evidence cannot establish strict pass",
         "no old token replay rejection evidence or actual reminder write from followup suite"]
     return result
 

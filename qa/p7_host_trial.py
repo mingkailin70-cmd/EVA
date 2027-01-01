@@ -140,8 +140,14 @@ def revision():
     require(not subprocess.check_output(["git","status","--porcelain"],cwd=TREE),"dirty host tree")
     # Documentation and progress commits must not reset paired measurements.
     tracked = subprocess.check_output(["git","ls-tree","-r","-z","HEAD"],cwd=TREE).split(b"\0")
-    return hashlib.sha256(b"\0".join(row for row in tracked if row and not
-        row.split(b"\t",1)[-1].endswith(b".md"))).hexdigest()
+    return runtime_digest(tracked)
+
+
+def runtime_digest(tracked):
+    def relevant(row):
+        path = row.split(b"\t",1)[1]
+        return not (path.endswith(b".md") or path.startswith((b"tests/",b"qa/evidence/")))
+    return hashlib.sha256(b"\0".join(row for row in tracked if row and relevant(row))).hexdigest()
 
 
 def worker(output, model, deadline, *, port=None, key=None, proc=None):
