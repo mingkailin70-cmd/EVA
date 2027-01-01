@@ -125,9 +125,9 @@ def answer_style(user, *, automatic, draft, cap, brief):
 def style_instruction(style):
     # Keep model-facing policy out of verbatim user text and tool arguments.
     if style=="default":
-        return "\n普通直答先给结论，再补必要条件和风险，目标120字内。省略开场、复述和结尾邀约。"
+        return "\n普通直答限120字，一段成文。首句直接回答，至多再用两句补充必要理由、条件或风险，答完即停。不写标题、开场、复述或结尾邀约。保留必要的否定和安全信息。工具协议与参数保持完整。"
     if style=="requested":
-        return "\n用户要求简明。普通直答目标120字内，一段成文。若是精简上轮，保留各项必要事实、否定、数字、条件和安全提示，遵循最新更正。先删客套、重复和举例，不增补新建议。工具协议与参数保持完整。"
+        return "\n用户要求简明。普通直答限120字，一段成文。首句给出答案，只补必要信息，答完即停。若是精简上轮，保留各项必要事实、否定、数字、条件和安全提示，遵循最新更正。先删客套、重复和举例，不增补新建议。工具协议与参数保持完整。"
     return ""
 
 
