@@ -22,6 +22,14 @@ def initialize(db):
         attempt TEXT, PRIMARY KEY(owner,binding_sha), UNIQUE(owner,receipt_key))""")
 
 
+    # Only opaque routing/receipt fields live here. Reconstruct display text
+    # from the still-authorized observation at read time.
+    db.execute("""CREATE TABLE IF NOT EXISTS file_notice_inbox(
+        owner TEXT NOT NULL, binding_sha TEXT NOT NULL, acl_epoch INTEGER NOT NULL,
+        receipt_key TEXT NOT NULL, attempt TEXT NOT NULL, opened INTEGER NOT NULL DEFAULT 0
+        CHECK(opened IN (0,1)), PRIMARY KEY(owner,receipt_key), UNIQUE(attempt))""")
+
+
 class NoticeOutbox:
     """Shared host-only durable dispatch state machine. Subclasses supply live evidence guards."""
 
@@ -174,6 +182,68 @@ class FileNoticeOutbox(NoticeOutbox, FileNoticeWatch):
     subscription; its current callback must permanently reject revoked watch IDs.
     No serialized event or transport result is accepted from the model/UI.
     """
+
+    def _inbox_key(self, key, attempt):
+        return (self.binding[0], self._binding_sha(), self.epoch, key, attempt)
+
+    def _inbox_row(self, db, key, attempt):
+        return db.execute("""SELECT opened FROM file_notice_inbox
+            WHERE owner=? AND binding_sha=? AND acl_epoch=? AND receipt_key=? AND attempt=?""",
+            self._inbox_key(key, attempt)).fetchone()
+
+    def deliver_inbox(self, now=None):
+        """Host-only. Acceptance into this inbox is not a desktop alert or a user read."""
+        def receive(owner, notice):
+            with closing(self.jobs.db(True)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                row = self._row(db)
+                live = self._load(db, row, now or datetime.now(timezone.utc))
+                if (owner != self.binding[0] or not live or not live["ready"]
+                        or row["state"] != "uncertain" or row["attempt"] != notice["attempt"]
+                        or live["receipt_key"] != notice["receipt_key"]):
+                    raise Denied()
+                db.execute("""INSERT INTO file_notice_inbox
+                    (owner,binding_sha,acl_epoch,receipt_key,attempt) VALUES(?,?,?,?,?)""",
+                    self._inbox_key(row["receipt_key"], row["attempt"]))
+
+        def receipt(owner, key, attempt):
+            with closing(self.jobs.db(True)) as db:
+                if owner == self.binding[0] and self._inbox_row(db, key, attempt):
+                    return "confirmed"
+            return "unknown"
+
+        self.dispatch(receive, now)
+        # Crash recovery never repeats an uncertain dispatch.
+        self.reconcile(receipt, now)
+        status = self.status(now)
+        if status and status["state"] == "confirmed":
+            if receipt(self.binding[0], status["receipt_key"], status["attempt"]) != "confirmed":
+                return None
+        return status
+
+    def inbox_item(self, *, now=None, acknowledge=None):
+        """Return one current unread entry, or mark that exact entry read."""
+        with self.lock, self.jobs.host.lock, self.jobs.store.lock, closing(self.jobs.db(True)) as db, db:
+            db.execute("BEGIN IMMEDIATE" if acknowledge is not None else "BEGIN")
+            row = self._row(db)
+            live = self._load(db, row, now or datetime.now(timezone.utc))
+            if not live or not live["ready"] or row["state"] != "confirmed":
+                return None
+            key, attempt = row["receipt_key"], row["attempt"]
+            item = self._inbox_row(db, key, attempt)
+            if not attempt or not item or item[0] != 0:
+                return None
+            if acknowledge is None:
+                return dict(receipt_key=key, content=live["content"])
+            if type(acknowledge) is not str or acknowledge != key:
+                return None
+            changed = db.execute("""UPDATE file_notice_inbox SET opened=1
+                WHERE owner=? AND binding_sha=? AND acl_epoch=? AND receipt_key=?
+                AND attempt=? AND opened=0""", self._inbox_key(key, attempt)).rowcount
+            check = self._inbox_row(db, key, attempt)
+            if changed != 1 or not check or check[0] != 1 or not self._load(db, self._row(db), now or datetime.now(timezone.utc)):
+                raise Denied()
+            return dict(receipt_key=key, opened=True)
 
     def _target_revision(self, notice):
         return self.event.get("target_revision")

@@ -251,3 +251,76 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(w.capture()["state"],"pending")
         self.active=False
         self.assertIsNone(w.dispatch(self.sink,self.ready(w)))
+    def test_real_inbox_enrolled_once_and_read_once(self):
+        w = self.enroll(lambda *_: True)
+        self.addCleanup(w.close)
+        self.touch()
+        w.capture()
+        now = self.ready(w)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda _: w.deliver_inbox(now), range(2)))
+        item = w.inbox_item(now=now)
+        self.assertEqual(set(item), {"receipt_key", "content"})
+        self.assertNotIn("edited.txt", item["content"])
+        with closing(self.f.connect()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM file_notice_inbox").fetchone()[0],1)
+        self.assertIsNone(w.inbox_item(now=now, acknowledge="wrong"))
+        self.active=False
+        self.assertIsNone(w.inbox_item(now=now))
+        self.assertIsNone(w.inbox_item(now=now, acknowledge=item["receipt_key"]))
+        self.active=True
+        self.assertTrue(w.inbox_item(now=now, acknowledge=item["receipt_key"])["opened"])
+        self.assertIsNone(w.inbox_item(now=now))
+        self.assertIsNone(w.inbox_item(now=now, acknowledge=item["receipt_key"]))
+
+    def test_inbox_restart_after_accept_before_reconcile(self):
+        w = self.watch("refresh")
+        self.f.alter()
+        self.f.run_job()
+        w.capture()
+        now = self.ready(w)
+        with patch.object(w, "reconcile", side_effect=OSError):
+            with self.assertRaises(OSError):
+                w.deliver_inbox(now)
+        self.assertIsNone(w.inbox_item(now=now))
+        w.close()
+        restored = self.restore(w, now, jobs=self.restarted_jobs())
+        self.assertEqual(restored.deliver_inbox(now)["state"], "confirmed")
+        self.assertTrue(restored.inbox_item(now=now)["content"])
+        self.subscribed = False
+        self.assertIsNone(restored.inbox_item(now=now))
+
+    def test_inbox_lost_write_is_not_redelivered(self):
+        w = self.watch()
+        self.touch()
+        w.capture()
+        now = self.ready(w)
+        with closing(self.f.connect()) as db, db:
+            db.execute("CREATE TRIGGER drop_notice BEFORE INSERT ON file_notice_inbox BEGIN SELECT RAISE(IGNORE); END")
+        self.assertEqual(w.deliver_inbox(now)["state"], "uncertain")
+        with closing(self.f.connect()) as db, db:
+            db.execute("DROP TRIGGER drop_notice")
+        self.assertEqual(w.deliver_inbox(now)["state"], "uncertain")
+        self.assertIsNone(w.inbox_item(now=now))
+
+    def test_other_receiver_is_not_an_inbox_receipt(self):
+        w = self.watch()
+        self.touch()
+        w.capture()
+        now = self.ready(w)
+        w.dispatch(self.sink, now)
+        self.assertEqual(w.reconcile(self.receipt, now), "confirmed")
+        self.assertIsNone(w.deliver_inbox(now))
+        self.assertIsNone(w.inbox_item(now=now))
+
+    def test_readback_fault_rolls_back_inbox_ack(self):
+        w = self.watch()
+        self.touch()
+        w.capture()
+        now = self.ready(w)
+        key = w.deliver_inbox(now)["receipt_key"]
+        with closing(self.f.connect()) as db, db:
+            db.execute("CREATE TRIGGER drop_ack BEFORE UPDATE ON file_notice_inbox BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(Denied):
+            w.inbox_item(now=now, acknowledge=key)
+        self.assertEqual(w.inbox_item(now=now)["receipt_key"], key)
