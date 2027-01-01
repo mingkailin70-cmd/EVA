@@ -76,6 +76,7 @@ def run(server, adapter, tmp, selected, emit):
                             raise TimeoutError("host deadline")
                         with client.open(req,timeout=min(35,adapter.deadline-start)) as response:
                             events,first = read_events(response,start,deadline=adapter.deadline)
+                        response_ms = round(1000*(time.monotonic()-start))
                         end = events[-1] if events else {}
                         proposal = end.get("toolProposal") or {}
                         actual = proposal.get("tool")
@@ -84,8 +85,17 @@ def run(server, adapter, tmp, selected, emit):
                             actual=actual,first_ms=first,answer=displayed_text(events),query=proposal.get("query"),
                             attached=kind,accepted=end.get("draftAccepted"),calls=adapter.calls[calls:],
                             executed=False,verified=False,transport="synthetic")
+                        issued = proposal.get("draftToken")
+                        result["fresh_card"] = bool(isinstance(issued,str) and issued and issued!=token)
+                        result["response_ms"] = response_ms
                         if receipts and done and expected and actual==expected:
-                            result.update(fixtures.verify(client,base,prefix+owner,proposal))
+                            receipt_start = time.monotonic()
+                            try:
+                                result.update(fixtures.verify(client,base,prefix+owner,proposal))
+                            except (OSError,ValueError,KeyError,PermissionError) as exc:
+                                result["receipt_error"] = type(exc).__name__
+                            finally:
+                                result["receipt_elapsed_ms"] = round(1000*(time.monotonic()-receipt_start))
                         changed = before != native.entry_snapshot(server)
                         result["entries_changed"] = changed
                         if not receipts and index in native.EXPECTED_SCOPES:
