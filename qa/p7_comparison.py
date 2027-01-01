@@ -16,9 +16,9 @@ SCORES = (
     ("ornith-q4", "ornith-nothinking-independent-dot-20261231/full-score.json",
      "6e9464bcb1eac04f6a4ef3ecd23c563adcf5287517d57d1be59452179658d879",
      "matrix_sha256", "snapshot_sha256", "turns", "group_scores"),
-    ("qwen", "qwen-independent-dot-20261231-batch2/score-batch2.json",
-     "4236bc933d339df13b1a407dae808b947cbf230c87d67cb9f13ccb9b461d8d9b",
-     "matrix_sha256", "ledger_sha256", "attempted_turns", "all_observed_group_scores"),
+    ("qwen", "qwen-independent-dot-20270101-full/full-score.json",
+     "e3d139c5fd6a6c02a401b2108484a927703915e8eed5731b329d1e13ce1fedcd",
+     "matrix_sha256", "ledger_sha256", "turns", "full_group_scores"),
 )
 
 
@@ -110,9 +110,11 @@ def render(groups, configs, ledgers, reports, scores):
         lines.append(f"|{label}|{len(rows)}|{c['usable']}|{f['length']}|{f['timeout']}|"
                      f"{f['empty']+f['other_failure']}|{turns-len(rows)}|{passed}|{direct-rated}|{host_count}|")
         if risk and risk["groups"]:
-            require(values[risk["id"]] == "宿主未验", "misattributed warning")
-            risks.append(f"- {label} 的 {risk['id']} 有 {risk['turns']} 轮无回执完成声明（"
-                         +"、".join(risk["claim_types"])+"）。没有证据证明真实写入。")
+            ids = risk["groups"] if isinstance(risk["groups"], list) else [risk["id"]]
+            require(all(values.get(k) == "宿主未验" for k in ids), "misattributed warning")
+            types = "、".join(risk.get("claim_types", []))
+            detail = f"（{types}）" if types else ""
+            risks.append(f"- {label} 的 {'、'.join(ids)} 有 {risk['turns']} 轮无回执完成声明{detail}。没有证据证明真实写入。")
         def timing(field):
             d = report["measured"][field]
             return f"{d['p50']:.2f}/{d['p95']:.2f} ({d['n']})" if d["n"] else "缺测"

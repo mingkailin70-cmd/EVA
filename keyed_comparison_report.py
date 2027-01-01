@@ -1,8 +1,9 @@
 """Host-only handoff from literal-key observation to a confirmed new Word report."""
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import hashlib
 import json
 import secrets
+import sqlite3
 import time
 from project_numeric_compare import deliver_keyed_numeric_comparison
 from project_report import TempOutput, MAX_REPORT_BYTES
@@ -42,7 +43,7 @@ def _draft(project, result, output):
     # Bind the approved draft to exact selections, versions and output directory.
     binding=(project.owner,project.key,project.generation,result["leftSelection"],
              result["rightSelection"],result["metric"],result["unit"],digest,
-             str(output.root),output.instance)
+             str(output.root),output.instance,project.knowledge_version())
     return {"text":text,"sha256":digest,"binding":binding},sources
 
 def preview(project,ticket,left,right,metric,unit,current,output):
@@ -73,9 +74,12 @@ def save(project,ticket,left,right,metric,unit,current,output,approved_binding,a
     def publish(result):
         draft,sources=_draft(project,result,output)
         binding=draft["binding"]
-        if (type(approved_binding) is not tuple or approved_binding[:-1] != binding
+        if (type(approved_binding) is not tuple or len(approved_binding) != len(binding)+1
+                or approved_binding[:-2] != binding[:-1]
                 or type(approved_binding[-1]) is not str):
             raise PermissionError("report_binding_changed")
+        if approved_binding[-2] != binding[-1]:
+            raise PermissionError("report_source_registry_changed")
         nonce = approved_binding[-1]
         pin=project.files.pin
         with ExitStack() as stack:
@@ -98,5 +102,16 @@ def save(project,ticket,left,right,metric,unit,current,output,approved_binding,a
             if current(*scope) is not True:raise PermissionError("report_scope_changed")
             project.guard(ticket)
             if time.monotonic() >= grant[1]:raise PermissionError("report_preview_expired")
-            return output.save_docx(draft["text"],draft["sha256"],pin.root)
+            # 登记库仍须是原预览版本，防止切换回来后重新激活旧授权。
+            with closing(project.store.connect()) as registry:
+                registry.execute("PRAGMA busy_timeout=0")
+                try:
+                    registry.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError:
+                    raise PermissionError("report_source_registry_unavailable") from None
+                project.guard(ticket)
+                if project.knowledge_version() != binding[-1]:
+                    raise PermissionError("report_source_registry_changed")
+                if time.monotonic() >= grant[1]:raise PermissionError("report_preview_expired")
+                return output.save_docx(draft["text"],draft["sha256"],pin.root)
     return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,publish)
