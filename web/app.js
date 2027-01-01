@@ -813,6 +813,9 @@ function showToolCard(p,owner,turn){
                 !Object.hasOwn(next.search_receipts||{},q))throw Error('未核实补充搜索回执。')
               sources?.close()
               note.textContent='补充搜索「'+q+'」返回 '+showHits(next,q)+' 条可展示链接，正文未核实。'
+              if(next.discovery_progress?.state==='no_new_candidate_urls'){
+                note.textContent+=' 没有新增链接，重复结果不能作为独立证据。'
+              }
               release()
             }catch(e){
               if(current()){note.textContent=e.message+' 未自动重试。';release()}

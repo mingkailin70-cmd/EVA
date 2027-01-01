@@ -1,4 +1,4 @@
-"""百度补充发现：只在已确认的 Bing 查询没有可读候选时提供。"""
+"""百度补充发现：无可读候选或明确第二轮无新增时，仍需单独确认。"""
 from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 import re
@@ -14,16 +14,28 @@ class BaiduProposal:
     engine: str = "百度"
 
 
+def reason(scope, query):
+    """仅按已观察的Bing候选判断是否可预览补充发现，不发送请求。"""
+    if not scope.queries or query != scope.queries[-1] or set(scope.searches) != set(scope.queries):
+        return None
+    if not any(row["eligible"] for rows in scope.parsed_by_query.values() for row in rows):
+        return "no_readable_bing_candidates"
+    if len(scope.queries)>1:
+        latest={row["url"] for row in scope.parsed_by_query[query]}
+        earlier={row["url"] for q in scope.queries[:-1] for row in scope.parsed_by_query[q]}
+        if not latest-earlier:
+            return "no_new_candidate_urls"
+    return None
+
+
 def prepare(scope, owner, query):
     scope.guard()
     with scope.lock:
         scope.guard()
-        # 仅一次独立补检；原 Bing 全部完成且同一关键词没有可读候选。
-        if (owner != scope.owner or query not in scope.queries
-                or set(scope.searches) != set(scope.queries)
-                or scope.proposal is not None
+        # 原Bing已完成且发现无可读候选/第二轮无新增；仍只消耗一次独立确认。
+        if (owner != scope.owner or scope.proposal is not None
                 or getattr(scope, "_baidu_proposal", None) is not None
-                or any(h["eligible"] for h in scope.parsed_by_query[query])):
+                or reason(scope,query) is None):
             raise PermissionError("baidu_fallback_not_available")
         proposal = BaiduProposal(query)
         scope._baidu_proposal = proposal

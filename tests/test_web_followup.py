@@ -172,3 +172,49 @@ class FollowupTests(TestCase):
         self.assertNotIn("429",ResearchDesk._title_terms("1429"))
         self.assertIn("检索",ResearchDesk._title_terms("公开检索结果"))
         self.assertEqual(ResearchDesk._title_terms("ＡＢＣ检索"),{"abc","检索"})
+
+    def test_second_round_stagnation_has_optional_confirmed_fallback(self):
+        def fetch(url,route,guard,events):
+            guard();self.calls.append(url)
+            if "bing.com" in url:
+                html=f'<h2><a href="{A}">Public file reference</a></h2>'
+            else:
+                self.assertIn("baidu.com",url)
+                html=f'<title>Public Search</title><h2><a href="{B}">Public guide</a></h2>'
+            events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
+            return html
+        with patch.object(web,"fetch",side_effect=fetch):
+            key,first=self.start("file format")
+            self.assertNotIn("fallback",first)
+            self.assertEqual(first["discovery_progress"]["new_urls"],1)
+            proposed=self.call(key,"followup_prepare",query="file format site:docs.python.org")
+            self.assertEqual(len(self.calls),1)
+            second=self.call(key,"followup",nonce=proposed["nonce"])
+            self.assertEqual(len(self.calls),2)
+            self.assertEqual(second["hits"][0]["title_overlap"][-1]["query_terms"],2)
+            self.assertEqual(second["hits"][0]["title_overlap"][-1]["matched_terms"],1)
+            self.assertEqual(second["discovery_progress"]["state"],"no_new_candidate_urls")
+            self.assertEqual(second["discovery_progress"]["new_urls"],0)
+            self.assertEqual(second["discovery_progress"]["repeated_urls"],1)
+            self.assertFalse(second["discovery_progress"]["independent_sources_verified"])
+            self.assertEqual(second["fallback"]["reason"],"no_new_candidate_urls")
+            self.assertEqual(second["sources"],[])
+            self.assertTrue(second["hits"][0]["eligible"])
+            self.assertEqual(self.d.jobs[key]["state"],"select")
+            nonce=second["fallback"]["nonce"]
+            with self.assertRaises(PermissionError):
+                self.d.request("other",dict(id=key,action="baidu",nonce=nonce))
+            with self.assertRaises(PermissionError):
+                self.call(key,"baidu",nonce="bogus")
+            self.assertEqual(len(self.calls),2)
+            discovered=self.call(key,"baidu",nonce=nonce)
+            self.assertEqual(len(self.calls),3)
+            self.assertTrue(discovered["discovery_only"])
+            self.assertEqual(discovered["sources"],[])
+            self.assertFalse(discovered["hits"][0]["eligible"])
+            with self.assertRaises(PermissionError):
+                self.call(key,"baidu",nonce=nonce)
+            self.assertEqual(len(self.calls),3)
+        self.assertEqual(ResearchDesk._query_title_terms("file format SITE:docs.python.org"),{"file","format"})
+        self.assertIn("site",ResearchDesk._query_title_terms('file "site:docs.python.org"'))
+        self.assertIn("site",ResearchDesk._query_title_terms("site:concept"))

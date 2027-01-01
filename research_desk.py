@@ -391,6 +391,15 @@ class ResearchDesk:
         return terms
 
     @staticmethod
+    def _query_title_terms(query):
+        # site:限定域仅为查询语法；引号中的字面内容及非完整域保留，不改实际查询。
+        domain = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+        chunks = re.split(r'("[^"]*")', query)
+        for i in range(0, len(chunks), 2):
+            chunks[i] = re.sub(r"(?<!\S)site:"+domain+r"(?=\s|$)", " ", chunks[i], flags=re.I)
+        return ResearchDesk._title_terms("".join(chunks))
+
+    @staticmethod
     def _discovery_result(scope, found):
         hits=[]
         for h in found["hits"]:
@@ -400,7 +409,7 @@ class ResearchDesk:
                 row=next((row for row in rows if row["url"]==h["url"]),None)
                 if row is None:
                     continue
-                query_terms=ResearchDesk._title_terms(q)
+                query_terms=ResearchDesk._query_title_terms(q)
                 matches=query_terms & ResearchDesk._title_terms(row["title"])
                 observations.append(dict(query=q,title=row["title"],matched_terms=len(matches),
                                          query_terms=len(query_terms)))
@@ -411,8 +420,19 @@ class ResearchDesk:
         latest=scope.queries[-1]
         scored=[(o["matched_terms"], i, h["id"]) for i,h in enumerate(hits) if h["eligible"]
                 for o in h["title_overlap"] if o["query"]==latest and o["matched_terms"]]
+        latest_urls = {x["url"] for x in found["parsed_candidates_by_query"][latest]}
+        earlier_urls = {x["url"] for q in scope.queries[:-1] for x in found["parsed_candidates_by_query"][q]}
+        progress = dict(new_urls=len(latest_urls-earlier_urls), repeated_urls=len(latest_urls&earlier_urls),
+                        title_candidate_count=len(scored), independent_sources_verified=False)
+        if len(scope.queries)>1 and not progress["new_urls"]:
+            progress["state"]="no_new_candidate_urls"
+        elif not scored:
+            progress["state"]="no_title_overlap_hint"
+        else:
+            progress["state"]="candidates_discovered"
         return dict(hits=hits,sources=[],rounds=len(scope.queries),
                     queries=list(scope.queries),search_receipts=found["search_receipts"],
+                    discovery_progress=progress,
                     title_match_hint=dict(query=latest,kind="lexical_title_only",
                                           candidate_ids=[x[2] for x in sorted(scored,key=lambda x:(-x[0],x[1]))],
                                           verified_relevance=False))
@@ -508,6 +528,10 @@ class ResearchDesk:
             elif action=="followup_prepare" and job["state"] in ("select","baidu"):
                 if len(job["scope"].queries)!=1:raise PermissionError()
                 job["state"]="running"
+            elif action=="baidu" and job["state"]=="select" and job.get("baidu_nonce"):
+                # 第二轮无新增时可选补充发现；不阻断已合法候选的原确认。
+                if payload["nonce"]!=job["baidu_nonce"]:raise PermissionError()
+                job["state"]="running"
             elif job["state"] != action:
                 raise PermissionError()
             else:
@@ -568,11 +592,12 @@ class ResearchDesk:
                 # 重复URL只展示一次，保留首次命中及每轮观察，不增正文权限。
                 result=self._discovery_result(scope,found)
                 hits=result["hits"]
-                if not any(h["eligible"] for h in hits):
+                reason=baidu_fallback.reason(scope,scope.queries[-1])
+                if reason:
                     proposal=baidu_fallback.prepare(scope,owner,scope.queries[-1])
                     job["baidu_proposal"]=proposal
                     job["baidu_nonce"]=secrets.token_urlsafe(24)
-                    result["fallback"]=dict(engine=proposal.engine,query=proposal.query,nonce=job["baidu_nonce"])
+                    result["fallback"]=dict(engine=proposal.engine,query=proposal.query,nonce=job["baidu_nonce"],reason=reason)
             elif action == "reselect":
                 scope=job["scope"]
                 found=scope.reselect_sources(owner,job.pop("proposal"))
@@ -588,6 +613,9 @@ class ResearchDesk:
                 if type(ids) is not list or not all(type(x) is str for x in ids):
                     raise ValueError()
                 proposal = scope.prepare_sources(owner,ids,[payload["term"]],query,visual=payload.get("visual",False),cache_retry=payload.get("cache_retry",False))
+                # 已选择原页，废弃之前的可选补检预览，回退选择也不恢复旧票。
+                job.pop("baidu_nonce",None)
+                job.pop("baidu_proposal",None)
                 job["proposal"] = proposal
                 result = dict(nonce=proposal.nonce, urls=[s[1] for s in proposal.selected],term=proposal.terms[0],visual=proposal.visual)
             else:
@@ -637,7 +665,8 @@ class ResearchDesk:
                 elif action == "baidu":
                     del self.jobs[key]
                 else:
-                    if action in ("search","followup","reselect"):job["state"]="baidu" if result.get("fallback") else "select"
+                    if action in ("search","followup","reselect"):
+                        job["state"]="baidu" if result.get("fallback") and not any(h["eligible"] for h in result["hits"]) else "select"
                     elif action=="followup_prepare":job["state"]="followup"
                     else:job["state"]="read"
             if action == "baidu" or action=="read" and not result.get("cache_retry"):

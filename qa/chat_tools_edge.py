@@ -317,6 +317,7 @@ def check(root):
             assert len(calls)==2 and len(pages_read)==2
             press("确认补充搜索")
             expect(box).to_contain_text("补充搜索「atlas archive」返回 2 条可展示链接")
+            expect(box).to_contain_text("没有新增链接，重复结果不能作为独立证据")
             assert len(calls)==3 and len(pages_read)==2
             assert parse_qs(urlsplit(calls[-1]).query)["q"]==["atlas archive"]
             propose("project.search_passages")
