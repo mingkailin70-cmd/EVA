@@ -101,3 +101,22 @@ class AlphaRecall(unittest.TestCase):
         self.db.execute("DELETE FROM entries WHERE id=?",(newer,))
         profile_local.initialize(self.db)
         self.assertEqual(life.recall(self.db,"a","预算"),[])
+
+    def test_newer_manual_goal_alias_supersedes_legacy_goal_across_sessions(self):
+        old = self.confirm("a",self.propose("a","我的学习目标是摄影","goal"))
+        proof = session_memory.chat_snapshot(self.db,"a",["我的学习目标是摄影"],"",[],datetime.now(timezone.utc))
+        # 旧版未将用户手动保存的目标标签纳入单值指针。
+        self.db.execute("DROP TRIGGER profile_insert")
+        text = "学习目标：速写"
+        new = self.db.execute("INSERT INTO entries(kind,content) VALUES('memory',?)",(text,)).lastrowid
+        memory_origin.record(self.db,new,"goal","manual")
+        self.db.execute("UPDATE memory_origin SET confirmed_at='2021-01-01T00:00:00+00:00' WHERE entry_id=?",(old,))
+        self.db.commit()
+        with closing(self.connect()) as db, db:
+            profile_local.initialize(db)
+            self.assertEqual(life.recall(db,"b","我的学习目标是什么"),[text])
+            self.assertEqual(profile_local.learning_goal(db,"b"),text)
+            self.assertFalse(session_memory.chat_valid(db,"a",proof,datetime.now(timezone.utc)))
+            db.execute("DELETE FROM entries WHERE id=?",(new,))
+            profile_local.initialize(db)
+            self.assertEqual(life.recall(db,"b","我的学习目标是什么"),[])

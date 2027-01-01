@@ -356,6 +356,9 @@ class AgentLoop:
                         frame["reviewProgress"]["correction"]=repeat_feedback.copy()
                 if not project:
                     frame["tools"]=self._tools.remaining(catalog, observations)
+                    if tool_errors:
+                        frame["toolErrors"]=tool_errors
+                        frame["mode"]="inspect"
                     if required:
                         frame["requiredObservations"]=[k for k in required if k not in observations]
                 if missing_feedback:
@@ -394,6 +397,10 @@ class AgentLoop:
                             missing_feedback=missing
                             continue
                         raise Rejected("required_observations_missing")
+                    if tool_errors:
+                        result=finish("unavailable",503,toolErrors=tool_errors.copy(),
+                                      note="未取得所需的只读结果，没有重试或修改记录。")
+                        break
                     if not any(name.startswith("tasks.") for name in observations):
                         raise Rejected("no_task_observation")
                     result = finish("read_only", note="已完成只读检查，本机记录未修改。")
@@ -463,7 +470,24 @@ class AgentLoop:
                         result=finish("read_only",completion="registered_project_preview",note="按原记录展示，未解决的分歧不作结论。")
                         break
                     continue
-                ob, display = self._tools.call(session, mode, scope, name, args, observations, agenda)
+                try:
+                    ob, display = self._tools.call(session, "inspect" if tool_errors else mode, scope,
+                                                   name, args, observations, agenda)
+                except (sqlite3.OperationalError, OSError) as exc:
+                    # Only independent optional reads may be reconsidered. Never
+                    # replay the failed tool, relax a grant, or replace required evidence.
+                    active()
+                    if (required or name not in AGENDA_READ or isinstance(exc, PermissionError)
+                            or (getattr(exc, "sqlite_errorcode", 0) & 255) in
+                            (sqlite3.SQLITE_AUTH, sqlite3.SQLITE_PERM, sqlite3.SQLITE_INTERRUPT, sqlite3.SQLITE_ABORT)):
+                        raise
+                    tool_errors.append({"tool":name,"state":"read_unavailable"})
+                    alternatives={k:v for k,v in self._tools.remaining(catalog, observations).items()
+                                  if k in AGENDA_READ and k!=name}
+                    if len(tool_errors)>1 or not alternatives or step_index+1>=steps:
+                        raise
+                    catalog=alternatives
+                    continue
                 observations[name] = ob
                 if name == "tasks.preview_reschedule":
                     proposal = display.get("proposal")
@@ -473,6 +497,10 @@ class AgentLoop:
                 trail.append({"tool": name, "data": display})
                 if missing_feedback:
                     missing_feedback=[k for k in missing_feedback if k not in observations]
+                if tool_errors:
+                    result=finish("read_incomplete",toolErrors=tool_errors.copy(),
+                                  note="部分读取失败，仅展示另一项只读观察，未完成全量核对，未修改记录。")
+                    break
                 if ob.get("truncated") is True or ob.get("coverageComplete") is False:
                     result = finish("read_incomplete", note="只读数据超出显示或检查上限，未完成全量核对。请缩小时间范围。")
                     break
@@ -510,7 +538,7 @@ class AgentLoop:
             if stop.is_set() or self._clock() >= deadline:
                 late = self._clock() >= deadline
                 return finish("deadline" if late else "cancelled", 408 if late else 200, note="规划结束，未修改本机记录。")
-            if review and tool_errors:
+            if tool_errors:
                 return finish("unavailable",503,note="日程读取未取得完整组合证据，已停止；没有补造结果或写入。",toolErrors=tool_errors.copy())
             return finish("unavailable", 503, note="本机推理或读取失败，已停止；没有自动重试或写入。")
         finally:

@@ -11,9 +11,12 @@ _SLOTS = {
     "我的预算是":"budget", "我的时间限制是":"time-limit", "我的饮食限制是":"diet-limit",
 }
 # 画像、纠正和每周复习共用同一组明确的单值目标表达。
+_GOAL_ALIASES = {}
 for _subject, _slot in (("学习","study"), ("健身","fitness"), ("求职","career")):
-    for _form in ("我的{}目标是", "我{}目标是", "{}目标：", "{}目标:"):
-        _SLOTS[_form.format(_subject)] = _slot
+    _SLOTS[f"我的{_subject}目标是"] = _slot
+    for _form in ("我{}目标是", "{}目标：", "{}目标:"):
+        _GOAL_ALIASES[_form.format(_subject)] = _slot
+_SLOTS.update(_GOAL_ALIASES)
 # 仅既有单值字段的第一人称改口参与替换。保留原话，仍由建议卡展示旧值并确认。
 _EDIT_SLOTS = {
     prefix[:-1] + verb: slot
@@ -73,7 +76,7 @@ def initialize(db):
 
 
 def _repair_confirmed_edits(db):
-    # 旧版可能把已确认的改口另存为新条目。只在两条都有确认时间时
+    # 旧版可能把已确认的改口或手动登记的目标别名另存为新条目。只在两条都有确认时间时
     # 更新已有指针，绝不复活已删除的字段。小型只读测试库可能没有来源表。
     if db.execute("""SELECT count(*) FROM sqlite_master WHERE type='table'
                      AND name IN ('memory_origin','memory_revision')""").fetchone()[0] != 2:
@@ -82,7 +85,7 @@ def _repair_confirmed_edits(db):
         db.execute("BEGIN IMMEDIATE")
         edits = db.execute(f"""
             SELECT c.slot, e.id FROM entries e
-            JOIN profile_current c ON c.slot=({_slot_sql('e.content', _EDIT_SLOTS)})
+            JOIN profile_current c ON c.slot=({_slot_sql('e.content', _EDIT_SLOTS | _GOAL_ALIASES)})
             JOIN memory_origin old ON old.entry_id=c.entry_id
             JOIN memory_origin newer ON newer.entry_id=e.id
             WHERE e.kind='memory' AND newer.confirmed_at>old.confirmed_at
