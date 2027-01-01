@@ -78,7 +78,8 @@ class HostRun:
         if stage is not None:
             from ports.web.general_research import NamesStage
             # 分阶段搜索独立授权，不复用旧搜索或桌面票据。
-            if type(stage) is not NamesStage or research is not None or desktop is not None:
+            from origin_report import OriginRecoveryStage, OriginReportStage
+            if type(stage) not in (NamesStage, OriginRecoveryStage, OriginReportStage) or research is not None or desktop is not None:
                 raise PermissionError("independent_scope_required")
             guard()
             stage.guard()

@@ -138,6 +138,14 @@ class ResearchDesk:
             except PermissionError:pass
         return dict(cancelled=True)
 
+    def plan_report(self, owner, key, output, current):
+        """Trusted host entry. Keep the stage for a separate user confirmation."""
+        from origin_report import OriginReport, plan_origin_stage
+        stage = plan_origin_stage(OriginReport(self, output), owner, key, current)
+        run = HostRun(lambda: None, stage=stage)
+        run.advance(run.plan(run.frame()["available"]))
+        return stage, run.host_review()
+
     def compare_review(self,owner,key,*,issue=False,expected=None):
         route=public_web.network()
         with self.lock:

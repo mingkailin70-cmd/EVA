@@ -249,3 +249,55 @@ class OriginReportStage:
                 self._discard_preview()
                 return {"state": "cancelled", "writes": 0}
             return {"state": self._state}
+
+
+class OriginRecoveryStage:
+    """Expose only an edit request after a scoped observation, never a search grant."""
+    target = "web.revise_query"
+
+    def __init__(self, desk, owner, task, current):
+        self.desk, self.owner, self.task, self.current = desk, owner, task, current
+        self._review = None
+        with desk.lock:
+            c = desk._compare_locked(owner, task, public_web.network())
+            self._compare, self._revision = c, c.get("revision", 0)
+            self._records = deepcopy(c["records"])
+        self.guard()
+
+    def guard(self):
+        if self.current() is not True:
+            raise PermissionError("origin_recovery_expired")
+        with self.desk.lock:
+            c = self.desk._compare_locked(self.owner, self.task, public_web.network())
+            if (c is not self._compare or c["pending"] is not None or
+                    c.get("revision", 0) != self._revision or c["records"] != self._records):
+                raise PermissionError("origin_recovery_changed")
+
+    def steps(self):
+        return {self.target: ((), self._prepare)}
+
+    def _prepare(self):
+        self.guard()
+        result = self.desk.compare_review(self.owner, self.task, expected=self._records)
+        self.guard()
+        if result.get("recovery", {}).get("state") != "no_matching_origin_excerpt":
+            raise PermissionError("origin_recovery_not_needed")
+        self._review = result["recovery"]
+        return {"state": "needs_user_query", "writes": 0}
+
+    def host_review(self):
+        self.guard()
+        if self._review is None:
+            raise PermissionError("origin_recovery_not_prepared")
+        return deepcopy(self._review)
+
+
+def plan_origin_stage(report, owner, task, current):
+    """Choose a preview from observed evidence. Neither branch writes or sends."""
+    if type(report) is not OriginReport or current() is not True:
+        raise PermissionError("origin_stage_scope")
+    probe = OriginRecoveryStage(report.desk, owner, task, current)
+    result = report.desk.compare_review(owner, task, expected=probe._records)
+    stage = probe if result.get("recovery") else OriginReportStage(report, owner, task, current)
+    probe.guard()
+    return stage

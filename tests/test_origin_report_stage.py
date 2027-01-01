@@ -54,6 +54,31 @@ class OriginReportStageTests(unittest.TestCase):
         self.assertNotIn("Python", str(run.results))
         return stage.host_review()
 
+    def test_host_selects_recovery_without_reissuing_search(self):
+        from host_run import HostRun
+        from origin_report import plan_origin_stage
+        self.task = self.desk.compare_start("alice", "Unrelatedtopic")["id"]
+        self.read("https://docs.python.org/a")
+        stage = plan_origin_stage(self.report, "alice", self.task, lambda: self.live)
+        run = HostRun(lambda: None, stage=stage)
+        self.assertEqual(run.frame()["available"], ["web.revise_query"])
+        frame = run.advance(run.plan(["web.revise_query"]))
+        self.assertEqual(frame["available"], [])
+        self.assertTrue(run.host_review()["search_requires_confirmation"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(list(self.root.iterdir()))
+        self.live = False
+        with self.assertRaises(PermissionError):
+            run.host_review()
+
+    def test_host_selects_preview_for_matching_evidence(self):
+        self.read("https://docs.python.org/a")
+        self.read("https://developer.mozilla.org/b")
+        stage, review = self.desk.plan_report("alice", self.task, self.report.output, lambda: self.live)
+        self.assertEqual(review["writes"], 0)
+        self.assertEqual(stage.host_review(), review)
+        self.assertFalse(list(self.root.iterdir()))
+
     def test_confirmed_read_to_actual_docx(self):
         with self.assertRaises(PermissionError):
             OriginReportStage(self.report, "alice", self.task, lambda: True)
