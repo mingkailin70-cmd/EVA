@@ -1,5 +1,5 @@
 """Trusted host receipt and fresh user-authorized targeted excerpt source version review."""
-from contextlib import closing
+from contextlib import closing, ExitStack
 from dataclasses import dataclass
 import json
 import secrets
@@ -22,6 +22,9 @@ class EvidenceReceipt:
     filename: str
     report_sha256: str
     sources: tuple
+    output_root: object
+    output_instance: str
+    artifact_instance: str | None = None
 
 
 def seal_excerpt(copying):
@@ -45,7 +48,8 @@ def seal_excerpt(copying):
         raise Denied()
     return EvidenceReceipt(copying.host,p.store,copying.owner,p.key,p.generation,
                            pin.root_identity,copying.name,copying.digest,
-                           tuple((*key,tuple(refs)) for key,refs in selected.items()))
+                           tuple((*key,tuple(refs)) for key,refs in selected.items()),
+                           copying.output.root,copying.output.instance)
 
 
 class EvidenceVersionReview:
@@ -78,7 +82,9 @@ class EvidenceVersionReview:
             if self.pending and self.pending[0]==nonce:
                 self.cancel()
 
-    def preview(self):
+    def preview(self, *, include_artifact=False):
+        if type(include_artifact) is not bool or (include_artifact and not self.receipt.artifact_instance):
+            raise Denied()
         with self.lock,self.host.lock,self.store.lock:
             self.cancel()
             p=self.store.open_selected(self.owner,ttl=60)
@@ -89,14 +95,18 @@ class EvidenceVersionReview:
                 stamp=self.host.knowledge_stamp(self.owner,p)
                 self._guard(p,stamp,until)
                 nonce=secrets.token_hex(24)
-                self.pending=(nonce,p,stamp,until)
+                self.pending=(nonce,p,stamp,until,include_artifact)
                 self.timer=Timer(max(0,until-time.monotonic()),self._expire,args=(nonce,))
                 self.timer.daemon=True
                 self.timer.start()
-                return dict(state="preview",nonce=nonce,filename=self.receipt.filename,
+                result=dict(state="preview",nonce=nonce,filename=self.receipt.filename,
                             exportedReportSha256=self.receipt.report_sha256,
                             sources=[dict(file=n,fileId=f,sourceSha256=sha,refs=list(refs))
                                      for n,f,_,sha,refs in self.receipt.sources])
+                if include_artifact:
+                    result["artifact"]=dict(directory=str(self.receipt.output_root),filename=self.receipt.filename,
+                                            exportedSha256=self.receipt.report_sha256)
+                return result
             except BaseException:
                 self.cancel()
                 p.close()
@@ -108,7 +118,7 @@ class EvidenceVersionReview:
         with self.lock,self.host.lock:
             if not self.pending or type(nonce) is not str or self.pending[0]!=nonce:
                 raise Denied()
-            _,p,stamp,until=self.pending
+            _,p,stamp,until,include_artifact=self.pending
             self.pending=None
             if self.timer:
                 self.timer.cancel()
@@ -141,26 +151,41 @@ class EvidenceVersionReview:
                             item["state"]="unavailable"
                             targets.append([name,instance,old_sha])
                         results[name]=item
-                    def emit(status=None,current=lambda:True):
+                    def emit(status=None,current=lambda:True,artifact=None,artifact_current=lambda:True):
                         if status:
                             for item in status["files"]:
                                 result=results[item["file"]]
                                 result["state"]=item["state"]
                                 result["observedSha256"]=item["observedSha256"]
                         self._guard(p,stamp,until)
-                        if not current():
+                        if not current() or not artifact_current():
                             raise Denied()
                         body=dict(state="exported_sources_review",filename=self.receipt.filename,
                                   exportedReportSha256=self.receipt.report_sha256,
-                                  currentArtifactVerified=False,
+                                  currentArtifactVerified=bool(artifact and artifact["state"]=="unchanged"),
                                   exportedGeneration=self.receipt.generation,currentGeneration=p.generation,
                                   allSelectedSourceBytesCurrent=all(x["state"]=="unchanged" for x in results.values()),
                                   sources=list(results.values()),writes=0)
+                        if artifact is not None:
+                            body["artifact"]=artifact
                         return send_one(body)
-                    if targets:
-                        subset=dict(root_instance=manifest["root_instance"],files=targets)
-                        with registered_status(row["root"],subset) as (status,current):
-                            return emit(status,current)
-                    return emit()
+                    # 原件和报告的证据句柄共同保持到响应发送；不读替换身份。
+                    with ExitStack() as stack:
+                        status,current=None,lambda:True
+                        if targets:
+                            subset=dict(root_instance=manifest["root_instance"],files=targets)
+                            status,current=stack.enter_context(registered_status(row["root"],subset))
+                        artifact,artifact_current=None,lambda:True
+                        if include_artifact:
+                            r=self.receipt
+                            subset=dict(root_instance=r.output_instance,
+                                        files=[[r.filename,r.artifact_instance,r.report_sha256]])
+                            checked,artifact_current=stack.enter_context(registered_status(r.output_root,subset))
+                            data=checked["files"]
+                            artifact=dict(filename=r.filename,exportedSha256=r.report_sha256,
+                                          state="unavailable",observedSha256=None)
+                            if data:
+                                artifact.update(state=data[0]["state"],observedSha256=data[0]["observedSha256"])
+                        return emit(status,current,artifact,artifact_current)
             finally:
                 p.close()

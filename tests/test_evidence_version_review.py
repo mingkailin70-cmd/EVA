@@ -81,6 +81,37 @@ class EvidenceVersionTest(unittest.TestCase):
         with self.assertRaises(Denied):review.decide(selected["nonce"],confirmed=True,send_one=lambda x:x)
         print("actual exported document SHA",receipt.report_sha256,"targeted statuses",[(k,v["state"]) for k,v in rows.items()])
 
+    def test_explicit_artifact_integrity(self):
+        receipt=self.export()
+        target=Path(self.out.name)/receipt.filename
+        review=EvidenceVersionReview(self.host,self.store,"alice",receipt);self.addCleanup(review.cancel)
+        preview=review.preview()
+        self.assertNotIn("artifact",preview)
+        self.assertFalse(review.decide(preview["nonce"],confirmed=True,send_one=lambda x:x)["currentArtifactVerified"])
+        preview=review.preview(include_artifact=True)
+        self.assertEqual(preview["artifact"]["filename"],target.name)
+        self.assertTrue(review.decide(preview["nonce"],confirmed=True,send_one=lambda x:x)["currentArtifactVerified"])
+        target.write_bytes(b"modified")
+        def check():
+            p=review.preview(include_artifact=True)
+            return review.decide(p["nonce"],confirmed=True,send_one=lambda x:x)
+        got=check()
+        self.assertFalse(got["currentArtifactVerified"])
+        self.assertEqual(got["artifact"]["state"],"modified")
+        self.assertEqual(got["artifact"]["observedSha256"],hashlib.sha256(b"modified").hexdigest())
+        self.assertTrue(got["allSelectedSourceBytesCurrent"])
+        target.rename(target.with_suffix(".old"))
+        target.write_bytes(b"unrelated replacement")
+        got=check()
+        self.assertEqual(got["artifact"]["state"],"replaced")
+        self.assertIsNone(got["artifact"]["observedSha256"])
+        target.unlink()
+        self.assertEqual(check()["artifact"]["state"],"missing")
+        preview=review.preview(include_artifact=True)
+        with patch("evidence_version_review.registered_status",side_effect=AssertionError("cancel must not read")):
+            self.assertEqual(review.decide(preview["nonce"],confirmed=False,send_one=lambda x:x),{"state":"dismissed"})
+        print("real artifact: unchanged / modified / replaced / missing; cancelled without read")
+
     def test_new_consent_and_acl_and_real_registry_refresh(self):
         receipt=self.export()
         self.a.write_bytes(b"ALPHA changed")

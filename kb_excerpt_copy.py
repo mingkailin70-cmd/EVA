@@ -367,10 +367,16 @@ class ExcerptCopy:
                             if return_receipt is True:
                                 from evidence_version_review import seal_excerpt
                                 receipt = seal_excerpt(self)
-                            publish(root/self.name)
+                            published_instance = publish(root/self.name)
                             published = True
-                if read_pinned(root,self.name)[1] != self.raw:
+                def same_artifact(handle):
+                    if identity(handle)!=published_instance:
+                        raise OSError("artifact_replaced")
+                if read_pinned(root,self.name,source_check=same_artifact)[1] != self.raw:
                     raise OSError()
+                if receipt is not None:
+                    from dataclasses import replace
+                    receipt=replace(receipt,artifact_instance=published_instance)
                 result = dict(state="saved",filename=self.name,sha256=self.digest,writes=1)
                 # 只有可信宿主可要求内存回执；原HTTP Registry不传此参数。
                 return (result,receipt) if return_receipt is True else result
