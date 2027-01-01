@@ -100,7 +100,7 @@ class ProjectGoals:
                 if observer is not None:observer.close()
                 raise
 
-    def decide(self, owner, nonce, *, confirm, now):
+    def decide(self, owner, nonce, *, confirm, now, commit_guard=None):
         # 浏览器不能补填归属、原始目标票据或内容。
         with self.lock:
             if self.closed:raise PermissionError()
@@ -117,9 +117,11 @@ class ProjectGoals:
                 if (actual != generation or grant != epoch or time.monotonic() >= end
                         or observer.execute("PRAGMA data_version").fetchone()[0]!=version):
                     raise PermissionError()
+                if commit_guard is not None: commit_guard()
                 result = goals_local.change(db, dict(action="confirm", session=owner, token=token), now)
                 db.execute("INSERT INTO goal_projects VALUES(?,?,?,?)",
                            (result["id"], owner, project, generation))
+                if commit_guard is not None: commit_guard()
                 return result
         finally:
             self._retire(owner,pending)

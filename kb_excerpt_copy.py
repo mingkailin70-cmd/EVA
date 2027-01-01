@@ -61,14 +61,20 @@ class ExcerptCopy:
         self.lock = threading.RLock()
         self.state = "new"
         self.second = None
+        self.allowed_refs = None
 
-    def bind(self, host, owner, binding, review):
+    def bind(self, host, owner, binding, review, *, allowed_refs=None):
         # 仅由已激活的 KnowledgeStage 调用。原读票随后仍须通过首字节检查。
         with self.lock:
             if self.state != "new" or not host.fence_connect:
                 raise Denied()
             self.host, self.owner, self.query = host, owner, binding.question
             self.items = deepcopy(review["items"])
+            if allowed_refs is not None:
+                refs = set(allowed_refs)
+                if not refs or not refs <= {row["ref"] for row in self.items}:
+                    raise Denied()
+                self.allowed_refs = frozenset(refs)
             self.method = review.get("method")
             self.source_scope = binding.source_scope
             self.project = binding.project.store.open_selected(owner, ttl=60)
@@ -129,6 +135,7 @@ class ExcerptCopy:
         with self.lock, other.lock:
             if (self is other or self.state != "read" or other.state != "read"
                     or self.second or other.second or self.host is not other.host
+                    or self.allowed_refs is not None or other.allowed_refs is not None
                     or self.owner != other.owner or self.query == other.query
                     or self.method != "lexical_and" or other.method != self.method
                     or self.source_scope != other.source_scope
@@ -161,6 +168,8 @@ class ExcerptCopy:
                     raise Denied()
                 with self.host.lock:
                     self.check()
+                if self.allowed_refs is not None and (checklist is not None or not set(refs) <= self.allowed_refs):
+                    raise Denied()
                 by_ref = {r["ref"]:r for r in self.reviewed_items(self.query, self.items)}
                 if self.second:
                     for row in self.reviewed_items(*self.second):

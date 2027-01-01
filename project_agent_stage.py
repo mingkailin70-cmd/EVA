@@ -73,14 +73,30 @@ def confirm_knowledge(host, owner, request_id, budget, dispatch, emit, *, export
             stage = KnowledgeStage(host.grant(owner, request_id), owner, question, scope)
             dispatch(stage)
             review = stage.host_review()
+            nonlocal attached
             followup=getattr(stage._binding,"followup",())
             if followup:
-                if infer is None or export is not None:raise Denied()
+                if infer is None:raise Denied()
                 from project_followup import answer
                 reply=answer(followup,review,infer,stage.guard)
+                offer={}
+                if export is not None and reply["state"] == "cited" and review.get("method") != "word_pair":
+                    # Export only exact, fully visible citations, not generated prose.
+                    cited = {row["ref"]: row for row in reply["sources"]}
+                    approved = [row for row in review["items"] if row["ref"] in cited]
+                    if (len(approved) == len(cited) and approved
+                            and all(row["quote"] == cited[row["ref"]]["quote"]
+                                    and (row["file"].lower().endswith((".txt",".md"))
+                                         or (row["file"].lower().endswith(".docx")
+                                             and row["locator"] in ("paragraph","docx_table_cell_paragraph")))
+                                    for row in approved)):
+                        export.bind(host, owner, stage._binding, review,
+                                    allowed_refs=tuple(cited))
+                        attached = True
+                        if hasattr(export,"offer_id"):
+                            offer["excerptOffer"]=export.offer_id
                 return dict(state="read_only",completion="project_passage_answer",
-                            writes=0,observations=[],reply=reply),200
-            nonlocal attached
+                            writes=0,observations=[],reply=reply,**offer),200
             offer={}
             eligible = (review["method"] != "word_pair" and not review.get("conflicts") and not review.get("conflictsTruncated")
                         and any(row["file"].lower().endswith((".txt",".md")) or

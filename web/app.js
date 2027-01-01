@@ -592,6 +592,107 @@ function chatSources(box,call,current,query,ranked){
   }
   return {add,close}
 }
+function compareCard(box,p,current,call){
+  const status=lifeNode(box,'p','只读比较 · '+p.query)
+  status.setAttribute('role','status')
+  const body=lifeNode(box,'div','')
+  const run=lifeNode(box,'button','选择登记表格')
+  const cancel=lifeNode(box,'button','取消')
+  run.type=cancel.type='button'
+  cancel.onclick=()=>{if(current())clearToolCard()}
+  let id,readScope
+  const release=()=>{
+    if(id)call({requestId:id,confirmed:false},'/api/chat/compare').catch(()=>{})
+    id=null
+  }
+  function form(files){
+    function field(parent,name,options){
+      const label=lifeNode(parent,'label',name+' ')
+      const control=lifeNode(label,options?'select':'input','')
+      control.setAttribute('aria-label',name)
+      if(options){
+        lifeNode(control,'option','请选择').value=''
+        for(const [value,text] of options)lifeNode(control,'option',text).value=value
+      }
+      return control
+    }
+    const mode=field(body,'对齐方式',[['explicit_position','按行位置'],['explicit_text_key','按文本键'],['explicit_key_sum','按文本键分组求和']])
+    const metric=field(body,'指标'),unit=field(body,'单位')
+    function source(side){
+      const group=lifeNode(body,'fieldset','')
+      lifeNode(group,'legend',side+'表 · 行列从 1 开始')
+      const file=field(group,side+'文件',files.map(f=>[f.fileId,f.file]))
+      const sheet=field(group,side+'工作表')
+      const cols=['键列','数值列','起始行','结束行'].map(name=>field(group,side+name))
+      for(const c of cols){c.type='number';c.min='1'}
+      sheet.disabled=true
+      file.onchange=()=>{sheet.disabled=!/\.xlsx$/i.test(files.find(f=>f.fileId===file.value)?.file||'')}
+      mode.addEventListener('change',()=>{cols[0].disabled=mode.value==='explicit_position'})
+      return ()=>{
+        const selected=files.find(f=>f.fileId===file.value)
+        const [keyColumn,valueColumn,firstRow,lastRow]=cols.map(c=>Number(c.value))
+        if(!selected||(!sheet.disabled&&!sheet.value.trim())||lastRow<firstRow||
+           cols.some(c=>!c.disabled&&(!Number.isInteger(+c.value)||+c.value<1))||
+           (!cols[0].disabled&&keyColumn===valueColumn))throw Error('请核对'+side+'表的文件、工作表及行列。')
+        const value={fileId:selected.fileId,sha256:selected.sha256,sheet:sheet.disabled?null:sheet.value.trim(),valueColumn,firstRow,lastRow}
+        if(!cols[0].disabled)value.keyColumn=keyColumn
+        return value
+      }
+    }
+    const left=source('左'),right=source('右')
+    return ()=>{
+      if(!mode.value||!metric.value.trim()||!unit.value.trim())throw Error('请选择对齐方式并填写指标和单位。')
+      const scope={alignment:mode.value,metric:metric.value.trim(),unit:unit.value.trim(),left:left(),right:right()}
+      if(scope.left.fileId===scope.right.fileId)throw Error('请选择两个不同文件。')
+      return scope
+    }
+  }
+  run.onclick=async()=>{
+    if(run.disabled||!current())return
+    run.disabled=true
+    try{
+      if(!readScope){
+        const catalog=await call({action:'kb_sources'},'/api/projects')
+        if(!current())return
+        const files=catalog.files.filter(f=>/\.(csv|xlsx)$/i.test(f.file))
+        if(files.length<2)throw Error('当前项目需登记至少两份 CSV 或 XLSX 表格。')
+        readScope=form(files)
+        run.textContent='核对比较范围'
+      }else if(!id){
+        const scope=readScope()
+        for(const c of body.querySelectorAll('input,select'))c.disabled=true
+        pendingDraft=null
+        const r=await call({...scope,tool:p.tool,draftToken:p.draftToken,query:p.query},'/api/chat/prepare')
+        id=r.requestId
+        if(!current()){release();return}
+        if(!id||r.state!=='await_consent'||r.alignment!==scope.alignment||r.writes!==0)throw Error('未核实比较范围。')
+        status.textContent=r.left.file+' 与 '+r.right.file+' · '+r.note
+        run.textContent='确认只读比较'
+      }else{
+        const requestId=id
+        id=null
+        run.remove()
+        const r=await call({requestId,confirmed:true},'/api/chat/compare')
+        if(!current())return
+        if(r.state!=='literal_comparison'||r.writes!==0||!Array.isArray(r.pairs))throw Error('未核实比较结果。')
+        status.textContent=r.metric+' · 右表减左表，单位由你指定为 '+r.unit+'，未自动核验。'
+        body.replaceChildren()
+        r.pairs.forEach((pair,index)=>{
+          const key=pair.key??('第 '+(index+1)+' 对')
+          const why={ambiguous_key:'键重复',unmatched_key:'单侧缺失',missing_or_nontext_key:'缺少文本键'}
+          lifeNode(body,'p',key+' · '+(pair.delta!=null?pair.right+' − '+pair.left+' = '+pair.delta:(why[pair.state]||'无法核实数值')))
+        })
+        cancel.textContent='关闭'
+      }
+    }catch(e){
+      if(current()){
+        status.textContent=e.message
+        if(id||body.querySelector('select:disabled')){release();run.remove();cancel.textContent='关闭'}
+      }
+    }finally{run.disabled=false}
+  }
+  return release
+}
 function showToolCard(p,owner,turn){
   const contract=p.contract
   if(!contract||!['public','project','agenda','review','week','reminder'].includes(contract.adapter))return
@@ -627,11 +728,12 @@ function showToolCard(p,owner,turn){
       body:JSON.stringify(web?{session:owner,action:'cancel',id:t}:{session:owner,action:'revoke',requestId:t})
     }).catch(()=>{})
   }
-  let confirmedReceipt,sources
+  let confirmedReceipt,sources,releaseComparison
   const discardCard=data=>fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,...data})
   }).catch(()=>{})
   disposeToolCard=keep=>{
+    releaseComparison?.()
     sources?.close()
     if(!keep){
       if(confirmedReceipt)discardCard({receiptToken:confirmedReceipt})
@@ -639,6 +741,10 @@ function showToolCard(p,owner,turn){
     }
     release()
     box.remove()
+  }
+  if(p.tool==='project.compare_values'){
+    releaseComparison=compareCard(box,p,current,call)
+    return
   }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
     reminder?'申请时间 · '+p.reminder.when+'（'+p.reminder.weekday+'，北京时间） · '+p.reminder.title+'。仅提醒一次，确认后添加到本机待办。':

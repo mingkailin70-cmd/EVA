@@ -528,3 +528,6 @@ qa.p7_window --check-fermion 通过，停服务前独立重算 SHA，禁自动�
 
 - 07:07 cb9e46e 第三窗63.77秒，正式27768/50268已独立复核idle等待0。采集11/31余20，默认简洁0/6、主动要求0/5。下窗继续 --resume-development cb9e46e65fa94ed244f3a9798dc7693d02b89cbedae2315bf5a36214c8a4645d。新提示未计入。
 - 修复Dot发现的账本对比HTTP断点。/api/chat/prepare 接明确双源选择，/api/chat/compare 一次确认或取消。qa.chat_compare_http 在EVA运行时隔离HTTP实测CSV/XLSX差值0.2、零写入、取消、跨会话及重放拒绝，11专项通过。未接UI或报告，下一步聊天选源及 #39–40 合入。
+
+- 07:39 cb9e46e第四窗79.1秒，已采集16/31余15，正式12232/28056独立复核idle等待0。下窗继续 --resume-development cb9e46e65fa94ed244f3a9798dc7693d02b89cbedae2315bf5a36214c8a4645d，不混入后续修改。
+- 聊天卡接双表登记选源、列行与单位选择、按行/键/明确分组求和、只读确认及差额反馈。隔离Edge合成模型、真实HTTP及CSV/XLSX按键差0.2，重键不求和，未展示未选列。Dot #39–40 哈希核验合入宿主，项目引文转报告和计划建议、账本共21测通过。下一步接报告确认及真实模型链路。

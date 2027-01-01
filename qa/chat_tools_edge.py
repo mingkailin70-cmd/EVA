@@ -208,6 +208,34 @@ def check(root):
                 expect(page.locator("#query")).to_have_value("")
                 expect(box).to_have_count(1)
 
+            from tests.test_chat_numeric_compare import ChatNumericCompareTest
+            from tests.test_project_kb_xlsx import GRANT
+            fixture=ChatNumericCompareTest()
+            fixture.setUp()
+            try:
+                ledger=s.PROJECTS.register("default","ledger",str(fixture.csv.parent),
+                    csv_grant={"name":"a.csv","sha256":fixture.left[1]},xlsx_grant=GRANT)
+                s.PROJECTS.select("default",ledger)
+                propose("project.compare_values")
+                run.click()
+                box.get_by_label("对齐方式").select_option("explicit_text_key")
+                box.get_by_label("指标").fill("金额")
+                box.get_by_label("单位").fill("元")
+                for side,filename in (("左","a.csv"),("右",GRANT["name"])):
+                    box.get_by_label(side+"文件").select_option(label=filename)
+                    for name,value in zip(("键列","数值列","起始行","结束行"),("1","2","1","9")):
+                        box.get_by_label(side+name).fill(value)
+                box.get_by_label("右工作表").fill(GRANT["sheet"])
+                run.click()
+                expect(run).to_have_text("确认只读比较")
+                run.click()
+                expect(box).to_contain_text("A · 0.3 − 0.1 = 0.2")
+                expect(box).to_contain_text("键重复")
+                expect(box).not_to_contain_text("SECRET")
+                print("PASS chat ledger CSV XLSX paired delta and duplicate")
+            finally:
+                s.PROJECTS.select("default",project)
+                fixture.doCleanups()
             propose("web.search")
             run.click()
             expect(run).to_have_text("确认搜索")
