@@ -164,6 +164,57 @@ class Workflow(unittest.TestCase):
             with self.assertRaises(ValueError):self.call("resume",**self.ticket)
         p.release.assert_called_once()
 
+    def test_resume_claimed_before_pausing_attempt_finally(self):
+        """A second caller can acquire the pause lock before the first caller returns."""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        lock = p.LOCK
+        ready = threading.Event()
+        finish = threading.Event()
+        owner = threading.get_ident()
+        resumed = []
+        calls = []
+
+        def hardware():
+            calls.append("device")
+            if len(calls) == 1:
+                raise OSError("synthetic pause")
+            ready.set()
+            if not finish.wait(5):
+                raise AssertionError("resume did not unblock")
+            return dict(installed="1", covered=True)
+
+        test = self
+        class CoordinatedLock:
+            def __enter__(self):
+                lock.acquire()
+
+            def __exit__(self, *args):
+                pause = (threading.get_ident() == owner and not resumed
+                         and p.JOBS.get(test.ticket["id"], {}).get("state") == "paused")
+                lock.release()
+                if pause:
+                    resumed.append(pool.submit(test.call, "resume", **test.ticket))
+                    test.assertTrue(ready.wait(5))
+
+        p.hardware.side_effect = hardware
+        def invoke(action):
+            def infer(*_):
+                return "release.latest"
+            return p.run(dict(action=action, **self.ticket),"a",server.connect,infer)
+
+        with ThreadPoolExecutor(max_workers=1) as pool, patch.object(p,"LOCK",CoordinatedLock()):
+            try:
+                self.assertEqual(invoke("confirm")["state"],"paused")
+                with self.assertRaises(ValueError):
+                    self.call("resume", **self.ticket)
+            finally:
+                finish.set()
+            result = resumed[0].result(timeout=5)
+        self.assertEqual(result["recovery"]["retained"],["release.latest"])
+        self.assertEqual(len(calls),2)
+        p.release.assert_called_once()
+
     def test_bad_intent(self):
         with self.assertRaises(ValueError):
             self.call("plan",question="请添加一个没有登记的工具")

@@ -229,6 +229,46 @@ class MemoryReviewTests(unittest.TestCase):
         self.assertEqual(snap[1],now.astimezone(timezone.utc).isoformat())
         self.assertFalse(session_memory.chat_valid(self.db,"a",snap,now))
 
+    def test_cross_session_goal_alias_correction_and_stream_revocation(self):
+        import profile_local
+        old = "学习目标：素描"
+        self.db.execute("INSERT INTO memory_access VALUES('b')")
+        self.db.execute("INSERT INTO entries(kind,content) VALUES('memory',?)",(old,))
+        self.db.commit()
+        now = datetime.now(timezone.utc)
+        first = session_memory.chat_snapshot(self.db,"b",[old],"",[],now)
+        self.assertTrue(session_memory.chat_valid(self.db,"b",first,now))
+        item = self.say()
+        self.assertEqual(item["previous"],old)
+        result,status = self.review.decide("a",item["token"],"confirm")
+        self.assertEqual(status,200)
+        self.assertFalse(session_memory.chat_valid(self.db,"b",first,now))
+        with closing(self.connect()) as db, db, patch.object(life.semantic_local,"scores",return_value={}):
+            db.row_factory = sqlite3.Row
+            life.initialize(db)
+            self.assertEqual(life.recall(db,"b","我的学习目标"),[self.text])
+            current = session_memory.chat_snapshot(db,"b",[self.text],"",[],now)
+            db.execute("DELETE FROM memory_access WHERE session='b'")
+            db.execute("INSERT INTO memory_access VALUES('b')")
+            self.assertFalse(session_memory.chat_valid(db,"b",current,now))
+            db.execute("DELETE FROM entries WHERE id=?",(result["id"],))
+            life.initialize(db)
+            self.assertIsNone(profile_local.learning_goal(db,"b"))
+            self.assertEqual(life.recall(db,"b","学习目标"),[])
+
+    def test_legacy_goal_alias_cannot_reappear_after_current_value_deleted(self):
+        import profile_local
+        self.db.execute("DROP TRIGGER profile_insert")
+        self.db.execute("INSERT INTO entries(kind,content) VALUES('memory','学习目标:速写')")
+        current = self.db.execute("INSERT INTO entries(kind,content) VALUES('memory',?)",(self.text,)).lastrowid
+        self.db.execute("INSERT INTO profile_current VALUES('study',?)",(current,))
+        life.initialize(self.db)
+        self.assertEqual(life.goals(self.db,"a"),[self.text])
+        self.db.execute("DELETE FROM entries WHERE id=?",(current,))
+        life.initialize(self.db)
+        self.assertIsNone(profile_local.learning_goal(self.db,"a"))
+        self.assertEqual(life.goals(self.db,"a"),[])
+
     def test_expiration_during_review(self):
         item = self.say()
         self.db.execute("INSERT INTO context_expiry VALUES('a','2001-01-01T00:00:00+00:00')")

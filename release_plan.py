@@ -170,6 +170,7 @@ def run(p,owner,connect,infer):
             return dict(state="created",entry=row)
         if (action,job["state"]) not in (("confirm","ready"),("resume","paused")):
             raise ValueError("请核对任务范围")
+        attempt=job["tries"]
         job["state"]="running"
 
     def guard():
@@ -232,5 +233,6 @@ def run(p,owner,connect,infer):
             return out
     finally:
         with LOCK:
-            if job["state"]=="running":
+            # 发布暂停后，新请求可能先取得锁。旧请求不得清理已被接续的任务。
+            if JOBS.get(key) is job and job["tries"]==attempt and job["state"]=="running":
                 JOBS.pop(key,None)

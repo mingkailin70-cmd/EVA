@@ -7,10 +7,13 @@ from datetime import datetime, timezone
 _SLOTS = {
     "我最喜欢的饮品是": "drink", "我最喜欢的饮料是": "drink",
     "我的饮食偏好是": "diet", "我最喜欢的运动是": "sport",
-    "我的健身目标是": "fitness", "我的学习目标是": "study",
-    "我的求职目标是": "career", "我的目标是": "goal",
+    "我的目标是": "goal",
     "我的预算是":"budget", "我的时间限制是":"time-limit", "我的饮食限制是":"diet-limit",
 }
+# 画像、纠正和每周复习共用同一组明确的单值目标表达。
+for _subject, _slot in (("学习","study"), ("健身","fitness"), ("求职","career")):
+    for _form in ("我的{}目标是", "我{}目标是", "{}目标：", "{}目标:"):
+        _SLOTS[_form.format(_subject)] = _slot
 _LABELS = ("当前目标", "个人偏好", "习惯", "限制条件", "其他资料")
 _GOAL = re.compile(r"^(?:我(?:的)?(?:健身|学习|求职|当前|近期|阶段|本月|本周)?目标|我(?:近期|最近)?(?:打算|计划|准备)|(?:健身|学习|求职)?目标[：:])")
 _PREFERENCE = re.compile(r"^(?:我(?:明确|就|一直|平时)?(?:最|特别|很|真|不)?(?:喜欢|偏好|偏爱|爱)|我的饮食偏好|偏好[：:])")
@@ -121,8 +124,7 @@ def active_ids(db, session):
 
 def learning_goal(db, session):
     # 复用画像的权限、到期和替换规则，不依赖前端分组文案。
-    return next((text for _, text in _active(db, session)[1]
-                 if text.strip().startswith(("我的学习目标是", "我学习目标是", "学习目标：", "学习目标:"))), None)
+    return next((text for _, text in _active(db, session)[1] if slot_of(text) == "study"), None)
 
 
 def active_goals(db, session):
