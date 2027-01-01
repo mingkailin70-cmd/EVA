@@ -508,7 +508,7 @@ class TextContext:
         return False
 
 
-def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None, excluded=(), clarification=None):
+def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None, excluded=(), clarification=None, user_text=None):
     """只接受独立协议。句末或新行的控制段排空，保留句中引用。"""
     pending = ""
     boundary = hidden = False
@@ -523,6 +523,23 @@ def route_stream(chunks, proposal, retry=None, diagnostics=None, *, deepen=None,
                 diagnostics["failure"] = "excluded_capability"
             yield "这项提议与本轮限制冲突，已拦截，未执行。"
             continue
+        if user_text and proposal and proposal["tool"] in (*AGENDA, "plan.review"):
+            from date_scope import clarification as check_scope
+            conflict = check_scope(user_text, proposal["query"])
+            if conflict:
+                tool = proposal["tool"]
+                proposal.clear()
+                if clarification is not None:
+                    clarification["tool"] = tool
+                if diagnostics is not None:
+                    diagnostics.update(failure="scope_conflict", scope_reason=conflict[0])
+                reason = {
+                    "date_scope_conflict":"提议与问题中的日期不一致，或涉及多个日期。",
+                    "time_slice_not_supported":"目前无法只查一天中的部分时段。",
+                    "rolling_range_not_supported":"目前仅支持自然日，不能按小时滚动查询。",
+                }.get(conflict[0], "当前工具不支持这个日期范围。")
+                yield reason + scope_question(tool, "scope").guidance + "尚未执行。"
+                continue
         if hidden:
             continue
         visible = []

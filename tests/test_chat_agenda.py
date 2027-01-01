@@ -28,6 +28,25 @@ class Agenda(unittest.TestCase):
         question = cards.revise_scope("test",key,(),scope_edit("不是今天，而是明天"),at=now)
         self.assertIsInstance(question, ScopeQuestion)
 
+    def test_initial_model_scope_conflicts_require_clarification(self):
+        from chat_capabilities import route_stream
+        frame = '@EVA:{"tool":"tasks.list","query":"今天"}'
+        for user in ("明天的待办有哪些？", "今天和明天的安排", "今天下午的待办", "下星期的待办", "未来168小时的任务"):
+            proposal, diag, question = {}, {}, {}
+            answer = "".join(route_stream([frame[:7],frame[7:]],proposal,diagnostics=diag,
+                                          clarification=question,user_text=user))
+            self.assertFalse(proposal)
+            self.assertEqual(question, {"tool":"tasks.list"})
+            self.assertEqual(diag["failure"], "scope_conflict")
+            self.assertIn("尚未执行",answer)
+        for user in ("今日还有什么安排", "查一下今天的待办"):
+            proposal = {}
+            list(route_stream([frame],proposal,user_text=user))
+            self.assertEqual(proposal["query"], "今天")
+        proposal = {}
+        list(route_stream(['@EVA:{"tool":"web.search","query":"明天的天气"}'],proposal,user_text="查明天天气"))
+        self.assertEqual(proposal["tool"], "web.search")
+
     def test_approval_across_midnight(self):
         before=datetime(2026,12,31,15,59,59,tzinfo=timezone.utc)
         after=datetime(2026,12,31,16,0,tzinfo=timezone.utc)

@@ -27,7 +27,7 @@ _RELATIVE_SUBDAY = re.compile(
     r")"
 )
 _OTHER = re.compile(
-    r"(?:周末|星期[一二三四五六日天]|工作日|昨天|昨日|后天|下周|下个月|本月|这个月"
+    r"(?:周末|(?:上|下|这|本)(?:星期|礼拜|周)|(?:星期|礼拜|周)[一二三四五六日天]|工作日|昨天|昨日|后天|下周|下个月|本月|这个月"
     r"|(?<!\d)\d{1,2}\s*月\s*\d{1,2}\s*[日号]|(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)"
     r"|\b(?:weekends?|weekdays?|yesterday|next week|next month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)"
 )

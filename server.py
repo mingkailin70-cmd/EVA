@@ -1543,7 +1543,7 @@ class Handler(BaseHTTPRequestHandler):
                 send({"reasoning":"high"})
                 return port.stream(stop,lambda:next_input("high"))
             parts=chat_capabilities.route_stream(port.stream(stop,load_input),proposal,None if text_only else retry,
-                                                diagnostics,deepen=deepen if automatic and not text_only else None,excluded=excluded,clarification=clarification)
+                                                diagnostics,deepen=deepen if automatic and not text_only else None,excluded=excluded,clarification=clarification,user_text=user)
             checked=response_length.enforce(parts,cap,
                 lambda:not (proposal or diagnostics.get("failure")),length_info,stop)
             guarded=chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
