@@ -606,7 +606,23 @@ class ResearchDesk:
                 scope = job["scope"]
                 if payload["nonce"] != job["baidu_nonce"]:
                     raise PermissionError()
-                result = baidu_fallback.confirm(scope,owner,job["baidu_proposal"])
+                try:
+                    result = baidu_fallback.confirm(scope,owner,job["baidu_proposal"])
+                except public_web.BaiduSearchStopped as stopped:
+                    # 补充检索遇跳转/验证即停止，原有效Bing候选仍可由用户选择。
+                    scope.guard()
+                    found=scope.host_discovery()
+                    prior=self._discovery_result(scope,found)
+                    if not any(h["eligible"] for h in prior["hits"]):
+                        raise
+                    with self.lock:
+                        if self.jobs.get(key) is not job or time.monotonic() >= job["until"]:
+                            raise PermissionError()
+                        job.pop("baidu_nonce",None)
+                        job.pop("baidu_proposal",None)
+                        job["state"]="select"
+                    prior["fallback_stopped"]=dict(engine="百度",reason=stopped.reason,retry_allowed=False)
+                    return prior
             elif action == "select":
                 scope = job["scope"]
                 ids = payload["ids"]

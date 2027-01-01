@@ -92,5 +92,21 @@ def answer(binding, review, infer, guard):
         return dict(state="invalid",text="未获得带有效出处的答复，请核对原文。",sources=[])
     # Only the host may attach filenames, identifiers or verbatim source text.
     return dict(state="cited",text=text.strip(),sources=[
-        dict(file=rows[n-1]["file"],ref=refs[n-1],quote=passages[n-1]["quote"],number=n)
+        _cited_source(rows[n-1], refs[n-1], passages[n-1]["quote"], n)
         for n in numbers])
+
+
+def _cited_source(row, ref, quote, ordinal):
+    # 片段序号与原文件行号分别保留；引文截断时位置只覆盖实际展示的文字。
+    source = dict(file=row["file"], ref=ref, quote=quote, number=ordinal)
+    if all(k in row for k in ("file_id", "content_sha256", "locator", "number", "start", "end")):
+        source.update(file_id=row["file_id"], content_sha256=row["content_sha256"])
+        source["location"] = {k: row[k] for k in
+            ("locator", "number", "start", "page", "sheet", "cell", "row", "column",
+             "table", "cellParagraph", "slide", "valueType") if k in row}
+        source["location"]["end"] = min(row["end"], row["start"] + len(quote) - 1)
+        if row.get("ocr"):
+            # OCR 行的位置来自登记的渲染证据，并不证明原文识别无误。
+            source["location"]["ocr"] = {k: row["ocr"][k] for k in
+                ("box", "uncertainty", "render_sha256", "pageWidth", "pageHeight") if k in row["ocr"]}
+    return source

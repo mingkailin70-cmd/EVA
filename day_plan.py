@@ -64,7 +64,8 @@ def _build(db, session, now):
         slots[rounded].append(_short(row["content"],32))
         refs[rounded].append({"kind":"task","id":row["id"]})
     for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
-        if not life.readable_rule(rule):
+        # 简报、回顾和每日建议只是通知，不是用户登记的待办。
+        if not life.readable_rule(rule) or rule["kind"] != "reminder":
             continue
         for _, delivery in life.occurrences(rule, now):
             if margin_start <= delivery < end:

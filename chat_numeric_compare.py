@@ -49,7 +49,7 @@ def prepare_chat_comparison(store,drafts,owner,epoch,payload,*,current,at=None):
     if draft!={"tool":TOOL,"query":query}:
         raise PermissionError("chat_draft_changed")
     alignment=payload["alignment"]
-    if alignment not in ("explicit_position","explicit_text_key"):
+    if alignment not in ("explicit_position","explicit_text_key","explicit_key_sum"):
         raise Refused("comparison_scope")
     metric,unit=payload["metric"],payload["unit"]
     if any(type(v) is not str or not v.strip() or v!=v.strip()
@@ -62,7 +62,7 @@ def prepare_chat_comparison(store,drafts,owner,epoch,payload,*,current,at=None):
         key,gen,metadata=store.source_catalog(owner)
         if (key,gen)!=(project.key,project.generation):
             raise Refused("comparison_generation")
-        keyed=alignment=="explicit_text_key"
+        keyed=alignment in ("explicit_text_key","explicit_key_sum")
         left,lshown=_selection(payload["left"],metadata["files"],keyed)
         right,rshown=_selection(payload["right"],metadata["files"],keyed)
         if left[0]==right[0] or not keyed and left[-1]-left[-2]!=right[-1]-right[-2]:
@@ -75,7 +75,9 @@ def prepare_chat_comparison(store,drafts,owner,epoch,payload,*,current,at=None):
         return preview,dict(state="await_consent",requestId=preview.request_id,
                             tool=TOOL,query=query,left=lshown,right=rshown,
                             metric=metric,unit=unit,unitVerified=False,alignment=alignment,
-                            note="确认后仅比较已选择的登记文件原值，不猜单位、公式或行对应关系，不写文件。",writes=0)
+                            note=("确认后按完全相同的文本键汇总所选原值；缺失值、公式或不完整组不参与计算，不猜单位，不写文件。"
+                                  if alignment=="explicit_key_sum" else
+                                  "确认后仅比较已选择的登记文件原值，不猜单位、公式或行对应关系，不写文件。"),writes=0)
     except BaseException:
         project.close()
         raise
@@ -106,7 +108,7 @@ class ComparisonPreview:
     def confirm(self,owner,request_id,confirmed,send_one,*,report_output=None,report_format="docx"):
         if owner!=self.owner or request_id!=self.request_id or type(confirmed) is not bool or not callable(send_one):
             raise PermissionError("comparison_confirmation")
-        if report_output is not None and self.alignment!="explicit_text_key":
+        if report_output is not None and self.alignment not in ("explicit_text_key","explicit_key_sum"):
             raise PermissionError("report_requires_keyed_comparison")
         with self.lock:
             if self.used or self.stop.is_set():
@@ -121,7 +123,7 @@ class ComparisonPreview:
                     and p.knowledge_version()==self.version)
         try:
             if not confirmed:return {"state":"dismissed","writes":0}
-            func=(deliver_keyed_numeric_comparison if self.alignment=="explicit_text_key"
+            func=(deliver_keyed_numeric_comparison if self.alignment in ("explicit_text_key","explicit_key_sum")
                   else deliver_numeric_comparison)
             # 原工具在两边原实例及版本保持期间核对并同步发回结果。
             def deliver(result):
@@ -141,7 +143,8 @@ class ComparisonPreview:
                 except BaseException:
                     if stage is not None:stage.cancel()
                     raise
-            return func(p,p.ticket,self.left,self.right,self.metric,self.unit,scope,deliver)
+            kwargs={"alignment":self.alignment} if self.alignment!="explicit_position" else {}
+            return func(p,p.ticket,self.left,self.right,self.metric,self.unit,scope,deliver,**kwargs)
         finally:
             self.stop.set()
             with self.lock:self.active=False

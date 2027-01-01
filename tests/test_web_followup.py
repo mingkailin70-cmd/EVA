@@ -218,3 +218,31 @@ class FollowupTests(TestCase):
         self.assertEqual(ResearchDesk._query_title_terms("file format SITE:docs.python.org"),{"file","format"})
         self.assertIn("site",ResearchDesk._query_title_terms('file "site:docs.python.org"'))
         self.assertIn("site",ResearchDesk._query_title_terms("site:concept"))
+
+    def test_baidu_redirect_preserves_existing_selection_without_retry(self):
+        def fetch(url,route,guard,events):
+            from urllib.parse import urlsplit
+            guard()
+            self.calls.append(url)
+            if urlsplit(url).hostname=="www.baidu.com":
+                raise web.BaiduSearchStopped("redirect")
+            html=f'<h2><a href="{A}">Public file reference</a></h2>'
+            events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
+            return html
+        with patch.object(web,"fetch",side_effect=fetch):
+            key,_=self.start("file format")
+            p=self.call(key,"followup_prepare",query="file format site:docs.python.org")
+            second=self.call(key,"followup",nonce=p["nonce"])
+            nonce=second["fallback"]["nonce"]
+            stopped=self.call(key,"baidu",nonce=nonce)
+            self.assertEqual(stopped["fallback_stopped"],{"engine":"百度","reason":"redirect","retry_allowed":False})
+            self.assertEqual(stopped["hits"],second["hits"])
+            self.assertEqual(stopped["search_receipts"],second["search_receipts"])
+            self.assertEqual(stopped["sources"],[])
+            self.assertNotIn("fallback",stopped)
+            with self.assertRaises(PermissionError):
+                self.call(key,"baidu",nonce=nonce)
+            self.assertEqual(len(self.calls),3)
+            selection=self.call(key,"select",ids=[stopped["hits"][0]["id"]],term="file")
+            self.assertEqual(selection["urls"],[A])
+            self.assertEqual(len(self.calls),3)

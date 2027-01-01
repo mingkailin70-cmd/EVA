@@ -152,6 +152,11 @@ class NativeFilePicker(NativePicker):
                     if (not receipt or receipt[0]!=scope or receipt[1]!=root or time.monotonic()>=receipt[3]):
                         raise PermissionError("rename_undo_scope")
                     undo=receipt[2]
+                    # Reuse the original undo deadline through final confirmation.
+                    live_before=live
+                    def live(who):
+                        return time.monotonic()<receipt[3] and live_before(who)
+                    if listed is not None:live.source_check=live_before.source_check
                 if rename_mode=="copy_undo":
                     from file_rename_port import FileCopyUndo
                     receipt=self.copy_receipts.get(owner)
