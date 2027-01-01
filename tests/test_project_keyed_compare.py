@@ -46,8 +46,12 @@ class KeyedCompare(unittest.TestCase):
         self.assertEqual(by["F"]["state"],"not_comparable")
         missing=[p for p in d["pairs"] if p["state"]=="missing_or_nontext_key"]
         self.assertEqual([(p["leftRows"],p["rightRows"]) for p in missing],[([6],[]),([],[7]),([],[8])])
+        # Version and selection IDs are asserted exactly. Their random hex
+        # digits can contain a short fixture value without disclosing a cell.
+        self.assertEqual(d["generation"], self.p.generation)
+        payload = {k:v for k,v in d.items() if k not in ("generation","leftSelection","rightSelection")}
         for private in ("SECRET","OUTSIDE","9900","999998","45292","555","9999","8888"):
-            self.assertNotIn(private,str(d))
+            self.assertNotIn(private,str(payload))
         self.assertFalse(d["unitVerified"])
         self.assertEqual(d["leftSelection"],self.left)
         self.assertEqual(d["rightSelection"],self.right)

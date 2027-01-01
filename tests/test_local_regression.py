@@ -55,6 +55,14 @@ class Regression(unittest.TestCase):
                 self.assertEqual(result["status"], expected)
                 self.assertNotIn("private-marker", json.dumps(result))
 
+    def test_failure_candidates_only_contain_known_source_locations(self):
+        output = b"FAIL: test_reordered_duplicates_missing_and_exact (secret)\nERROR: test_user_data (private)"
+        name = "tests/test_project_keyed_compare.py"
+        self.assertEqual(reg.failure_locations(output, []), [])
+        locations = reg.failure_locations(output, [name])
+        self.assertEqual(len(locations), 1)
+        self.assertRegex(locations[0], r"^tests/test_project_keyed_compare\.py:\d+$")
+
     def test_incomplete_success_summaries_are_not_evidence(self):
         for output, node in [
             ("Ran 1 test in 0.01s", False),

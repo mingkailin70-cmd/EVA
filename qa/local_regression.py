@@ -100,11 +100,31 @@ def environment():
                 dependencies=versions)
 
 
+def failure_locations(data, command):
+    # Only emit names present in the static test sources. Do not copy exception
+    # messages, subtest parameters, paths from tracebacks or stdout into evidence.
+    methods = set(re.findall(rb"(?m)^(?:FAIL|ERROR): (test_[A-Za-z0-9_]+) \(", data))
+    if not methods:
+        return []
+    locations = []
+    for key in SUITES:
+        for name in test_files(key):
+            if name not in command or not name.endswith(".py"):
+                continue
+            source = (ROOT / name).read_bytes()
+            for lineno, line in enumerate(source.splitlines(), 1):
+                match = re.match(rb"\s*(?:async )?def (test_[A-Za-z0-9_]+)\(", line)
+                if match and match[1] in methods:
+                    locations.append(f"{name}:{lineno}")
+    return locations
+
+
 def execute(command, timeout, node=False):
     start = time.monotonic()
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
         ("EVA_", "PYTHON", "NODE_", "DEBUG", "PWDEBUG"))}
     code, count, skipped = None, 0, 0
+    locations = []
     try:
         child = subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -122,6 +142,8 @@ def execute(command, timeout, node=False):
             child.stdout.close()
             raise
         code = child.returncode
+        if code and not node:
+            locations = failure_locations(data, command)
         found = re.search(rb"(?m)^# tests (\d+)" if node else rb"(?m)^Ran (\d+) tests? in ", data)
         count = int(found[1]) if found else 0
         skip = re.search(rb"(?m)^# skipped (\d+)" if node else rb"skipped=(\d+)", data)
@@ -151,7 +173,7 @@ def execute(command, timeout, node=False):
         status = "missing_dependency"
     except OSError:
         status = "failed"
-    return dict(status=status, exit_code=code, tests=count, skipped=skipped,
+    return dict(status=status, exit_code=code, tests=count, skipped=skipped, failure_candidates=locations,
                 elapsed_ms=round((time.monotonic()-start)*1000))
 
 
