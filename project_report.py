@@ -101,6 +101,20 @@ def render_report_docx(text, expected):
 
 class TempOutput:
     """Only a trusted host-provided dedicated local temporary directory."""
+    @classmethod
+    def create(cls):
+        """Host-only allocation. Keep the same pinned directory through review and save."""
+        parent = approved_root(str(Path(tempfile.gettempdir()).absolute()))
+        root = Path(tempfile.mkdtemp(prefix="eva-report-output-", dir=parent))
+        try:
+            return cls(str(root))
+        except Exception:
+            try:
+                root.rmdir()
+            except OSError:
+                pass
+            raise
+
     def __init__(self,raw):
         self.root=approved_root(raw)
         temp=approved_root(str(Path(tempfile.gettempdir()).absolute()))

@@ -22,8 +22,10 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 class OriginReportTests(unittest.TestCase):
     def setUp(self):
+        system_temp = tempfile.gettempdir()
         tmp = self.enterContext(tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2]))
         self.enterContext(patch.object(tempfile, "tempdir", tmp))
+        self.system_temp = system_temp
         self.route = 1
         self.enterContext(patch.object(public_web, "network", lambda: self.route))
         self.root = Path(tmp)/"eva-report-output-origin"
@@ -55,6 +57,26 @@ class OriginReportTests(unittest.TestCase):
     def save(self, proposal, **kw):
         return self.report.save("alice", "alice", self.task, proposal["nonce"],
                                 proposal["sha256"], **kw)
+
+    def test_system_temp_host_allocation_and_docx_readback(self):
+        with patch.object(tempfile, "tempdir", self.system_temp):
+            output = TempOutput.create()
+            self.addCleanup(output.root.rmdir)
+            self.assertEqual(output.root.parent, Path(self.system_temp))
+            self.report = OriginReport(self.desk, output)
+            preview = self.preview()
+            self.assertFalse(list(output.root.iterdir()))
+            saved = self.save(preview, host_confirmed=True)
+            path = Path(saved["path"])
+            self.assertEqual(path.parent, output.root)
+            self.addCleanup(path.unlink)
+            self.assertEqual(saved["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            with zipfile.ZipFile(path) as archive:
+                self.assertIsNone(archive.testzip())
+                body = ET.fromstring(archive.read("word/document.xml"))[0]
+                lines = ["".join(n.text or "" for n in para.iter(W+"t"))
+                         for para in body.findall(W+"p")]
+                self.assertEqual(lines, preview["text"].split("\n"))
 
     def test_real_new_docx_readback_and_conflicting_quotes(self):
         review = self.desk.compare_review("alice", self.task)
