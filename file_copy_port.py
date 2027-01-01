@@ -1,5 +1,5 @@
 """单次明确授权的本地照片/文档副本。不执行、不解析、不覆盖。"""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import msvcrt
 import os
@@ -116,30 +116,64 @@ def staged(root, raw):
 
 class FileCopy:
     """宿主先选目录及两个文件名；模型不传入路径，也不能确认。"""
-    def __init__(self, owner, root, source, target, current):
+    def __init__(self, owner, root, source, target, current, *, destination=None, expected_root_ids=None, expected_source=None):
         self.owner, self.current = owner, current
         self.source_check=getattr(current,"source_check",None)
         self.root = approved_root(root)
+        self.cross_directory = destination is not None
+        if self.cross_directory:
+            # 仅宿主确认的普通原样复制可跨目录，原编辑副本/重命名不扩大授权。
+            if (type(self) is not FileCopy or type(expected_root_ids) is not tuple
+                    or len(expected_root_ids)!=2 or any(type(x) is not str or
+                    not re.fullmatch(r"[a-f0-9]{64}",x) for x in expected_root_ids)):
+                raise PermissionError("copy_directory_scope")
+            if (type(expected_source) is not tuple or len(expected_source)!=2 or any(type(x) is not str or
+                    not re.fullmatch(r"[a-f0-9]{64}",x) for x in expected_source)):
+                raise PermissionError("copy_source_scope")
+            previous_check=self.source_check
+            def verify_source(handle):
+                if identity(handle)!=expected_source[0]:raise PermissionError("source_changed")
+                if previous_check is not None:previous_check(handle)
+            self.source_check=verify_source
+            self.destination=approved_root(destination)
+            if self.destination==self.root:raise PermissionError("copy_directory_scope")
+        else:
+            if expected_root_ids is not None or expected_source is not None:raise PermissionError("copy_directory_scope")
+            self.destination=self.root
         self.source, self.target = filename(source), filename(target)
-        if self.source.casefold() == self.target.casefold() or Path(source).suffix.lower() != Path(target).suffix.lower():
+        if ((not self.cross_directory and self.source.casefold() == self.target.casefold())
+                or Path(source).suffix.lower() != Path(target).suffix.lower()):
             raise ValueError("copy_name_or_type")
         self.lock = threading.Lock()
         self.token = secrets.token_urlsafe(24)
         self.until = time.monotonic() + 60
         self.guard()
-        h = open_checked(self.root, True)
-        try:
-            self.root_id = identity(h)
+        with self._directories() as (h,d):
+            self.root_id,self.destination_id=identity(h),identity(d)
+            if self.cross_directory and (self.root_id==self.destination_id or
+                    (self.root_id,self.destination_id)!=expected_root_ids):
+                raise PermissionError("copy_directory_scope_changed")
+            self.guard()
             self.source_id, raw = self.read_source()
             self.guard()
             self.sha = hashlib.sha256(raw).hexdigest()
+            if self.cross_directory and (self.source_id,self.sha)!=expected_source:
+                raise PermissionError("source_changed")
             self.size = len(raw)
-            if os.path.lexists(self.root / self.target):
-                alternative = _copy_alternative(self.root, self.source, self.target)
+            if os.path.lexists(self.destination / self.target):
+                alternative = _copy_alternative(self.destination, self.source, self.target)
                 self.guard()
                 raise CopyNameConflict(self.target, alternative)
-        finally:
-            Close(h)
+
+    @contextmanager
+    def _directories(self):
+        # 保留原目录与目的目录NTFS句柄，避免发布期间目录被替换。
+        with ExitStack() as stack:
+            h=open_checked(self.root,True);stack.callback(Close,h)
+            if self.cross_directory:
+                d=open_checked(self.destination,True);stack.callback(Close,d)
+            else:d=h
+            yield h,d
 
     def read_source(self):
         # 仅本地列表选择附带校验回调；直接选择保持原有行为。
@@ -155,7 +189,11 @@ class FileCopy:
             if owner != self.owner or not self.token:
                 raise PermissionError()
             self.guard()
-            return dict(source=self.source, target=self.target, sha256=self.sha, bytes=self.size, token=self.token)
+            result=dict(source=self.source,target=self.target,sha256=self.sha,bytes=self.size,token=self.token)
+            if self.cross_directory:
+                result.update(method="copy_between_directories",source_directory=str(self.root),
+                              destination_directory=str(self.destination))
+            return result
 
     def cancel(self, owner):
         with self.lock:
@@ -176,9 +214,8 @@ class FileCopy:
                 raise PermissionError()
             self.token = None
         self.guard()
-        h = open_checked(self.root, True)
-        try:
-            if identity(h) != self.root_id:
+        with self._directories() as (h,d):
+            if (identity(h),identity(d))!=(self.root_id,self.destination_id):
                 raise PermissionError("root_changed")
             with pinned_bytes(self.root,self.source,source_check=self.source_check) as (instance,raw):
                 if instance != self.source_id or hashlib.sha256(raw).hexdigest() != self.sha:
@@ -187,16 +224,31 @@ class FileCopy:
                 if type(result_body) is not bytes or len(result_body)>LIMIT:
                     raise ValueError("copy_output_bound")
                 result_sha=hashlib.sha256(result_body).hexdigest()
-                with staged(self.root, result_body) as publish:
-                    self.guard()
-                    expected = publish(self.root / self.target)
-                # 同内容的替换文件也不能作为本次发布的回执。
-                actual, result = read_pinned(self.root, self.target)
-                if actual != expected or hashlib.sha256(result).hexdigest() != result_sha:
-                    raise OSError("copy_result_unknown")
+                attempted=False
+                try:
+                    with staged(self.destination, result_body) as publish:
+                        self.guard()
+                        if self.cross_directory:
+                            from native_file_rename import _same_path
+                            if not _same_path(h,self.root) or not _same_path(d,self.destination):
+                                raise PermissionError("copy_directory_scope_changed")
+                            if os.path.lexists(self.destination/self.target):
+                                raise FileExistsError("copy_target_exists")
+                        attempted=True
+                        expected = publish(self.destination / self.target)
+                    actual,result=read_pinned(self.destination,self.target)
+                    if actual!=expected or hashlib.sha256(result).hexdigest()!=result_sha:
+                        raise OSError("copy_result_unknown")
+                    if self.cross_directory:
+                        if not _same_path(h,self.root) or not _same_path(d,self.destination):
+                            raise PermissionError()
+                        self.guard()
+                except Exception:
+                    # 跨目录发布开始后异常可能已写入；必须保留不确定状态。
+                    if self.cross_directory and attempted:
+                        raise OSError("copy_result_unknown") from None
+                    raise
                 receipt=dict(state="copied", filename=self.target, sha256=result_sha, bytes=len(result), source_sha256=self.sha)
                 if self.copy_undo_allowed() and os.environ.get("EVA_FILE_COPY_UNDO")=="1" and os.environ.get("EVA_FILE_RENAME")=="1":
-                    receipt["local_copy_receipt"]=dict(source=self.source,target=self.target,root_id=self.root_id,file_id=actual,sha256=result_sha,size=len(result))
+                    receipt["local_copy_receipt"]=dict(source=self.source,target=self.target,root_id=self.destination_id,file_id=actual,sha256=result_sha,size=len(result))
                 return receipt
-        finally:
-            Close(h)

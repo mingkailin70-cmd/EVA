@@ -70,6 +70,24 @@ class LiveDOMObservation:
                 or (f.get("id"), f.get("loaderId"), f.get("url")) != self.binding[1:4]):
             raise PermissionError("live_page_identity_changed")
 
+    def _read_dom(self, script):
+        self._check_frame()
+        # Fixed isolated-world read; verify the same frame/loader/URL before and after.
+        world = self._send("Page.createIsolatedWorld", {
+            "frameId": self.binding[1], "worldName": "eva-authorized-live-dom"
+        })
+        self._check_frame()
+        expected = json.dumps(self.binding[3])
+        answer = self._send("Runtime.evaluate", {
+            "contextId": world["executionContextId"],
+            "expression": "location.href === " + expected + " ? (" + script + ")() : null",
+            "returnByValue": True, "timeout": 1500
+        })
+        self._check_frame()
+        if answer.get("exceptionDetails"):
+            return None
+        return answer["result"].get("value")
+
     def observe(self):
         with self.lock:
             if self.used:
@@ -80,25 +98,7 @@ class LiveDOMObservation:
                       trust="rendered_unverified", sources=[], lines=[],
                       url=self.binding[3], body_sha256=self.binding[4])
         try:
-            self._check_frame()
-            # Execute only our fixed read operation in a separate JS world, not webpage JS.
-            world = self._send("Page.createIsolatedWorld", {
-                "frameId": self.binding[1], "worldName": "eva-authorized-live-dom"
-            })
-            # A stable frame ID alone does not bind the newly created world to
-            # the original document. Recheck before reading and gate the read
-            # inside the same JS task against intervening route changes.
-            self._check_frame()
-            expected = json.dumps(self.binding[3])
-            answer = self._send("Runtime.evaluate", {
-                "contextId": world["executionContextId"],
-                "expression": "location.href === " + expected + " ? (" + _LIVE_DOM + ")() : null",
-                "returnByValue": True, "timeout": 1500
-            })
-            self._check_frame()
-            if answer.get("exceptionDetails"):
-                return result
-            lines = answer["result"].get("value")
+            lines = self._read_dom(_LIVE_DOM)
             if type(lines) is not list or len(lines)>32 or any(type(x) is not str or len(x)>512 for x in lines):
                 return result
             normalize = lambda x: "".join(x.casefold().split())

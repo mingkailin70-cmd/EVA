@@ -120,6 +120,12 @@ class TempOutput:
         import base64
         return dict(result,report_sha256=expected,docxBase64=base64.b64encode(raw).decode("ascii"))
 
+    def save_comparison_xlsx(self,sheets,expected,project_root,text):
+        from keyed_report_xlsx import render,MAX_BYTES
+        raw=render(sheets,expected)
+        result=self._save(raw,text,project_root,"xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",MAX_BYTES)
+        return dict(result,report_sha256=expected)
+
     def _save(self,raw,text,project_root,extension,mime,limit):
         source=Path(project_root)
         if self.root==source or self.root in source.parents or source in self.root.parents:raise Refused("output_overlaps_source")

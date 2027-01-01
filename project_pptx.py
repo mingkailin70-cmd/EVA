@@ -31,7 +31,7 @@ def grant_ok(g):
             and 1<=g["slide"]<=MAX_SLIDES and isinstance(g["sha256"],str)
             and re.fullmatch(r"[a-f0-9]{64}",g["sha256"]) is not None)
 
-def plain_table(frame,table,pres):
+def plain_table(frame,table,pres,*,selection=None):
     # 只承认显式非隐藏、页内正向矩形直系图形框；坐标为XML行列，非渲染结果。
     def tags(node,ns,names):return all(x.tag in {ns+n for n in names} for x in node)
     identity=frame.find(P+"nvGraphicFramePr/"+P+"cNvPr")
@@ -74,11 +74,25 @@ def plain_table(frame,table,pres):
             text=values[0].text or ""
             if any(ord(c)<32 and c not in "\t\n\r" for c in text):return []
             if text.strip():result.append((i,j,text))
-    return result if not nonuniform or height==h else []
+    if nonuniform and height!=h:return []
+    if selection is not None:
+        # 仅使用经同一张普通表结构验证的明确XML行列，拒绝越界。
+        key_col,val_col,first,last=selection
+        if last>len(rows) or max(key_col,val_col)>len(widths):return []
+        result=[(r,c,t) for r,c,t in result if first<=r<=last and c in (key_col,val_col)]
+    return result
 
 
-def read(raw,g):
+def read(raw,g,*,table_selection=None):
     if not grant_ok(g):fail("pptx_explicit_scope")
+    if table_selection is not None:
+        if (not g.get("tables") or type(table_selection) is not tuple
+                or len(table_selection)!=5 or any(type(v) is not int for v in table_selection)):
+            fail("pptx_table_scope")
+        table_no,key_col,val_col,first,last=table_selection
+        if (not 1<=table_no<=128 or not 1<=key_col<=32 or not 1<=val_col<=32
+                or key_col==val_col or not 1<=first<=last<=128 or last-first>=32):
+            fail("pptx_table_scope")
     if g.get("tables") and os.environ.get("EVA_PPTX_TABLE_KB")!="1":fail("pptx_table_mode_disabled")
     if not 0<len(raw)<=PPTX_LIMIT or hashlib.sha256(raw).hexdigest()!=g["sha256"]:
         fail("pptx_changed_reapprove")
@@ -155,7 +169,7 @@ def read(raw,g):
     tree=root.find(P+"cSld/"+P+"spTree")
     if tree is None:fail()
     segments=[];count=0;number=0
-    for shape in tree.findall(P+"sp"):
+    for shape in tree.findall(P+"sp") if table_selection is None else ():
         identity=shape.find(P+"nvSpPr/"+P+"cNvPr")
         if identity is None or identity.get("hidden","0") not in ("0","false"):continue
         body=shape.find(P+"txBody")
@@ -178,12 +192,14 @@ def read(raw,g):
             data=frame.find(A+"graphic/"+A+"graphicData")
             if data is None or data.get("uri")!="http://schemas.openxmlformats.org/drawingml/2006/table":continue
             table_no+=1
+            if table_selection is not None and table_no!=table_selection[0]:continue
             tables=data.findall(A+"tbl")
             if len(tables)!=1 or len(data)!=1:continue
-            for row,col,text in plain_table(frame,tables[0],pres):
+            for row,col,text in plain_table(frame,tables[0],pres,
+                    selection=table_selection[1:] if table_selection is not None else None):
                 number+=1;count+=len(text)
                 if number>MAX_PARAGRAPHS:fail("pptx_paragraph_bound")
                 if count>MAX_DOC_CHARS:fail("pptx_text_bound")
                 segments.append((f"pptx_slide_{g['slide']}_table_{table_no}_{row}_{col}_paragraph",number,text))
-    if not segments:fail("pptx_no_selected_text")
+    if not segments:fail("pptx_table_scope" if table_selection is not None else "pptx_no_selected_text")
     return segments

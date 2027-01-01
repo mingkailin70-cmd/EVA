@@ -5,7 +5,7 @@ import time
 import public_web as web
 import origin_reader
 from ports.web.unknown_reader import UnknownRead
-from ports.web import data_compare,table_records,embedded_records,visible_links,section_records
+from ports.web import data_compare,table_records,embedded_records,visible_links,section_records,unknown_text_compare
 
 
 class NativeUnknownPicker:
@@ -68,7 +68,7 @@ class NativeUnknownPicker:
                 return dict(id=key,state="await_native")
         action=data.get("action")
         allowed={"action","id","selection","conditions"} if action=="compare_data" else {"action","id"}
-        if set(data)!=allowed or action not in ("status","cancel","offer_data_second","compare_data") or type(data["id"]) is not str:
+        if set(data)!=allowed or action not in ("status","cancel","offer_data_second","compare_data","offer_text_second","compare_text") or type(data["id"]) is not str:
             raise ValueError()
         key=data["id"]
         with self.lock:
@@ -78,6 +78,20 @@ class NativeUnknownPicker:
                 self._discard(key,j)
                 return dict(id=key,state="cancelled")
             now=self._check_route(key,j)
+            if action in ("offer_text_second","compare_text"):
+                if not unknown_text_compare.enabled() or j["state"]!="observed" or j.get("text_evidence") is None:
+                    raise PermissionError()
+                if action=="offer_text_second":
+                    if "first_text_evidence" in j or "first_result" in j:raise PermissionError()
+                    j["first_text_evidence"]=j.pop("text_evidence")
+                    j.pop("result")
+                    j.pop("navigation_parent",None)
+                    j.update(state="await_native",reader=None,navigation_url=None)
+                    return dict(id=key,state="await_native")
+                if "first_text_evidence" not in j:raise PermissionError()
+                result=unknown_text_compare.compare(j["first_text_evidence"],j["text_evidence"],(owner,owner,key))
+                self._check_route(key,j)
+                return result
             if action in ("offer_data_second","compare_data"):
                 if not data_compare.enabled() or j["state"]!="observed" or not data_compare.is_data(j["result"]):
                     raise PermissionError()
@@ -94,6 +108,11 @@ class NativeUnknownPicker:
             result=dict(id=key,state=j["state"])
             if j["state"]=="observed":
                 result["result"]=j["result"]
+                if unknown_text_compare.enabled():
+                    if "first_text_evidence" in j:
+                        result["text_comparison_ready"]=j.get("text_evidence") is not None
+                    elif j.get("text_evidence") is not None:
+                        result["text_comparison_available"]=True
                 if data_compare.enabled() and data_compare.is_data(j["result"]):
                     if "first_result" in j:result["first_result"]=j["first_result"]
                     else:result["comparison_available"]=True
@@ -126,6 +145,12 @@ class NativeUnknownPicker:
         with self.lock:
             j=self.jobs.get(key)
             if not j or not self._live(j) or j["state"]!="await_native" or j["reader"]:
+                raise PermissionError()
+            first_text=j.get("first_text_evidence")
+            if first_text is not None and (not unknown_text_compare.enabled()
+                    or type(term) is not str or term.strip()!=first_text.term or url==first_text.url
+                    or visual or json_records or origin_reader.explicit_data_url(url)
+                    or term.strip().startswith(("ptr:","embed:","table:","section:","ym:"))):
                 raise PermissionError()
             if "first_result" in j and (not data_compare.enabled() or
                     not (json_records or origin_reader.explicit_data_url(url) or table_records.enabled() and table_records.selector(term))):
@@ -165,7 +190,7 @@ class NativeUnknownPicker:
                 if "navigation_parent" in j:
                     if not visible_links.enabled():raise PermissionError()
                     result["navigation_parent"]=dict(j["navigation_parent"])
-                j.update(state="observed",result=result)
+                j.update(state="observed",result=result,text_evidence=getattr(reader,"text_evidence",None))
                 return result
         except Exception:
             with self.lock:

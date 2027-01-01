@@ -8,7 +8,7 @@ import origin_reader
 import public_web as web
 from source_receipt import digest, valid
 from ports.web.web_session import TextBlocks, navigation_candidates
-from ports.web import table_records,embedded_records,section_records
+from ports.web import table_records,embedded_records,section_records,unknown_text_compare
 
 
 @dataclass(eq=False,frozen=True)
@@ -95,6 +95,7 @@ class UnknownRead:
         self.lock=Lock()
         self.used=False
         self.cancelled=False
+        self.text_evidence=None
 
     def cancel(self,owner):
         with self.lock:
@@ -239,5 +240,10 @@ class UnknownRead:
                 import background_view
                 result["visual"]=background_view.observe(html,[proposal.term],self.guard)
             result["visual"].update(url=proposal.url,body_sha256=r["digest"])
+        self.guard()
+        # 仅保留真实已批准、原响应字节和出处位置均一致的静态正文观察。
+        if bound and not proposal.visual:
+            self.text_evidence=unknown_text_compare.capture(
+                (self.owner,self.session,self.task),proposal,html,r,hits,parser.lines)
         self.guard()
         return result

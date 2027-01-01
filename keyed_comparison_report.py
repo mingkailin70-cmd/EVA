@@ -12,7 +12,7 @@ from file_copy_port import pinned_bytes
 def _digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
-def _draft(project, result, output):
+def _draft(project, result, output, format_name="docx"):
     pin=project.files.pin
     _,_,catalog=project.store.source_catalog(project.owner)
     sources=[]
@@ -25,9 +25,14 @@ def _draft(project, result, output):
         name=matches[0];source=pin.sources[name]
         if source["sha256"]!=sel[1]:raise PermissionError("comparison_source_changed")
         sources.append((name,source["instance"],source["sha256"]))
+        selector=sel[2]
+        # PPTX引用是授权页、XML表格及行列，不推断显示坐标或测量单位。
+        location=(f"PowerPoint slide: {selector[0]} | XML table: {selector[1]}"
+                  if type(selector) is tuple else "Word table: "+str(selector)
+                  if type(selector) is int else "Sheet: "+json.dumps(selector,ensure_ascii=False))
         lines.extend([side+": "+json.dumps(name,ensure_ascii=False)+" | File ID: "+sel[0],
                       "SHA256: "+sel[1],
-                      ("Word table: "+str(sel[2]) if type(sel[2]) is int else "Sheet: "+json.dumps(sel[2],ensure_ascii=False))+" | key column "+str(sel[3])+
+                      location+" | key column "+str(sel[3])+
                       " | value column "+str(sel[4])+" | rows "+str(sel[5])+"-"+str(sel[6])])
     lines.append("Results:")
     for pair in result["pairs"]:
@@ -40,16 +45,24 @@ def _draft(project, result, output):
     text="\n".join(lines);raw=text.encode("utf8")
     if not 1<=len(raw)<=MAX_REPORT_BYTES:raise ValueError("report_bytes_limit")
     digest=_digest(raw)
+    extra={}
+    if format_name=="xlsx":
+        from keyed_report_xlsx import sheets, digest as book_digest, render
+        book=sheets(result,[name for name,_,_ in sources])
+        digest=book_digest(book)
+        # Preview verifies that the exact approved structured workbook renders and reads back.
+        render(book,digest)
+        extra=dict(format="xlsx",sheets=book)
     # Bind the approved draft to exact selections, versions and output directory.
     binding=(project.owner,project.key,project.generation,result["leftSelection"],
              result["rightSelection"],result["metric"],result["unit"],digest,
              str(output.root),output.instance,project.knowledge_version())
-    return {"text":text,"sha256":digest,"binding":binding},sources
+    return {"text":text,"sha256":digest,"binding":binding,**extra},sources
 
-def preview(project,ticket,left,right,metric,unit,current,output):
-    if type(output) is not TempOutput:raise PermissionError("report_output_scope")
+def preview(project,ticket,left,right,metric,unit,current,output,*,format_name="docx"):
+    if type(output) is not TempOutput or format_name not in ("docx","xlsx"):raise PermissionError("report_output_scope")
     def make(result):
-        draft,_=_draft(project,result,output)
+        draft,_=_draft(project,result,output,format_name)
         # Tickets use object identity. Closing/reopening the project invalidates
         # every outstanding preview, even if the inputs are byte-identical.
         with project.lock:
@@ -67,12 +80,12 @@ def preview(project,ticket,left,right,metric,unit,current,output):
         return draft
     return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,make)
 
-def save(project,ticket,left,right,metric,unit,current,output,approved_binding,approved):
+def save(project,ticket,left,right,metric,unit,current,output,approved_binding,approved,*,format_name="docx"):
     """Recompute after approval and retain both NTFS source handles through publication."""
-    if type(output) is not TempOutput or not callable(approved):raise PermissionError("report_output_scope")
+    if type(output) is not TempOutput or not callable(approved) or format_name not in ("docx","xlsx"):raise PermissionError("report_output_scope")
     scope=(project.owner,project.key,project.generation,left,right,metric,unit,"explicit_text_key")
     def publish(result):
-        draft,sources=_draft(project,result,output)
+        draft,sources=_draft(project,result,output,format_name)
         binding=draft["binding"]
         if (type(approved_binding) is not tuple or len(approved_binding) != len(binding)+1
                 or approved_binding[:-2] != binding[:-1]
@@ -113,5 +126,7 @@ def save(project,ticket,left,right,metric,unit,current,output,approved_binding,a
                 if project.knowledge_version() != binding[-1]:
                     raise PermissionError("report_source_registry_changed")
                 if time.monotonic() >= grant[1]:raise PermissionError("report_preview_expired")
+                if format_name=="xlsx":
+                    return output.save_comparison_xlsx(draft["sheets"],draft["sha256"],pin.root,draft["text"])
                 return output.save_docx(draft["text"],draft["sha256"],pin.root)
     return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,publish)

@@ -30,7 +30,7 @@ def _position_selection(value):
         raise Refused("comparison_scope")
     return value
 
-def _pinned_sources(project,ticket,left,right,*,word_tables=False):
+def _pinned_sources(project,ticket,left,right,*,literal_tables=False):
     """Must run under the existing project and store locks."""
     key,gen,catalog=project.store.source_catalog(project.owner)
     if (key,gen)!=(project.key,project.generation):
@@ -52,7 +52,7 @@ def _pinned_sources(project,ticket,left,right,*,word_tables=False):
             rows,kind=source["csv"],"csv"
         elif "xlsx" in source and source["xlsx"]["sheet"]==sel[2]:
             rows,kind=source["xlsx"]["cells"],"xlsx"
-        elif word_tables and type(sel[2]) is int and name.lower().endswith(".docx"):
+        elif literal_tables and type(sel[2]) is int and name.lower().endswith(".docx"):
             from file_copy_port import read_pinned
             from project_documents import docx_segments, ParseRefused, sha
             instance,raw=read_pinned(project.files.pin.root,name)
@@ -69,6 +69,29 @@ def _pinned_sources(project,ticket,left,right,*,word_tables=False):
                 if not match or int(match[1])!=sel[2]:raise Refused("word_table_scope")
                 rows.append(dict(row=int(match[2]),column=int(match[3]),quote=quote))
             kind="docx"
+        elif literal_tables and type(sel[2]) is tuple and name.lower().endswith(".pptx"):
+            from file_copy_port import read_pinned
+            from project_documents import ParseRefused, sha
+            from project_pptx import read as read_pptx
+            slide,table=sel[2]
+            pin=project.files.pin
+            grant=pin.pptx_grant
+            if grant != dict(name=name,slide=slide,sha256=sel[1],tables=True):
+                raise Refused("comparison_sheet_changed")
+            instance,raw=read_pinned(pin.root,name)
+            if (instance,sha(raw))!=(source["instance"],source["sha256"]):
+                raise Refused("comparison_source_changed")
+            try:
+                segments=read_pptx(raw,grant,table_selection=(table,*sel[3:]))
+            except ParseRefused as exc:
+                raise Refused(str(exc)) from None
+            rows=[]
+            for loc,_,quote in segments:
+                match=re.fullmatch(r"pptx_slide_(\d+)_table_(\d+)_(\d+)_(\d+)_paragraph",loc)
+                if not match or (int(match[1]),int(match[2]))!=(slide,table):
+                    raise Refused("pptx_table_scope")
+                rows.append(dict(row=int(match[3]),column=int(match[4]),quote=quote))
+            kind="pptx"
         else:
             raise Refused("comparison_sheet_changed")
         sources.append((rows,kind))
@@ -121,16 +144,20 @@ def deliver_keyed_numeric_comparison(project, ticket, left, right, metric, unit,
     """Compare explicitly selected text keys and literal numeric cells across two files.
 
     Selection: (file_id, sha256, sheet_or_table, key_col, value_col, first_row, last_row).
-    CSV uses None, XLSX uses the registered sheet name, DOCX uses a 1-based table integer.
-    CSV literals and XLSX text keys compare exactly; numeric/formula XLSX keys are
+    CSV uses None, XLSX a sheet name, DOCX a 1-based table integer, PPTX
+    an explicit (registered slide, XML table) tuple. Literal keys compare
+    exactly; numeric/formula XLSX keys are
     not interpreted or converted from a displayed format.
     """
     def selection(value):
         if type(value) is not tuple or len(value)!=7:
             raise Refused("comparison_scope")
         fid,sha,sheet,k,v,first,last=value
-        _position_selection((fid,sha,None if type(sheet) is int else sheet,v,first,last))
+        _position_selection((fid,sha,None if type(sheet) in (int,tuple) else sheet,v,first,last))
         if type(sheet) is int and not 1<=sheet<=128:raise Refused("comparison_scope")
+        if type(sheet) is tuple and (len(sheet)!=2 or any(type(n) is not int for n in sheet)
+                                    or not 1<=sheet[0]<=32 or not 1<=sheet[1]<=128):
+            raise Refused("comparison_scope")
         if type(k) is not int or not 1<=k<=32 or k==v:
             raise Refused("comparison_scope")
         return value
@@ -149,7 +176,7 @@ def deliver_keyed_numeric_comparison(project, ticket, left, right, metric, unit,
 
     with project.lock,project.store.lock:
         guard()
-        gen,sources=_pinned_sources(project,ticket,left,right,word_tables=True)
+        gen,sources=_pinned_sources(project,ticket,left,right,literal_tables=True)
         indices=[]; missing=[]
         for side,((rows,kind),sel) in enumerate(zip(sources,(left,right))):
             _,_,_,k,v,first,last=sel
