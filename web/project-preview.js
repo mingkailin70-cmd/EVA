@@ -500,6 +500,7 @@ $('project-confirm').onclick=async()=>{
      put(box,'p',ob.data.text);
      if(ob.data.sources?.length){
       const ul=put(box,'ul','');for(const t of ob.data.sources)taskSource(ul,t);
+      if(ob.data.periodicCount)put(box,'p','同一时刻另有 '+ob.data.periodicCount+' 条周期提醒。')
       if(ob.data.sourceCount>ob.data.sources.length)put(box,'p','同组仅展示前 '+ob.data.sources.length+' 项。')
      }
     }

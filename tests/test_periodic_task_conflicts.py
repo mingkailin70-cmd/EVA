@@ -42,6 +42,21 @@ class PeriodicConflict(TestCase):
         self.assertEqual(datetime.fromisoformat(self.read_due()).astimezone(life.BJ).strftime("%H:%M"),"10:45")
         self.assertEqual(self.loop.decide("owner",fresh["proposal"],"status")[0]["state"],"already_verified")
 
+    def test_agent_snapshot_normalizes_offsets_and_uses_periodic_slots(self):
+        from agent_loop import ToolRegistry
+        tools = ToolRegistry(self.loop,self.connect,lambda:self.now)
+        model, display = tools._agenda_views("今天")["tasks.conflicts"]
+        self.assertEqual(display["sourceCount"],2)
+        self.assertEqual({r["id"] for r in display["sources"]},{1,2})
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM entries WHERE id!=2")
+        self.add_rule("private-recurring", "10:00")
+        model, display = tools._agenda_views("今天")["tasks.conflicts"]
+        self.assertTrue(model["hasSuggestion"])
+        self.assertEqual(display["periodicCount"],1)
+        self.assertEqual(display["sourceCount"],1)
+        self.assertNotIn("private-recurring",str((model,display)))
+
     def test_mixed_single_task_and_periodic_conflict(self):
         with closing(self.connect()) as db, db:
             db.execute("UPDATE entries SET done=1 WHERE id=1")

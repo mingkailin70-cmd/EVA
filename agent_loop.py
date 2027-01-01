@@ -19,7 +19,7 @@ import life
 import experience
 import project_documents as documents
 from eva_queue import Busy
-from task_loop import BJ, UTC, TaskLoop, inspect, inspect_rows, pending_rows
+from task_loop import BJ, UTC, TaskLoop, inspect, inspect_rows, pending_rows, _minute, _periodic_slots
 
 SCOPES = ("今天", "明天", "未来7天")
 MODES = ("inspect", "propose")
@@ -140,17 +140,22 @@ class ToolRegistry:
             "text": view["text"], "hasSuggestion": item is not None, "coverageComplete": coverage}
 
     def _agenda_views(self, scope):
-        # 两份只读结果来自一条有界 SQL。同一时点，不在模型等待期间持有连接。
+        # Use one read transaction and clock for both tools, then release it before planning.
         with closing(self._connect()) as db:
-            rows = pending_rows(db, scope, self._now(), 501)
-        view, move = inspect_rows(rows, scope)
+            db.execute("BEGIN")
+            now = self._now()
+            rows = pending_rows(db, scope, now, 501)
+            periodic = _periodic_slots(db, scope, now)
+        view, move = inspect_rows(rows, scope, periodic)
         model, display = self._conflict_view(view, move)
         # Only the separately authorized project-review display gets the actual earliest group.
         # Use the same bounded SQL rows and same minute comparison as inspect_rows.
-        marker=next((row["due"][:16] for row in rows if row["id"]==view.get("taskId")),None)
+        marker=next((_minute(row["due"]) for row in rows if row["id"]==view.get("taskId")),None)
         if marker is not None:
-            group=[row for row in rows if row["due"][:16]==marker]
+            group=[row for row in rows if _minute(row["due"])==marker]
             display["sourceCount"]=len(group)
+            if marker in periodic:
+                display["periodicCount"]=len(periodic[marker])
             display["sources"]=[{"id":row["id"],"title":row["content"],"due":row["due"]} for row in group[:3]]
         return {"tasks.list": self._list_view(rows),"tasks.conflicts": (model,display)}
 
