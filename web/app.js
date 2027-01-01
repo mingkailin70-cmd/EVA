@@ -749,6 +749,10 @@ function showToolCard(p,owner,turn){
           const a=lifeNode(row,'a',count+'. '+(hit.title||url.hostname))
           a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
           lifeNode(row,'small',' · '+url.hostname)
+          const cue=hit.title_overlap?.find(o=>o.query===approvedQuery&&o.title===hit.title)
+          if(cue?.query_terms>0&&Number.isInteger(cue.matched_terms)){
+            lifeNode(row,'small',' · 标题匹配 '+cue.matched_terms+'/'+cue.query_terms+' 个检索词片段，正文未核实')
+          }
           sources?.add(row,hit.url)
         }
         msg.textContent=count?'Bing 返回 '+count+' 条可展示链接，尚未核验原页。':'未找到可展示结果，未切换搜索引擎。'

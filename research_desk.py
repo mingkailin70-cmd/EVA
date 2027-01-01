@@ -1,6 +1,8 @@
 """两段式公开检索。搜索确认与原页确认分别消费，模型不接收票据和 URL。"""
 from copy import deepcopy
 import json
+import re
+import unicodedata
 import office_preview
 import public_web
 import secrets
@@ -378,15 +380,42 @@ class ResearchDesk:
         job["scope"].cancel()
 
     @staticmethod
+    def _title_terms(value):
+        # 标题词面线索而非语义/事实证据：中文连续文本拆双字，数字及拉丁词按完整词匹配。
+        terms = set()
+        for part in re.findall(r"[\u3400-\u9fff]+|[^\W_\u3400-\u9fff]+", unicodedata.normalize("NFKC", value).casefold()):
+            if re.fullmatch(r"[\u3400-\u9fff]+", part) and len(part) > 1:
+                terms.update(part[i:i+2] for i in range(len(part)-1))
+            else:
+                terms.add(part)
+        return terms
+
+    @staticmethod
     def _discovery_result(scope, found):
         hits=[]
         for h in found["hits"]:
             item={k:h[k] for k in ("id","url","title","eligible","publisher","query","search_sha256","truncated","read_state","read_reason","duplicate_publisher_of")}
-            item["seen_queries"]=[q for q,rows in found["parsed_candidates_by_query"].items()
-                                  if any(row["url"]==h["url"] for row in rows)]
+            observations=[]
+            for q, rows in found["parsed_candidates_by_query"].items():
+                row=next((row for row in rows if row["url"]==h["url"]),None)
+                if row is None:
+                    continue
+                query_terms=ResearchDesk._title_terms(q)
+                matches=query_terms & ResearchDesk._title_terms(row["title"])
+                observations.append(dict(query=q,title=row["title"],matched_terms=len(matches),
+                                         query_terms=len(query_terms)))
+            item["seen_queries"]=[o["query"] for o in observations]
+            item["title_overlap"]=observations
             hits.append(item)
+        # 保留搜索引擎原序/首次命中回执；另给最新查询的合规候选排序，不代选、不读取。
+        latest=scope.queries[-1]
+        scored=[(o["matched_terms"], i, h["id"]) for i,h in enumerate(hits) if h["eligible"]
+                for o in h["title_overlap"] if o["query"]==latest and o["matched_terms"]]
         return dict(hits=hits,sources=[],rounds=len(scope.queries),
-                    queries=list(scope.queries),search_receipts=found["search_receipts"])
+                    queries=list(scope.queries),search_receipts=found["search_receipts"],
+                    title_match_hint=dict(query=latest,kind="lexical_title_only",
+                                          candidate_ids=[x[2] for x in sorted(scored,key=lambda x:(-x[0],x[1]))],
+                                          verified_relevance=False))
 
     def ask_titles(self, owner, key, question, infer):
         """单次读取已经展示的搜索标题。不得载入会话、记忆、票据、网址或原页。"""

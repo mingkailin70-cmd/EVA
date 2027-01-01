@@ -83,3 +83,24 @@ class NumericReportStageTest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             stage.confirm("alice",d["binding"][-1],confirmed=True)
         self.assertFalse(list(out.root.iterdir()))
+
+    def test_host_receipt_rechecks_actual_artifact(self):
+        stage,out=self.start()
+        stage.build(); d=stage.host_review()
+        stage.confirm("alice",d["binding"][-1],confirmed=True)
+        receipt=stage.host_receipt()
+        path=Path(receipt["path"]); raw=path.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),receipt["sha256"])
+        # 内容改变，即使仍在同一个目录/文件实例，也不能继续提供有效回执。
+        path.write_bytes(raw+b"altered")
+        with self.assertRaises(PermissionError): stage.host_receipt()
+        path.write_bytes(raw)
+        self.assertEqual(stage.host_receipt()["sha256"],receipt["sha256"])
+        # 同字节替换为另一NTFS实例仍拒绝；旧回执不得重复写入。
+        renamed=path.with_suffix(".bak")
+        path.rename(renamed)
+        path.write_bytes(raw)
+        with self.assertRaises(PermissionError): stage.host_receipt()
+        with self.assertRaises(PermissionError): stage.confirm("alice",d["binding"][-1],confirmed=True)
+        self.assertEqual(len(list(out.root.iterdir())),2)
+        print("verified original",len(raw),receipt["sha256"])

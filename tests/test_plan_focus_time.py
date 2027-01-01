@@ -107,3 +107,34 @@ class PlanFocusTime(TestCase):
         self.assertEqual(links(), [2])
         self.f.write("UPDATE goals SET total=1 WHERE id=1")
         self.assertEqual(links(), [1, 2])
+
+    def test_tomorrow_recurring_delivery_precedes_one_off_and_survives_completion(self):
+        # 22点后的实际周期提醒顺延次日7点；日计划需与简报使用同一送达顺序。
+        now=self.now.replace(hour=18)
+        with closing(self.connect()) as db,db:
+            db.execute("UPDATE entries SET done=1 WHERE id IN (?,?,?)",
+                       (self.first,self.second,self.late))
+            db.execute("UPDATE entries SET due=? WHERE id=?",
+                       ((now+timedelta(days=1)).replace(hour=9).isoformat(),self.tomorrow))
+            rule=life.change(db,dict(kind="reminder",label="synthetic-quiet-reminder",
+                    cadence="daily",clock="23:30",quiet=True),now-timedelta(days=1))["id"]
+        def tomorrow():
+            with closing(self.connect()) as db:
+                db.execute("PRAGMA query_only=ON")
+                brief=life.briefing(db,now)
+                day=day_plan.plan(db,"a",now)
+                return brief,[s["reason"] for s in day["steps"]
+                              if s["title"]=="提前看看明天的安排"]
+        before=self.f.snapshot()
+        brief,steps=tomorrow()
+        self.assertTrue(brief["recurringTomorrow"][0].startswith("12-27 07:00"))
+        self.assertEqual(len(steps),1)
+        self.assertIn("synthetic-quiet-reminder",steps[0])
+        self.assertIn("预计入箱",steps[0])
+        self.assertEqual(before,self.f.snapshot())
+        self.f.write("UPDATE entries SET done=1 WHERE id=?",(self.tomorrow,))
+        self.assertIn("synthetic-quiet-reminder",tomorrow()[1][0])
+        self.f.write("UPDATE entries SET done=0 WHERE id=?",(self.tomorrow,))
+        self.f.write("DELETE FROM life_rules WHERE id=?",(rule,))
+        self.assertIn("09:00",tomorrow()[1][0])
+        self.assertIn("单次提醒",tomorrow()[1][0])

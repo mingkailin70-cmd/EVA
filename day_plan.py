@@ -140,8 +140,16 @@ def _build(db, session, now):
             add(f"{window} · {title}", reason + "。这段时间未见已登记的提醒，实际是否有空请自行确认。")
         else:
             add(title, reason + "。今天 22:00 前未找到合适的 20 分钟提醒间隔，可另选时间。")
-    if brief["tomorrow"] and not urgent:
-        add("提前看看明天的安排", _short(brief["tomorrow"][0]) + "。这是明天首条单次提醒。")
+    if not urgent:
+        # 简报按实际送达时间生成同一天的固定时间前缀，保留免打扰顺延。
+        tomorrow = [(row, "这是明天首条单次提醒。") for row in brief["tomorrow"][:1]]
+        tomorrow += [(row, "这是明天首条周期提醒（预计入箱）。")
+                     for row in brief["recurringTomorrow"][:1]]
+        if tomorrow:
+            first_time = min(row[:11] for row, _ in tomorrow)
+            reasons = [_short(row, 160) + "。" + detail
+                       for row, detail in tomorrow if row[:11] == first_time]
+            add("提前看看明天的安排", " ".join(reasons))
     if brief.get("invalidRules"):
         add("核对周期计划", f"有 {brief['invalidRules']} 条计划记录异常，未计入本次统计。")
     if not steps:

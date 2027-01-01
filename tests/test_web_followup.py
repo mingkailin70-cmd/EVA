@@ -136,3 +136,39 @@ class FollowupTests(TestCase):
         self.assertEqual(final["queries"], ["second guide"])
         self.assertEqual(len(final["hits"]), 2)
         self.assertEqual(reads, [url])
+
+    def test_title_cues_distinguish_eligibility_and_latest_query_observation(self):
+        first=A
+        exact=B
+        unsafe="https://example.com/limit"
+        def fetch(url,route,guard,events):
+            guard();self.calls.append(url)
+            q=parse_qs(urlsplit(url).query)['q'][0]
+            rows=([(first,"HTTP overview"),(exact,"Web guide"),(unsafe,"429 Retry-After")]
+                  if q=="HTTP 429" else
+                  [(first,"HTTP overview"),(exact,"429 Retry-After HTTP"),(unsafe,"429 Retry-After")])
+            html="".join(f'<h2><a href="{u}">{title}</a></h2>' for u,title in rows)
+            events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
+            return html
+        with patch.object(web,"fetch",side_effect=fetch):
+            key,r=self.start("HTTP 429")
+            self.assertEqual(len(self.calls),1)
+            old={h["url"]:h for h in r["hits"]}
+            self.assertTrue(old[first]["eligible"])
+            self.assertFalse(old[unsafe]["eligible"])
+            self.assertEqual(r["title_match_hint"]["candidate_ids"],[old[first]["id"]])
+            p=self.call(key,"followup_prepare",query="429 Retry-After")
+            self.assertEqual(len(self.calls),1)
+            r=self.call(key,"followup",nonce=p["nonce"])
+        self.assertEqual(len(self.calls),2)
+        now={h["url"]:h for h in r["hits"]}
+        self.assertEqual(now[exact]["title"],"Web guide")
+        self.assertEqual(now[exact]["title_overlap"][1]["title"],"429 Retry-After HTTP")
+        self.assertEqual(now[exact]["id"],old[exact]["id"])
+        self.assertEqual(now[exact]["search_sha256"],old[exact]["search_sha256"])
+        self.assertEqual(r["title_match_hint"]["candidate_ids"],[old[exact]["id"]])
+        self.assertFalse(r["title_match_hint"]["verified_relevance"])
+        self.assertEqual(r["sources"],[])
+        self.assertNotIn("429",ResearchDesk._title_terms("1429"))
+        self.assertIn("检索",ResearchDesk._title_terms("公开检索结果"))
+        self.assertEqual(ResearchDesk._title_terms("ＡＢＣ检索"),{"abc","检索"})

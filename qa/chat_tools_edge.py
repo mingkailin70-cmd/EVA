@@ -258,6 +258,7 @@ def check(root):
             run.click()
             expect(run).to_have_text("确认搜索")
             run.click()
+            expect(box).to_contain_text("标题匹配 1/1 个检索词片段，正文未核实")
             expect(box).to_contain_text("Atlas handbook")
             assert len(calls)==1
             key=next(iter(s.research_desk.jobs))
