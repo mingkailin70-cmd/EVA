@@ -98,3 +98,16 @@ class Queue(unittest.TestCase):
                                   batch=dict(selected=31,done=16,failed=0,remaining=16))))
         with patch.object(q.host,"development",side_effect=inspect):
             with self.assertRaises(RuntimeError): q._development()
+
+    def test_archived_runner_does_not_authorize_partial_or_different_capture(self):
+        report = dict(sha256=q.FINAL_QWEN, attempts=43, state="exhausted", pending_turns=0,
+                      pending_groups=0, cursor=None,
+                      configuration="b08af44e5c9dd11f9c46c6088a479b03a2b3f26da52e98af755443f9bac60818")
+        q._verify_completed(report)
+        for change in (dict(sha256="0"*64), dict(attempts=42), dict(state="pending"),
+                       dict(pending_turns=1), dict(pending_groups=1), dict(cursor={"group":"A"}),
+                       dict(configuration="0"*64)):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                q._verify_completed(dict(report, **change))
+        with patch.object(q, "_capture_source", return_value=b"changed"), self.assertRaises(RuntimeError):
+            q._verify_completed(report)

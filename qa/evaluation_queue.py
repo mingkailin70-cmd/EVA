@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 
 from qa import model_window as host, p7_report, p7_window as p7
 from qa.model_window import require
@@ -67,7 +68,40 @@ def _configuration(path, groups, anchor, *, active):
                 cursor=dict(group=pending[0][0]["id"], turn=len(pending[0][1])) if active and pending else None)
 
 
-def _inventory():
+# Only the completed, reviewed capture may be inspected across runner revisions.
+# No code from the historical tree is executed or imported.
+CAPTURE = "3a72d05ebc9a142753b1d56e153316e488018553fae6ab80fc4f14a82ef1d7c4"
+FINAL_QWEN = "8a28a93fab18e1617ce8c95896c3a3648ceadf4512749b3498c7103cb0da4c24"
+
+
+def _capture_source(name):
+    return subprocess.check_output(["git", "show", CAPTURE+":"+name], cwd=host.TREE, timeout=8)
+
+
+def completed_groups():
+    raw = _read(p7.MATRIX)
+    require(hashlib.sha256(raw).hexdigest() == p7.DIGEST, "matrix changed")
+    manifest = json.loads(raw)
+    for name, expected in manifest["source_sha256"].items():
+        if name == "qa/model_window.py":
+            expected = "a720c7ebaf60a4948eea0bae95c10b60e351da72c89fc0bed9e3b556a2962943"
+        require(hashlib.sha256(_capture_source(name)).hexdigest() == expected, "capture source mismatch")
+    return manifest["groups"]
+
+
+def _verify_completed(report):
+    require(report["sha256"] == FINAL_QWEN and report["attempts"] == 43
+            and report["state"] == "exhausted" and not report["pending_turns"]
+            and not report["pending_groups"] and report["cursor"] is None,
+            "incomplete or changed frozen Qwen ledger")
+    config = hashlib.sha256(p7.DIGEST.encode())
+    for name in ("qa/p7_dialog.py","qa/sse_telemetry.py","qa/p7_window.py",
+                 "qa/p7_qwen.py","qa/decode_metrics.py","engine.py"):
+        config.update(_capture_source(name))
+    require(config.hexdigest() == report["configuration"], "capture configuration mismatch")
+
+
+def _inventory(*, completed_only=False):
     history = _reference("p7-telemetry-46204ee.json",
                          "c0d77b8369e7374f1742ee41855143df69fc0e61acbcc9496d9f713b71b84ad0")
     native = _reference("qwen-3fc5789-01.json",
@@ -75,12 +109,17 @@ def _inventory():
     root = p7.LAB / "results"
     anchors = {root / f"{a['model']}-512-{a['configuration']}.jsonl": a
                for a in [*history["configurations"], native]}
-    current = p7.matrix_path("qwen")
+    current = root / f"qwen-512-{native['configuration']}.jsonl"
+    if not completed_only:
+        require(p7.matrix_path("qwen") == current, "configuration inventory changed; review required")
     require(current in anchors and set(root.glob("*-512-*.jsonl")) == set(anchors),
             "configuration inventory changed; review required")
-    groups = p7.frozen()
-    return [_configuration(path, groups, anchor, active=path == current)
-            for path, anchor in anchors.items()]
+    groups = completed_groups() if completed_only else p7.frozen()
+    reports = [_configuration(path, groups, anchor, active=path == current)
+               for path, anchor in anchors.items()]
+    if completed_only:
+        _verify_completed(next(r for r in reports if r["model"] == "qwen"))
+    return reports
 
 
 def _development():
@@ -104,7 +143,7 @@ def _development():
 
 def inspect_queue():
     with host.exclusive(host.TREE / "state/qa-model-window.lock"):
-        reports = _inventory()
+        reports = _inventory(completed_only=True)
         development = _development()
         native, = (r for r in reports if r["state"] != "historical")
         order = []

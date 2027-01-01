@@ -147,8 +147,8 @@ def render(groups, configs, ledgers, reports, scores):
 def build():
     with exclusive(TREE/"state/qa-model-window.lock"):
         root = p7_window.LAB/"results"
-        groups = p7_window.frozen()
-        configs = queue._inventory()
+        groups = queue.completed_groups()
+        configs = queue._inventory(completed_only=True)
         ledgers, reports = {}, {}
         for c in configs:
             key = c["model"], c["configuration"]
