@@ -912,6 +912,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output({"error":"请从本机工作台操作。"},403)
                 try:
                     owner = session_key(payload.pop("session", None))
+                    if payload.get("action") in ("report_preview", "report_decide"):
+                        return self.output(research_desk.report_request(owner, payload, REPORT_OUTPUT))
                     if payload.get("action")=="ask_titles":
                         if set(payload)!={"action","id","question"}:
                             raise ValueError()

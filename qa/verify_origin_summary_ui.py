@@ -4,7 +4,7 @@ import os,sys,tempfile,threading,time
 from playwright.sync_api import sync_playwright,expect
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root))
-with tempfile.TemporaryDirectory(dir=root) as tmp:
+with tempfile.TemporaryDirectory(dir=root) as tmp, tempfile.TemporaryDirectory(prefix="eva-report-output-") as output:
     base=Path(tmp)
     os.environ.update(EVA_DB=str(base/'main.db'),EVA_PROJECT_DB=str(base/'registry.db'),EVA_NO_MODEL='1',EVA_ENGINE_ASSETS=str(root))
     import server as s,public_web as web,origin_reader
@@ -89,6 +89,24 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
             expect(page.locator('#compare-output blockquote')).to_have_count(2)
             expect(page.locator('#compare-output blockquote').first).to_contain_text('Python matching')
             assert len(calls)==2
+            preview = dict(session=session, action="report_preview", id=key)
+            s.REPORT_OUTPUT = None
+            assert replay(preview).status == 409
+            s.REPORT_OUTPUT = s.project_report.TempOutput(output)
+            draft = replay(preview).json()
+            assert draft["writes"] == 0 and not list(Path(output).iterdir())
+            decide = dict(session=session, action="report_decide", id=key, nonce=draft["nonce"], confirmed=True)
+            assert replay(dict(decide, session="other")).status == 409
+            assert replay(dict(decide, confirmed=False)).json()["state"] == "cancelled"
+            assert replay(decide).status == 409 and not list(Path(output).iterdir())
+            decide["nonce"] = replay(preview).json()["nonce"]
+            saved = replay(decide).json()
+            import hashlib
+            doc = Path(saved["path"])
+            assert doc.parent == Path(output) and hashlib.sha256(doc.read_bytes()).hexdigest() == saved["sha256"]
+            assert replay(decide).status == 409 and len(list(Path(output).iterdir())) == 1
+            assert len(calls) == 2
+            print("Isolated HTTP: cancelled/replayed/cross-session refused; DOCX verified once")
             if "--leave-review" in sys.argv:
                 pending = prepare("https://www.w3.org/new").json()
                 page.goto("about:blank")

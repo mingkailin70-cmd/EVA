@@ -146,6 +146,42 @@ class ResearchDesk:
         run.advance(run.plan(run.frame()["available"]))
         return stage, run.host_review()
 
+    def report_request(self, owner, payload, output):
+        action, key = payload["action"], payload["id"]
+        if output is None:
+            raise PermissionError("no_host_output")
+        if type(key) is not str or action not in ("report_preview", "report_decide"):
+            raise ValueError()
+        if action == "report_preview":
+            if set(payload) != {"action", "id"}:
+                raise ValueError()
+            with self.lock:
+                c = self._compare_locked(owner, key, public_web.network())
+                revision = c.get("revision", 0)
+            # The commit predicate also runs under desk.lock; do not reacquire it.
+            def current():
+                return self.compares.get(key) is c and c.get("revision", 0) == revision
+            stage, review = self.plan_report(owner, key, output, current)
+            if review["state"] == "preview":
+                with self.lock:
+                    token = c.get("origin_report")
+                    if not current() or not token or token[0] != review["nonce"]:
+                        raise PermissionError()
+                    c["report_stage"] = (stage, output, review["nonce"])
+            return review
+        if set(payload) != {"action", "id", "nonce", "confirmed"} or type(payload["confirmed"]) is not bool:
+            raise ValueError()
+        with self.lock:
+            c = self._compare_locked(owner, key, public_web.network())
+            entry = c.get("report_stage")
+            if not entry or entry[1] is not output or entry[2] != payload["nonce"]:
+                raise PermissionError()
+            del c["report_stage"]
+        result = entry[0].confirm(owner, payload["nonce"], confirmed=payload["confirmed"])
+        if result["state"] == "saved":
+            result["path"] = entry[0].host_receipt()["artifact"]["path"]
+        return result
+
     def compare_review(self,owner,key,*,issue=False,expected=None):
         route=public_web.network()
         with self.lock:
