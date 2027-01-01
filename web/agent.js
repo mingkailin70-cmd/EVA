@@ -1817,28 +1817,31 @@ function fileNoticeControls(box,owner,current,generation,file){
   const row=put(box,'div','');
   const live=()=>current() && row.isConnected;
   const call=(action,data)=>post('/api/projects',{session:owner,action:'notice_'+action,...data});
-  let token=null,timer=null,observer=null;
+  let token=null,preview=null,timer=null,observer=null;
   function detach(){
     clearTimeout(timer);
     observer?.disconnect();
     window.removeEventListener('pagehide',abandon);
-    token=null;
+    token=preview=null;
   }
   function abandon(){
-    const old=token;
+    const old=token,nonce=preview;
     detach();
-    if(!old)return;
-    post('/api/projects',{session:owner,action:'notice_revoke',token:old},true).catch(()=>{});
+    if(!old&&!nonce)return;
+    const revoke=old?{action:'notice_revoke',token:old}:{action:'notice_decide',nonce,confirmed:false};
+    post('/api/projects',{session:owner,...revoke},true).catch(()=>{});
     row.replaceChildren();
     if(live())start();
   }
-  function track(value){
-    token=value;
+  function track(value,pending=false){
+    detach();
+    if(pending)preview=value;
+    else token=value;
     window.addEventListener('pagehide',abandon);
     observer=new MutationObserver(()=>{if(!live())abandon();});
     observer.observe(document.body,{childList:true,subtree:true});
     timer=setTimeout(()=>{
-      if(token!==value)return;
+      if((pending?preview:token)!==value)return;
       abandon();
       if(live())end('检查授权已到期。');
     },60000);
@@ -1852,7 +1855,7 @@ function fileNoticeControls(box,owner,current,generation,file){
       buttons.forEach(el=>el.disabled=true);
       try{await fn();}
       catch{
-        if(token)abandon();
+        if(token||preview)abandon();
         if(live()){
           row.replaceChildren();
           put(row,'p','未能核实操作。授权最长持续 60 秒，请稍后重试。');
@@ -1894,13 +1897,17 @@ function fileNoticeControls(box,owner,current,generation,file){
   function start(){
     button('预览一次变化检查',async()=>{
       const p=await call('preview',{generation,fileId:file.fileId,sha256:file.sha256});
-      if(!live())return;
-      if(p.state!=='preview'||p.generation!==generation||p.fileId!==file.fileId||p.sha256!==file.sha256||p.mode!=='metadata')throw Error();
+      if(!live()){
+        if(p.nonce)await call('decide',{nonce:p.nonce,confirmed:false});
+        return;
+      }
+      if(p.state!=='preview'||p.generation!==generation||p.fileId!==file.fileId||p.sha256!==file.sha256||p.mode!=='metadata'||!p.nonce)throw Error();
+      track(p.nonce,true);
       row.replaceChildren();
       put(row,'p',file.file+' · 确认后 60 秒内点击查看，检查一次文件元数据变化。只在本地显示，不读取正文。');
       for(const confirmed of [false,true])button(confirmed?'确认开始检查':'取消',async()=>{
         const r=await call('decide',{nonce:p.nonce,confirmed});
-        if(!live()){
+        if(!live()||preview!==p.nonce){
           if(r.token)await call('revoke',{token:r.token});
           return;
         }

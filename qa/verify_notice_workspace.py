@@ -85,6 +85,43 @@ def run(root):
                 assert second.closed and "alice" not in server.NOTICE_ACTIONS.entries
                 with closing(server.connect()) as db:
                     assert db.execute("SELECT count(*) FROM file_notice_inbox WHERE opened=1").fetchone()[0]==1
+            # A second tab switches the active workspace before or after consent.
+            other = ctx.new_page()
+            other.goto(base+"/agent")
+            for approved in (False, True):
+                click("预览一次变化检查")
+                expect(box).to_contain_text("确认开始检查")
+                if approved:
+                    click("确认开始检查")
+                    expect(box).to_contain_text("查看检查结果")
+                previous = server.NOTICE_ACTIONS.entries["alice"][1]
+                stale = dict(session="alice", action="notice_check", token=previous.active) if approved else dict(
+                    session="alice", action="notice_decide", nonce=previous.pending[0], confirmed=True)
+                action = "notice_revoke" if approved else "notice_decide"
+                with page.expect_response(lambda r:r.url==base+"/api/projects" and
+                                          r.request.post_data_json.get("action")==action) as cleanup:
+                    other.evaluate("localStorage.setItem('eva.activeSession','bob')")
+                assert cleanup.value.status == 200
+                expect(box).to_be_empty()
+                assert previous.pending is None and previous.watch is None
+                assert "alice" not in server.NOTICE_ACTIONS.entries
+                page.evaluate("""()=>{
+                    window.restored = false;
+                    function restored(e){
+                        if(e.key==='eva.activeSession'&&e.newValue==='alice'){
+                            window.restored=true;
+                            window.removeEventListener('storage',restored);
+                        }
+                    }
+                    window.addEventListener('storage',restored);
+                }""")
+                other.evaluate("localStorage.setItem('eva.activeSession','alice')")
+                page.wait_for_function("window.restored")
+                replay = ctx.request.post(base+"/api/projects", headers={"Origin":base}, data=stale)
+                assert replay.status == 409, replay.status
+                page.locator("#file-notice-start").click()
+                expect(box).to_contain_text("example.txt")
+            other.close()
             for leave in ("replace", "navigate"):
                 click("预览一次变化检查")
                 click("确认开始检查")
