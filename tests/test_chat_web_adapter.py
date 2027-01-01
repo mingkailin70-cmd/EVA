@@ -35,6 +35,21 @@ class ChatWebAdapterTest(unittest.TestCase):
     def search(self,p):
         return self.desk.request("alice",{"action":"search","id":p["id"],"query":p["query"]})
 
+    def test_withdraw_uses_only_current_unexecuted_search(self):
+        key = self.preview()["id"]
+        with self.assertRaises(PermissionError):
+            self.desk.withdraw_search("bob", key)
+        self.assertEqual(self.desk.withdraw_search("alice", key), "Python pathlib")
+        with self.assertRaises(PermissionError):
+            self.desk.request("alice", dict(action="search", id=key, query="Python pathlib"))
+        with self.assertRaises(PermissionError):
+            self.desk.withdraw_search("alice", key)
+        key = self.preview()["id"]
+        self.epoch += 1
+        with self.assertRaises(PermissionError):
+            self.desk.withdraw_search("alice", key)
+        self.assertEqual(self.calls, [])
+
     def test_exact_explicit_search_receipt(self):
         p=self.issue()
         preview=self.preview(p)

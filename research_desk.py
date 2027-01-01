@@ -89,6 +89,23 @@ class ResearchDesk:
                 self.jobs.pop(key, None)
             raise
 
+    def withdraw_search(self, owner, key):
+        """Only an unexecuted search can be converted back to conversation context."""
+        if type(key) is not str:
+            raise ValueError()
+        with self.lock:
+            job = self.jobs.get(key)
+            if not job or job["owner"] != owner or job["state"] != "search":
+                raise PermissionError()
+        if not job["current"](owner, owner, key):
+            raise PermissionError()
+        with self.lock:
+            if (self.jobs.get(key) is not job or job["state"] != "search"
+                    or job["until"] <= time.monotonic()):
+                raise PermissionError()
+            del self.jobs[key]
+            return job["ticket"]["queries"][0]
+
     def _compare_locked(self, owner, key, route):
         # 持锁核对短时任务范围，失效后不保留已观察结果。
         c = self.compares.get(key)

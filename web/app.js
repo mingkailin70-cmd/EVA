@@ -479,7 +479,9 @@ function sameTurn(owner,id){
   try{return !!id&&localStorage.getItem(turnKey(owner))===id}
   catch(_){return false}
 }
+let withdrawSearch=null
 function clearToolCard(keepDraft=false){
+  withdrawSearch=null
   ++toolEpoch
   pendingReceipt=null
   askFromCard=null
@@ -493,6 +495,91 @@ window.addEventListener('storage',e=>{
   if(!e.key||e.key===turnKey(session)||['eva.activeSession','eva.projectRegistryChanged','eva.accessChanged'].includes(e.key))clearToolCard()
 })
 el('access').addEventListener('change',()=>clearToolCard())
+function chatSources(box,call,current,query){
+  let task=null,busy=false,closed=false,reportEnabled=false
+  const live=()=>!closed&&current()
+  const pane=lifeNode(box,'div','')
+  const status=lifeNode(pane,'p','')
+  status.setAttribute('role','status')
+  const controls=lifeNode(pane,'div','')
+  const button=(parent,label,fn)=>{
+    const b=lifeNode(parent,'button',label)
+    b.type='button'
+    b.onclick=async()=>{
+      if(!live()||busy)return
+      busy=true
+      try{await fn(b)}catch(e){
+        if(live())status.textContent='未核实结果。'+e.message
+      }finally{busy=false}
+    }
+    return b
+  }
+  function close(){
+    closed=true
+    if(task)call({action:'compare_cancel',id:task}).catch(()=>{})
+  }
+  async function preview(){
+    const r=await call({action:'report_preview',id:task})
+    if(!live())return
+    if(r.state==='no_matching_origin_excerpt'){
+      status.textContent=r.message
+      return
+    }
+    if(r.state!=='preview'||r.writes!==0||!r.nonce)throw Error('没有有效预览。')
+    controls.replaceChildren()
+    lifeNode(controls,'pre',r.text)
+    status.textContent='尚未写入。将新建 Word 文档，位置为 '+r.directory
+    const decide=async confirmed=>{
+      controls.replaceChildren()
+      status.textContent=confirmed?'正在保存并读回文档。':'正在取消。'
+      const result=await call({action:'report_decide',id:task,nonce:r.nonce,confirmed})
+      if(!live())return
+      if(!confirmed&&result.state==='cancelled')status.textContent='已取消，未创建文档。'
+      else if(confirmed&&result.state==='saved'&&result.writes===1&&result.path&&/^[a-f0-9]{64}$/i.test(result.sha256)){
+        status.textContent='已保存并读回 Word 文档。'+result.path+' · SHA-256 '+result.sha256
+        close()
+      }else status.textContent='保存状态未核实，请先检查输出目录，避免重复写入。'
+    }
+    button(controls,'确认新建 Word 文档',()=>decide(true))
+    button(controls,'取消保存',()=>decide(false))
+  }
+  function add(row,url){
+    button(row,'核对原页',async b=>{
+      if(controls.childElementCount){status.textContent='请先处理当前预览。';return}
+      if(!task){
+        const started=await call({action:'compare_start',term:query})
+        task=started.id
+        reportEnabled=started.reportEnabled===true
+        if(!live()){close();return}
+      }
+      const t=await call({action:'compare_prepare',id:task,url})
+      if(!live())return
+      if(t.verify!==true||t.url!==url||t.term!==query)throw Error('原页范围不一致。')
+      status.textContent='确认后将访问 '+url+'，在本机匹配“'+query+'”。'
+      button(controls,'确认读取此原页',async()=>{
+        controls.replaceChildren()
+        const r=await call({action:'direct_read',id:t.id,nonce:t.nonce})
+        if(!live())return
+        const page=r.pages?.[0]
+        if(r.status!=='explicit_url_observed'||r.trust!=='origin_tls'||page?.url!==url)throw Error('无法验证来源。')
+        b.remove()
+        for(const part of page.passages)lifeNode(row,'blockquote',part.text)
+        status.textContent=page.passages.length?'已读原页，摘录内容尚未核实。':'原页没有匹配摘录，可换一个来源。'
+        if(page.passages.length&&!reportEnabled)status.textContent+=' 本机未开启报告输出。'
+        if(reportEnabled&&page.passages.length&&!pane.querySelector('[data-report]')){
+          button(pane,'预览原页摘录报告',async()=>{if(!controls.childElementCount)await preview()}).dataset.report='preview'
+        }
+      })
+      button(controls,'取消读取',async()=>{
+        const cancelled=await call({action:'cancel',id:t.id})
+        if(!live()||!cancelled.cancelled)return
+        controls.replaceChildren()
+        status.textContent='已取消读取。'
+      })
+    })
+  }
+  return {add,close}
+}
 function showToolCard(p,owner,turn){
   const contract=p.contract
   if(!contract||!['public','project','agenda','review','week','reminder'].includes(contract.adapter))return
@@ -528,11 +615,12 @@ function showToolCard(p,owner,turn){
       body:JSON.stringify(web?{session:owner,action:'cancel',id:t}:{session:owner,action:'revoke',requestId:t})
     }).catch(()=>{})
   }
-  let confirmedReceipt
+  let confirmedReceipt,sources
   const discardCard=data=>fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,...data})
   }).catch(()=>{})
   disposeToolCard=keep=>{
+    sources?.close()
     if(!keep){
       if(confirmedReceipt)discardCard({receiptToken:confirmedReceipt})
       else if(p.draftToken)discardCard({draftToken:p.draftToken})
@@ -556,6 +644,7 @@ function showToolCard(p,owner,turn){
     if(!current()||!ticket||run.disabled)return
     run.disabled=true
     edit.hidden=true
+    withdrawSearch=null
     const old=ticket
     ticket=null
     approvedQuery=null
@@ -602,12 +691,22 @@ function showToolCard(p,owner,turn){
         if(!current()){release();return}
         if(!ticket||(web?r.query!==query:r.state!=='await_consent'))throw Error(r.note||'未取得匹配的读取范围。')
         approvedQuery=query
+        if(web)withdrawSearch=async()=>{
+          if(!current()||!ticket||run.disabled)return
+          run.disabled=true
+          const r=await call({action:'revise_search',id:ticket})
+          if(!current())return
+          ticket=null
+          if(!r.cancelled||!r.draftToken)throw Error('未能撤销搜索请求。')
+          return r.draftToken
+        }
         edit.hidden=false
         msg.textContent=web?'确认向 Bing 发送「'+query+'」？不会自动打开网页。':r.note+' · '+query
         run.textContent=web?'确认搜索':'同意本次读取'
         run.disabled=false
         return
       }
+      withdrawSearch=null
       const id=ticket
       edit.hidden=true
       pendingDraft=null
@@ -640,6 +739,7 @@ function showToolCard(p,owner,turn){
       if(web){
         if(r.queries?.length!==1||r.queries[0]!==approvedQuery||!Object.hasOwn(r.search_receipts||{},approvedQuery))throw Error('未获得对应的搜索回执。')
         let count=0
+        if(Array.from(query).length<=60)sources=chatSources(box,call,current,query)
         for(const hit of r.hits||[]){
           let url
           try{url=new URL(hit.url)}catch{continue}
@@ -649,6 +749,7 @@ function showToolCard(p,owner,turn){
           const a=lifeNode(row,'a',count+'. '+(hit.title||url.hostname))
           a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
           lifeNode(row,'small',' · '+url.hostname)
+          sources?.add(row,hit.url)
         }
         msg.textContent=count?'Bing 返回 '+count+' 条可展示链接，尚未核验原页。':'未找到可展示结果，未切换搜索引擎。'
         if(count){
@@ -761,7 +862,22 @@ el('ask').addEventListener('submit',async e=>{
   if(!text||streaming||switching||taskBusy)return
   if(askFromCard?.(text))return
   const receiptToken=pendingReceipt?.()
-  const draftToken=pendingDraft?.()
+  let draftToken=pendingDraft?.()
+  if(withdrawSearch){
+    const withdraw=withdrawSearch
+    try{
+      const token=await withdraw()
+      if(withdraw!==withdrawSearch||!token)return
+      if(el('query').value.trim()!==text){
+        clearToolCard()
+        return
+      }
+      draftToken=token
+    }catch(e){
+      if(withdraw===withdrawSearch){clearToolCard();notify(e.message)}
+      return
+    }
+  }
   clearToolCard(!!draftToken||!!receiptToken)
   const requestEpoch=toolEpoch
   const turn=markTurn(session)

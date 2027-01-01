@@ -912,6 +912,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.output({"error":"请从本机工作台操作。"},403)
                 try:
                     owner = session_key(payload.pop("session", None))
+                    if payload.get("action") == "revise_search":
+                        if set(payload) != {"action","id"}:
+                            raise ValueError()
+                        with closing(connect()) as db:
+                            epoch = session_memory.epoch(db,owner)
+                        query = research_desk.withdraw_search(owner,payload["id"])
+                        token = DRAFTS.issue(owner,dict(tool="web.search",query=query),epoch,lifetime=60)
+                        return self.output(dict(cancelled=True,draftToken=token))
                     if payload.get("action") in ("report_preview", "report_decide"):
                         return self.output(research_desk.report_request(owner, payload, REPORT_OUTPUT))
                     if payload.get("action")=="ask_titles":
@@ -932,6 +940,9 @@ class Handler(BaseHTTPRequestHandler):
                         except (Busy,TimeoutError,RuntimeError):
                             return self.output({"error":"模型暂不可用，请重新查看来源。"},503)
                         return self.output(answer)
+                    if payload.get("action") == "compare_start":
+                        result = research_desk.request(owner, payload)
+                        return self.output(dict(result, reportEnabled=REPORT_OUTPUT is not None))
                     return self.output(research_desk.request(owner, payload))
                 except BaiduSearchStopped as exc:
                     message=("百度返回跳转，补检已暂停；未跟随跳转，不自动重发。" if exc.reason=="redirect"

@@ -41,13 +41,13 @@ class Scripted:
             return
         if self.tool=="brief":
             assert args[1].count("120字")==1
-            assert args[3]=="请简洁回答，说明风的成因" and "直答请用一段话" in args[1]
+            assert args[3]=="请简洁回答，说明风的成因" and "一段成文" in args[1]
             yield "空气流动形成风。"
             return
         if self.tool=="length":
             self.passes.append(args[0])
             assert len(self.passes)==1 and args[3]=="改写成通知，不超过八字。"
-            assert "最多8字符" in args[1] and "120字" not in args[1]
+            assert "限8字" in args[1] and "120字" not in args[1]
             yield "未经批准不得"
             yield "搬走十五箱物资。"
             return
@@ -111,7 +111,7 @@ class Scripted:
             return
         if self.tool=="offline_turn":
             assert "web.search " not in args[1] and "tasks.list " in args[1]
-            assert json.loads(args[3])["previous_unexecuted_proposal"]["tool"]=="web.search"
+            assert args[3]=="不要联网，直接说说原理。"
             yield '@EVA:{"tool":"web.search","query":"blocked-query"}'
             return
         if self.tool=="revise":
@@ -170,6 +170,15 @@ def check(root):
         events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
         return html
 
+    import origin_reader
+    def read_origin(url, route, guard):
+        guard()
+        assert url=="https://docs.python.org/3/"
+        html="<title>Guide</title><p>Atlas handbook describes a synthetic reference catalogue.</p>"
+        receipt=web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1,"article")
+        receipt.update(trust="origin_tls",peer="8.8.8.8",addresses=["8.8.8.8"],resolver="dns.google",redirects=0)
+        return html,receipt
+    origin_reader.read=read_origin
     web.fetch = fetch
     with s.ThreadingHTTPServer(("127.0.0.1",0),s.Handler) as http, sync_playwright() as pw:
         s.PORT = http.server_port
@@ -207,7 +216,7 @@ def check(root):
             with page.expect_response("**/api/chat") as blocked:
                 page.click("#send")
             end=json.loads(blocked.value.text().splitlines()[-1])
-            assert end["draftAccepted"] is True
+            assert end["draftAccepted"] is False  # the new turn explicitly excludes this adapter
             assert end["proposalDiagnostics"]["failure"]=="excluded_capability"
             assert not end["toolProposal"] and "blocked-query" not in blocked.value.text()
             expect(box).to_have_count(0)
@@ -257,6 +266,23 @@ def check(root):
                 raise AssertionError("wrong session accepted")
             except PermissionError:
                 pass
+            with tempfile.TemporaryDirectory(prefix="eva-report-output-") as output:
+                s.REPORT_OUTPUT=s.project_report.TempOutput(output)
+                def press(label):
+                    box.get_by_role("button",name=label,exact=True).click(timeout=4000)
+                press("核对原页")
+                press("确认读取此原页")
+                expect(box.locator("blockquote")).to_contain_text("synthetic reference")
+                press("预览原页摘录报告")
+                expect(box).to_contain_text("尚未写入")
+                assert not list(Path(output).iterdir())
+                press("确认新建 Word 文档")
+                expect(box).to_contain_text("已保存并读回 Word 文档")
+                import hashlib
+                doc,=Path(output).glob("*.docx")
+                expect(box).to_contain_text(hashlib.sha256(doc.read_bytes()).hexdigest())
+                print("PASS chat search to origin to verified DOCX",doc.stat().st_size)
+                s.REPORT_OUTPUT=None
             box.locator("input[type=checkbox]").check()
             page.fill("#query","哪个条目看起来像手册？")
             page.click("#send")
