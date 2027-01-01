@@ -14,16 +14,23 @@ _SLOTS = {
 for _subject, _slot in (("学习","study"), ("健身","fitness"), ("求职","career")):
     for _form in ("我的{}目标是", "我{}目标是", "{}目标：", "{}目标:"):
         _SLOTS[_form.format(_subject)] = _slot
+# 仅既有单值字段的第一人称改口参与替换。保留原话，仍由建议卡展示旧值并确认。
+_EDIT_SLOTS = {
+    prefix[:-1] + verb: slot
+    for prefix, slot in _SLOTS.items() if prefix.startswith("我") and prefix.endswith("是")
+    for verb in ("改为", "改成", "调整为")
+}
+_SLOTS.update(_EDIT_SLOTS)
 _LABELS = ("当前目标", "个人偏好", "习惯", "限制条件", "其他资料")
 _GOAL = re.compile(r"^(?:我(?:的)?(?:健身|学习|求职|当前|近期|阶段|本月|本周)?目标|我(?:近期|最近)?(?:打算|计划|准备)|(?:健身|学习|求职)?目标[：:])")
 _PREFERENCE = re.compile(r"^(?:我(?:明确|就|一直|平时)?(?:最|特别|很|真|不)?(?:喜欢|偏好|偏爱|爱)|我的饮食偏好|偏好[：:])")
 
 
-def _slot_sql(column):
+def _slot_sql(column, slots=_SLOTS):
     # Only module constants are used in the generated SQL.
     return "CASE " + " ".join(
         f"WHEN trim({column}) GLOB '{prefix}?*' THEN '{slot}'"
-        for prefix, slot in _SLOTS.items()
+        for prefix, slot in slots.items()
     ) + " END"
 
 
@@ -62,6 +69,32 @@ def initialize(db):
             UPDATE profile_current SET entry_id=NULL WHERE entry_id=OLD.id;
         END;
     """)
+    _repair_confirmed_edits(db)
+
+
+def _repair_confirmed_edits(db):
+    # 旧版可能把已确认的改口另存为新条目。只在两条都有确认时间时
+    # 更新已有指针，绝不复活已删除的字段。小型只读测试库可能没有来源表。
+    if db.execute("""SELECT count(*) FROM sqlite_master WHERE type='table'
+                     AND name IN ('memory_origin','memory_revision')""").fetchone()[0] != 2:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        edits = db.execute(f"""
+            SELECT c.slot, e.id FROM entries e
+            JOIN profile_current c ON c.slot=({_slot_sql('e.content', _EDIT_SLOTS)})
+            JOIN memory_origin old ON old.entry_id=c.entry_id
+            JOIN memory_origin newer ON newer.entry_id=e.id
+            WHERE e.kind='memory' AND newer.confirmed_at>old.confirmed_at
+            ORDER BY newer.confirmed_at DESC, e.id DESC
+        """).fetchall()
+        latest = {}
+        for slot, eid in edits:
+            latest.setdefault(slot, eid)
+        if latest:
+            db.executemany("UPDATE profile_current SET entry_id=? WHERE slot=?",
+                           [(eid,slot) for slot,eid in latest.items()])
+            db.execute("UPDATE memory_revision SET rev=rev+1 WHERE id=1")
 
 
 def _label(text):

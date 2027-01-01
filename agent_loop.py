@@ -7,6 +7,7 @@ import threading
 import time
 from collections import OrderedDict
 from contextlib import closing
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
@@ -55,6 +56,13 @@ class Tool:
     kind: str
     arguments: tuple
     handler: object
+    requires: tuple[str, str] | None = None
+
+    def ready(self, observations):
+        if self.requires is None:
+            return True
+        source, field = self.requires
+        return observations.get(source, {}).get(field) is True
 
 
 class Rejected(Exception):
@@ -72,7 +80,8 @@ class ToolRegistry:
             "clock.today": Tool("read", (), self._date),
             "tasks.list": Tool("read", ("scope",), self._list),
             "tasks.conflicts": Tool("read", ("scope",), self._conflicts),
-            "tasks.preview_reschedule": Tool("preview", ("scope",), self._preview),
+            "tasks.preview_reschedule": Tool("preview", ("scope",), self._preview,
+                                             ("tasks.conflicts", "hasSuggestion")),
         })
 
         if set(self._tools)!=set(permitted("agenda",propose=True)) or any(
@@ -83,6 +92,11 @@ class ToolRegistry:
         return {name: list(tool.arguments) for name, tool in self._tools.items()
                 if name in permitted("agenda",propose=mode=="propose")}
 
+    def remaining(self, catalog, observations):
+        """Expose only authorized, unconsumed steps whose evidence is present."""
+        return {name: fields for name, fields in catalog.items()
+                if name not in observations and self._tools[name].ready(observations)}
+
     def call(self, session, mode, scope, name, args, observations, agenda=None):
         tool = self._tools.get(name)
         if tool is None or name not in permitted("agenda",propose=mode=="propose"):
@@ -91,7 +105,7 @@ class ToolRegistry:
             raise Rejected("arguments_outside_user_scope")
         if name in observations:
             raise Rejected("repeated_tool_call")
-        if tool.kind == "preview" and not observations.get("tasks.conflicts", {}).get("hasSuggestion"):
+        if not tool.ready(observations):
             raise Rejected("preview_without_observed_conflict")
         if agenda is not None:
             if name not in AGENDA_READ or mode != "inspect":
@@ -335,13 +349,19 @@ class AgentLoop:
                         frame["reviewProgress"]["correction"]={"code":"missing_evidence"}
                     if repeat_feedback is not None:
                         frame["reviewProgress"]["correction"]=repeat_feedback.copy()
+                if not project:
+                    frame["tools"]=self._tools.remaining(catalog, observations)
+                    if required:
+                        frame["requiredObservations"]=[k for k in required if k not in observations]
                 if missing_feedback:
                     # 模型过早结束时仅返回缺失的观察，不扩大授权或重放已读工具。
                     frame["missingObservations"]=missing_feedback
                     frame["tools"]={k:catalog[k] for k in missing_feedback}
                 if experience_hint and experience_hint["preferredTool"] in frame["tools"]:
                     frame["experienceHint"]=experience_hint
-                raw=self._planner(frame,stop)
+                # Never expose live nested observation or contract objects to
+                # a planner. Dispatch rechecks the host-owned prerequisites.
+                raw=self._planner(deepcopy(frame),stop)
                 active()
                 try:
                     call = parse_step(raw)

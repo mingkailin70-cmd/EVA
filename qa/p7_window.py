@@ -242,7 +242,7 @@ def screen(output, model, port, key, deadline, *, native=None):
     return dict(attempted=count, ledger=path.name, complete=True)
 
 
-def candidate_window(output, name="neutrino-2", *, matrix=False):
+def candidate_window(output, name="neutrino-2", *, matrix=False, host=False):
     import socket
     from qa.sse_telemetry import local_completion
     llama=name in LLAMA_MODELS
@@ -276,7 +276,10 @@ def candidate_window(output, name="neutrino-2", *, matrix=False):
                     time.sleep(.25)
             ready=time.monotonic()
             identify(port,proc.pid,key,name)
-            if matrix:
+            if host:
+                from qa.p7_host_trial import worker as host_worker
+                metrics=host_worker(output,name,begin+83,port=port,key=key,proc=proc)
+            elif matrix:
                 metrics=screen(output,name,port,key,begin+83)
             else:
                 budget=min(40,83-(time.monotonic()-begin))
@@ -301,6 +304,16 @@ def worker(output):
             and (output/"permit").is_file(), "missing controller")
     model=(output/"permit").read_text("ascii")
     (output/"permit").unlink()
+    if model=="host-neutrino-2":
+        return candidate_window(output,host=True)
+    if model=="host-qwen":
+        from qa.p7_host_trial import worker as host_worker
+        with resource_window() as stats:
+            begin=time.monotonic()
+            metrics=host_worker(output,"qwen",begin+83)
+        result=dict(model="qwen",scored=False,resources=stats,setup_seconds=metrics["ready"]-begin,decode=metrics)
+        (output/"summary.json").write_text(json.dumps(result,indent=2),"utf8")
+        return
     if model in ("neutrino-2","screen-neutrino"):
         return candidate_window(output, matrix=model=="screen-neutrino")
     if model in LLAMA_MODELS:
@@ -347,7 +360,19 @@ def worker(output):
 
 
 def launch(model="qwen", *, admit=None):
-    frozen()
+    if model in ("host-neutrino-2","host-qwen"):
+        from qa import p7_host_trial as trial
+        from qa.evaluation_dispatch import quota
+        quota()
+        previous_admit=admit
+        def admit():
+            quota()
+            require(trial.pending(LAB/"results",model[5:],trial.revision(),trial.groups()),"no host work")
+            hardware_idle()
+            if previous_admit is not None:
+                previous_admit()
+    else:
+        frozen()
     require(not subprocess.check_output(["git","status","--porcelain"],cwd=TREE),"dirty tree")
     with exclusive(TREE/"state/qa-model-window.lock"):
         if model in LLAMA_MODELS or model=="screen-qwen":
@@ -368,7 +393,7 @@ def launch(model="qwen", *, admit=None):
         if model=="screen-neutrino":
             require(not list((LAB/"results").glob("neutrino-2-512-*.jsonl")), "prior screen exists")
             require(list(pending(frozen(), matrix_path("neutrino-2"))), "matrix already finished")
-        if model in ("neutrino-2","screen-neutrino"):
+        if model in ("neutrino-2","screen-neutrino","host-neutrino-2"):
             fermion_config()
         hardware_idle()
         output=LAB/"results"/("pilot-"+secrets.token_hex(8))
@@ -382,7 +407,9 @@ def launch(model="qwen", *, admit=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:]==["--check-fermion"]:
+    if len(sys.argv)==3 and sys.argv[1]=="--host-trial" and sys.argv[2] in ("qwen","neutrino-2"):
+        launch("host-"+sys.argv[2])
+    elif sys.argv[1:]==["--check-fermion"]:
         fermion_config()
         print("Offline assets verified; no inference")
     elif len(sys.argv)==3 and sys.argv[1]=="--screen" and sys.argv[2] in LLAMA_MODELS:

@@ -6,10 +6,10 @@ BEIJING = timezone(timedelta(hours=8))
 DIGITS = dict(zip("零一二三四五六七八九", range(10))) | {"〇": 0, "两": 2}
 NUMBER = r"[0-9零〇一二两三四五六七八九十]{1,3}"
 RELATIVE = re.compile(rf"(半小时|({NUMBER})\s*(分钟|小时))\s*后")
-CALENDAR = re.compile(
-    rf"(今天|明天|后天|今晚上?)\s*(上午|早上|中午|下午|晚上)?\s*"
-    rf"({NUMBER})\s*(?:[:：]\s*([0-9]{{2}})|点(?:\s*(半|[一三13]刻|{NUMBER}\s*分))?)"
-)
+_DAY = r"(今天|明天|后天|今晚上?)"
+_CLOCK = (rf"(上午|早上|中午|下午|晚上)?\s*"
+          rf"({NUMBER})\s*(?:[:：]\s*([0-9]{{2}})|点(?:\s*(半|[一三13]刻|{NUMBER}\s*分))?)")
+CALENDAR = re.compile(_DAY + r"\s*" + _CLOCK)
 POLITE = r"(?:请\s*)?(?:帮我\s*)?"
 REQUEST = re.compile(POLITE + r"(?:提醒我|(?:设|设置|添加|创建)(?:一?个)?提醒)\s*[：:,，]?\s*")
 AFTER_TIME = re.compile(r"\s*[,，]?\s*" + POLITE + r"提醒我\s*[,，:：]?\s*")
@@ -126,6 +126,10 @@ def parse(text, now=None):
         if not 1 <= minutes <= 7 * 24 * 60:
             raise ValueError("相对提醒时间请设在未来 1 分钟至 7 天内。")
         return now + timedelta(minutes=minutes), title.strip()
+    return _calendar_due(m, now, now), title.strip()
+
+
+def _calendar_due(m, anchor, now):
     day, period, digits, numeric_minutes, word_minutes = m.groups()
     hour = number(digits)
     minute = int(numeric_minutes) if numeric_minutes else 0
@@ -144,15 +148,17 @@ def parse(text, now=None):
             hour += 12
     if not (0 <= hour < 24 and 0 <= minute < 60):
         raise ValueError("提醒时间无效，请使用 0–23 时、0–59 分。")
-    due = (now + timedelta(days={"今天": 0, "今晚": 0, "今晚上": 0, "明天": 1, "后天": 2}[day])).replace(
+    due = (anchor + timedelta(days={"今天": 0, "今晚": 0, "今晚上": 0, "明天": 1, "后天": 2}[day])).replace(
         hour=hour, minute=minute, second=0, microsecond=0)
     if due <= now:
         raise ValueError("这个时间已经过去，请换一个未来时间。")
-    return due, title.strip()
+    return due
+
 
 SHIFT = re.compile(
-    rf"(?:请|帮我)?(?:把提醒)?(提前|推迟|延后|往前挪|往后挪|往后推)"
-    rf"\s*(半小时|({NUMBER})\s*(分钟|小时|天))"
+    POLITE + r"(?:把?(?:提醒时间|提醒|时间))?\s*(?:"
+    rf"(提前|推迟|延后|往前挪|往后挪|往后推)\s*(半小时|({NUMBER})\s*(分钟|小时|天))"
+    rf"|(?:改到|改成|改为|调整到|换成)\s*(?P<replacement>(?:{_DAY}\s*)?{_CLOCK}))"
     r"(?:[，, ]+(?:其他|内容|事项|标题)(?:不变|别改|保持不变))?[。！!]?"
 )
 
@@ -162,13 +168,24 @@ def shift(text, due, title, now):
     match = SHIFT.fullmatch(text.strip())
     if not match:
         return None
-    direction, value, digits, unit = match.groups()
+    if due <= now:
+        raise ValueError("提醒时间已过，请重新指定。")
+    if replacement := match["replacement"]:
+        # Explicit days refer to the current turn; clock-only edits retain the
+        # draft's Beijing calendar date, even after a previous midnight shift.
+        calendar = CALENDAR.fullmatch(replacement)
+        anchor = now.astimezone(BEIJING)
+        if calendar is None:
+            calendar = CALENDAR.fullmatch("今天" + replacement)
+            anchor = due.astimezone(BEIJING)
+        return _calendar_due(calendar, anchor, now), title
+    direction, value, digits, unit = match.group(1, 2, 3, 4)
     minutes = 30 if value == "半小时" else number(digits) * {"分钟": 1, "小时": 60, "天": 1440}[unit]
     if not 1 <= minutes <= 7 * 24 * 60:
         raise ValueError("请将调整幅度设在 1 分钟至 7 天内。")
     if direction in ("提前", "往前挪"):
         minutes = -minutes
     adjusted = due + timedelta(minutes=minutes)
-    if due <= now or adjusted <= now:
+    if adjusted <= now:
         raise ValueError("提醒时间已过，请重新指定。")
     return adjusted, title
