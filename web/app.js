@@ -495,7 +495,8 @@ window.addEventListener('storage',e=>{
   if(!e.key||e.key===turnKey(session)||['eva.activeSession','eva.projectRegistryChanged','eva.accessChanged'].includes(e.key))clearToolCard()
 })
 el('access').addEventListener('change',()=>clearToolCard())
-function chatSources(box,call,current,query){
+function chatSources(box,call,current,query,ranked){
+  const choices=new Map(), observed=new Set()
   let task=null,busy=false,closed=false,reportEnabled=false
   const live=()=>!closed&&current()
   const pane=lifeNode(box,'div','')
@@ -543,8 +544,8 @@ function chatSources(box,call,current,query){
     button(controls,'确认新建 Word 文档',()=>decide(true))
     button(controls,'取消保存',()=>decide(false))
   }
-  function add(row,url){
-    button(row,'核对原页',async b=>{
+  function add(row,url,id){
+    const prepare=async (reason='')=>{
       if(controls.childElementCount){status.textContent='请先处理当前预览。';return}
       if(!task){
         const started=await call({action:'compare_start',term:query})
@@ -555,16 +556,25 @@ function chatSources(box,call,current,query){
       const t=await call({action:'compare_prepare',id:task,url})
       if(!live())return
       if(t.verify!==true||t.url!==url||t.term!==query)throw Error('原页范围不一致。')
-      status.textContent='确认后将访问 '+url+'，在本机匹配“'+query+'”。'
+      status.textContent=reason+'确认后将访问 '+url+'，在本机匹配“'+query+'”。'
       button(controls,'确认读取此原页',async()=>{
         controls.replaceChildren()
         const r=await call({action:'direct_read',id:t.id,nonce:t.nonce})
         if(!live())return
         const page=r.pages?.[0]
         if(r.status!=='explicit_url_observed'||r.trust!=='origin_tls'||page?.url!==url)throw Error('无法验证来源。')
+        observed.add(url)
         b.remove()
         for(const part of page.passages)lifeNode(row,'blockquote',part.text)
         status.textContent=page.passages.length?'已读原页，摘录内容尚未核实。':'原页没有匹配摘录，可换一个来源。'
+        if(!page.passages.length&&observed.size<4){
+          const remaining=ranked.map(key=>choices.get(key)).filter(x=>x&&!observed.has(x.url))
+          const next=remaining.find(x=>new URL(x.url).hostname!==new URL(url).hostname)||remaining[0]
+          if(next){
+            await next.prepare('本页未命中。已按标题匹配选出另一候选，尚未访问。')
+            return
+          }
+        }
         if(page.passages.length&&!reportEnabled)status.textContent+=' 本机未开启报告输出。'
         if(reportEnabled&&page.passages.length&&!pane.querySelector('[data-report]')){
           button(pane,'预览原页摘录报告',async()=>{if(!controls.childElementCount)await preview()}).dataset.report='preview'
@@ -576,7 +586,9 @@ function chatSources(box,call,current,query){
         controls.replaceChildren()
         status.textContent='已取消读取。'
       })
-    })
+    }
+    const b=button(row,'核对原页',()=>prepare())
+    choices.set(id,{url,prepare})
   }
   return {add,close}
 }
@@ -739,7 +751,8 @@ function showToolCard(p,owner,turn){
       if(web){
         if(r.queries?.length!==1||r.queries[0]!==approvedQuery||!Object.hasOwn(r.search_receipts||{},approvedQuery))throw Error('未获得对应的搜索回执。')
         let count=0
-        if(Array.from(query).length<=60)sources=chatSources(box,call,current,query)
+        if(Array.from(query).length<=60)sources=chatSources(box,call,current,query,
+          r.title_match_hint?.query===query?r.title_match_hint.candidate_ids:[])
         for(const hit of r.hits||[]){
           let url
           try{url=new URL(hit.url)}catch{continue}
@@ -753,7 +766,7 @@ function showToolCard(p,owner,turn){
           if(cue?.query_terms>0&&Number.isInteger(cue.matched_terms)){
             lifeNode(row,'small',' · 标题匹配 '+cue.matched_terms+'/'+cue.query_terms+' 个检索词片段，正文未核实')
           }
-          sources?.add(row,hit.url)
+          sources?.add(row,hit.url,hit.id)
         }
         msg.textContent=count?'Bing 返回 '+count+' 条可展示链接，尚未核验原页。':'未找到可展示结果，未切换搜索引擎。'
         if(count){

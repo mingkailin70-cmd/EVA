@@ -136,8 +136,8 @@ class Scripted:
                 assert data=={"question":"资料里的编号是多少？","passages":[{"number":1,"quote":"atlas catalogue 983"}]},data
                 yield '{"answer":"片段给出的编号为983。","sources":[1]}'
                 return
-            assert data=={"titles":[{"number":1,"title":"Atlas handbook"}],"question":"哪个条目看起来像手册？"}
-            yield "第 1 条的标题包含 handbook。"
+            assert data=={"titles":[{"number":1,"title":"Atlas overview"},{"number":2,"title":"Atlas handbook"}],"question":"哪个条目看起来像手册？"}
+            yield "第 2 条的标题包含 handbook。"
             return
         yield "@EV"
         yield "A:" + json.dumps(dict(tool=self.tool, query="atlas"))
@@ -166,15 +166,19 @@ def check(root):
         calls.append(url)
         assert urlsplit(url).hostname=="cn.bing.com"
         assert parse_qs(urlsplit(url).query)["q"]==["atlas"]
-        html='<title>Fixture</title><h2><a href="https://docs.python.org/3/">Atlas handbook</a></h2>'
+        html='<title>Fixture</title><h2><a href="https://developer.mozilla.org/en-US/">Atlas overview</a></h2><h2><a href="https://docs.python.org/3/">Atlas handbook</a></h2>'
         events.append(web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1))
         return html
 
     import origin_reader
+    pages_read=[]
     def read_origin(url, route, guard):
         guard()
-        assert url=="https://docs.python.org/3/"
+        pages_read.append(url)
+        assert url in ("https://docs.python.org/3/","https://developer.mozilla.org/en-US/")
         html="<title>Guide</title><p>Atlas handbook describes a synthetic reference catalogue.</p>"
+        if "mozilla.org" in url:
+            html="<title>Guide</title><p>No matching content on this page.</p>"
         receipt=web.provenance.event(url,html.encode(),"TLSv1.3",b"fixture",1,"article")
         receipt.update(trust="origin_tls",peer="8.8.8.8",addresses=["8.8.8.8"],resolver="dns.google",redirects=0)
         return html,receipt
@@ -271,9 +275,19 @@ def check(root):
                 s.REPORT_OUTPUT=s.project_report.TempOutput(output)
                 def press(label):
                     box.get_by_role("button",name=label,exact=True).click(timeout=4000)
+                box.get_by_role("button",name="核对原页",exact=True).first.click()
+                press("确认读取此原页")
+                expect(box).to_contain_text("已按标题匹配选出另一候选")
+                assert pages_read==["https://developer.mozilla.org/en-US/"]
+                assert not list(Path(output).iterdir())
+                press("取消读取")
+                expect(box).to_contain_text("已取消读取")
+                expect(box.get_by_role("button",name="确认读取此原页")).to_have_count(0)
+                assert pages_read==["https://developer.mozilla.org/en-US/"]
                 press("核对原页")
                 press("确认读取此原页")
                 expect(box.locator("blockquote")).to_contain_text("synthetic reference")
+                assert pages_read==["https://developer.mozilla.org/en-US/","https://docs.python.org/3/"]
                 press("预览原页摘录报告")
                 expect(box).to_contain_text("尚未写入")
                 assert not list(Path(output).iterdir())
@@ -287,7 +301,7 @@ def check(root):
             box.locator("input[type=checkbox]").check()
             page.fill("#query","哪个条目看起来像手册？")
             page.click("#send")
-            expect(box).to_contain_text("第 1 条的标题包含 handbook")
+            expect(box).to_contain_text("第 2 条的标题包含 handbook")
             assert key not in s.research_desk.jobs
             with closing(s.connect()) as db:
                 assert not db.execute("select 1 from messages where content like '%手册%' or content like '%handbook%'").fetchone()
