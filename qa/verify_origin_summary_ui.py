@@ -48,8 +48,8 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
                 return response.value
             def replay(payload):
                 return page.request.post(origin+'/api/agent/research-desk',data=payload,headers={'Origin':origin})
-            def start():
-                page.fill('#direct-term','Python')
+            def start(term='Python'):
+                page.fill('#direct-term',term)
                 r=click('#compare-start')
                 assert r.ok
                 expect(state).to_contain_text('比较任务已建立')
@@ -61,11 +61,11 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
                 assert r.ok and r.json()['verify'] is True and len(calls)==before
                 expect(page.locator('#direct-state')).to_contain_text(url)
                 return r
-            def readurl(url):
+            def readurl(url, expected='Python matching'):
                 before=len(calls);prepare(url)
                 r=click('#direct-next')
                 assert r.ok and len(calls)==before+1 and calls[-1]==url
-                expect(page.locator('#direct-output')).to_contain_text('Python matching')
+                expect(page.locator('#direct-output')).to_contain_text(expected)
                 return r
             a='https://docs.python.org/a'
             b='https://developer.mozilla.org/b'
@@ -156,13 +156,24 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
                 s.research_desk.compares[key]["until"]=time.monotonic()-1
             r=click('#compare-review');assert r.status==409 and len(calls)==5
             assert not s.research_desk.compares.get(key)
+            key,session=start('Unrelatedtopic')
+            readurl(a, '没有匹配段落')
+            r=click('#compare-review')
+            assert r.ok and r.json()['recovery']['report_ready'] is False
+            page.fill('#terms','existing')
+            page.get_by_role('button',name='修改搜索关键词').click()
+            expect(page.locator('#terms')).to_be_focused()
+            expect(page.locator('#terms')).to_have_value('existing')
+            assert len(calls)==6
+            page.click('#compare-stop')
+            expect(state).to_contain_text('清空')
             # Actual second Edge tab changes local session signal; original clears/cancels.
             key,session=start();readurl(a)
             page2=page.context.new_page();page2.goto(origin+'/agent')
             page2.evaluate("localStorage.setItem('eva.activeSession','compare-fixture-other')")
             expect(state).to_contain_text('会话已切换')
             assert replay(dict(session=session,action='compare_review',id=key)).status==409
-            assert len(calls)==6
+            assert len(calls)==7
             page2.close()
             assert not errors
             print('Edge: comparison create/preview 0 network; each confirm 1 synthetic origin; single no pair, two distinct candidate pair, no independence/claim; duplicate/cross-owner/replay/cancel/route/expiry/session 409, client records and invalid TLS 422, pending canceled, JS errors 0')

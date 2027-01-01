@@ -1109,6 +1109,15 @@ function offerVerification(box,link,word){
       if(matched<2)put(compareOut,'p',matched===0?'已读取页面，但没有匹配的原站摘录，证据不足。':'仅有一份匹配的原站摘录，证据不足，不能双源比较。');
       else if(!r.candidate_pairs.length)put(compareOut,'p','已有两份或更多匹配摘录，可逐页对照；但下列排除依据使它们不能组成双源候选，不属于独立可信证据。');
       else put(compareOut,'p','候选对只供比较摘录，来源独立性及事实均未证实。');
+      if(!matched && r.recovery?.state==='no_matching_origin_excerpt'){
+        put(compareOut,'p','可换一组公开关键词再查。请先预览外发内容，确认后才会搜索。');
+        const retry=put(compareOut,'button','修改搜索关键词');
+        retry.type='button';
+        retry.onclick=()=>{
+          if(comparison!==c || ticket)return;
+          $('terms').focus();
+        };
+      }
       for(const o of r.observations){
         put(compareOut,'p',o.publisher+' · '+o.url+' · '+o.trust);
         put(compareOut,'small','正文 SHA-256 '+o.body_sha256+' · '+o.observed_at);

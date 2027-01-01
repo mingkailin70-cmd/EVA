@@ -163,6 +163,20 @@ class ResearchDesk:
         with self.lock:
             if not valid_locked():
                 raise PermissionError()
+            # 证据不足仅给宿主下一步，不改变证据、不自动传输查询。
+            if result["matching_origin_publisher_count"] == 0:
+                result["recovery"] = {
+                    "state": "no_matching_origin_excerpt",
+                    "report_ready": False,
+                    "action": "prepare",
+                    "query_requires_user_review": True,
+                    "search_requires_confirmation": True,
+                    "existing_discovery_option": "followup_prepare_if_available",
+                    "message": "原站已观察，但未找到主题匹配的原文摘录。"
+                               "请明确新的检索词并确认后重新搜索；"
+                               "若原搜索仍允许第二轮，可先预览改词。"
+                               "这不代表该事实不存在。",
+                }
             if issue:
                 c.pop("evaluating",None)
                 c.pop("review",None)

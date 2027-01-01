@@ -78,3 +78,61 @@ class FollowupTests(TestCase):
         self.assertEqual(len(self.calls),3)
         self.assertFalse(result.get("draft"))
         self.assertEqual(result["sources"],[])
+
+    def test_no_origin_excerpt_recovery_uses_existing_confirmation(self):
+        # 合成正文不匹配，模拟原站传输；真实接口验证证据、授权和第二轮。
+        import origin_reader
+        from source_receipt import event
+        key, discovered = self.start()
+        url = discovered["hits"][0]["url"]
+        reads = []
+
+        def unrelated(u, route, guard):
+            guard()
+            reads.append(u)
+            body = "<html><head><title>General guide</title></head><body><p>A broad public overview with no specific requested material.</p></body></html>"
+            receipt = event(u, body.encode(), "TLSv1.3", b"fixture", 1, "article")
+            receipt.update(trust="origin_tls", peer="8.8.8.8", addresses=["8.8.8.8"],
+                           resolver="dns.google", redirects=0)
+            return body, receipt
+
+        task = self.d.compare_start("owner", "Python")["id"]
+        with patch.object(origin_reader, "read", side_effect=unrelated):
+            pending = self.call(task, "compare_prepare", url=url)
+            self.assertEqual(reads, [])
+            result = self.call(pending["id"], "direct_read", nonce=pending["nonce"])
+            self.assertEqual(result["sources"], [])
+            review = self.call(task, "compare_review")
+            self.assertEqual(reads, [url])
+            self.assertEqual(len(self.calls), 1)
+        self.assertEqual(review["matching_origin_publisher_count"], 0)
+        self.assertFalse(review["claim_proven"])
+        self.assertNotIn("review", review)
+        hint = review["recovery"]
+        self.assertEqual(hint["state"], "no_matching_origin_excerpt")
+        self.assertFalse(hint["report_ready"])
+        self.assertEqual(hint["action"], "prepare")
+        self.assertTrue(hint["query_requires_user_review"])
+        self.assertTrue(hint["search_requires_confirmation"])
+        self.assertEqual(hint["existing_discovery_option"], "followup_prepare_if_available")
+        self.assertNotIn("nonce", hint)
+        self.assertNotIn("query", hint)
+        # 明确的新检索词使用原second-pass票据，预览和撤销都不额外发送。
+        proposal = self.call(key, "followup_prepare", query="second guide")
+        self.assertEqual(len(self.calls), 1)
+        self.call(key, "cancel")
+        with self.assertRaises(PermissionError):
+            self.call(key, "followup", nonce=proposal["nonce"])
+        self.assertEqual(len(self.calls), 1)
+        # 原任务撤销后提示不附带执行权；另起普通原搜索仍须确认。
+        self.call(task, "compare_cancel")
+        with self.assertRaises(PermissionError):
+            self.call(task, "compare_review")
+        fresh = self.d.request("owner", dict(action=hint["action"], query="second guide"))
+        self.assertEqual(len(self.calls), 1)
+        final = self.call(fresh["id"], "search", query=fresh["query"])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(final["sources"], [])
+        self.assertEqual(final["queries"], ["second guide"])
+        self.assertEqual(len(final["hits"]), 2)
+        self.assertEqual(reads, [url])
