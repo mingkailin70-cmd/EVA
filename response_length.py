@@ -84,10 +84,21 @@ _BRIEF = re.compile(
 )
 
 
-def prefers_brief(text):
+_SHORTEN = re.compile(
+    r"(?:请)?(?:把(?:刚才的?|上面(?:的)?|上一条)(?:答复|回答|内容)?)?(?:再|更)?"
+    r"(?:(?:精简|简短|简洁|简明|简略|扼要|短)(?:一?点|一些|些|一下)|"
+    r"(?:说|写|答)(?:得)?(?:短|简短|简单|简洁)(?:一?点|些)|"
+    r"(?:简短|简洁|简明|简要|扼要)(?:回答|回复|概括|说明))"
+    r"(?:吧|好吗|可以吗)?"
+)
+
+
+def prefers_brief(text, *, has_history=False):
     """A standalone style request sets a soft target, never a hard user limit."""
     if any(c in text for c in ('"', '“', '「', '『', '‘', '`', '《')) or re.search(_COUNT+r"\s*个?字",text):
         return False
+    if has_history and _SHORTEN.fullmatch(text.strip().rstrip("。！!？?")):
+        return True
     parts=re.split(r"[，,。；;！!？?\n]",text.strip().rstrip("。！!？?"))
     return len(parts)>1 and any(_BRIEF.fullmatch(p.strip()) for p in (parts[0],parts[-1]))
 
@@ -114,9 +125,9 @@ def answer_style(user, *, automatic, draft, cap, brief):
 def style_instruction(style):
     # Keep model-facing policy out of verbatim user text and tool arguments.
     if style=="default":
-        return "\n普通直答用一段话，尽量120字内，先给结论，保留必要条件。"
+        return "\n普通直答先给结论，再补必要条件和风险，目标120字内。省略开场、复述和结尾邀约。"
     if style=="requested":
-        return "\n直答请用一段话，尽量在120字内完成，不加标题或延伸阅读。保留必要条件和风险提示。"
+        return "\n用户要求简明。普通直答目标120字内，一段成文。若是精简上轮，保留各项必要事实、否定、数字、条件和安全提示，遵循最新更正。先删客套、重复和举例，不增补新建议。工具协议与参数保持完整。"
     return ""
 
 
@@ -126,7 +137,7 @@ def track_brief(stream, eligible, info, stop, style="requested"):
         size+=len(part)
         yield part
     if size and not stop.is_set() and eligible():
-        info.update(style=style,targetChars=120,chars=size,withinTarget=size<=120,revised=False)
+        info.update(style=style() if callable(style) else style,targetChars=120,chars=size,withinTarget=size<=120,revised=False)
 
 
 def instruction(cap):

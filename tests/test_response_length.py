@@ -65,6 +65,28 @@ class Length(unittest.TestCase):
         self.assertFalse(info["withinTarget"])
         self.assertNotIn("withinLimit",info)
 
+    def test_followup_style_is_explicit_and_contextual(self):
+        from response_length import prefers_brief, answer_style
+        for q in ("再短一点。", "请把上一条回答精简一下", "说得简单点吧", "简明回答"):
+            self.assertFalse(prefers_brief(q))
+            brief = prefers_brief(q, has_history=True)
+            self.assertTrue(brief)
+            self.assertEqual(answer_style(q, automatic=False, draft=None, cap=None, brief=brief), "requested")
+            self.assertIsNone(answer_style(q, automatic=True, draft={"id":"x"}, cap=None, brief=brief))
+        for q in ("再短一点的路线", "不要精简一下", "翻译“简明回答”", "短一点，限三十字", "完整保留原文"):
+            self.assertFalse(prefers_brief(q, has_history=True))
+
+    def test_style_resolved_after_history_load(self):
+        from response_length import track_brief
+        style = None
+        def stream():
+            nonlocal style
+            style = "requested"
+            yield "answer"
+        info = {}
+        self.assertEqual(list(track_brief(stream(), lambda: bool(style), info, Event(), lambda: style)), ["answer"])
+        self.assertEqual(info["style"], "requested")
+
     def test_spelled_out_caps(self):
         from response_length import prefers_brief
         for token,n in (("两",2),("十",10),("十八",18),("三十",30),("两百",200),

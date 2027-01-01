@@ -1445,7 +1445,6 @@ class Handler(BaseHTTPRequestHandler):
         excluded=chat_capabilities.excluded_adapters(user)
         text_only=bool(excluded and not chat_capabilities.model_catalog(excluded))
         cap=response_length.limit(user)
-        brief=cap is None and response_length.prefers_brief(user)
         style=None
         length_info={}
         prepared = None
@@ -1475,6 +1474,7 @@ class Handler(BaseHTTPRequestHandler):
             guide=chat_capabilities.chat_guide(bool(draft),False,excluded=excluded)
             if cap is not None:
                 profile+=response_length.instruction(cap)
+            brief=cap is None and response_length.prefers_brief(user,has_history=bool(current["messages"]))
             style=response_length.answer_style(user,automatic=automatic and not current["messages"],draft=draft,cap=cap,brief=brief)
             profile+=guide+response_length.style_instruction(style)
             if automatic and not text_only:
@@ -1539,10 +1539,10 @@ class Handler(BaseHTTPRequestHandler):
             checked=response_length.enforce(parts,cap,
                 lambda:not (proposal or diagnostics.get("failure")),length_info,stop)
             guarded=chat_capabilities.guarded_answer(checked,user,proposal,diagnostics,length_info)
-            if brief or (automatic and cap is None):
+            if cap is None:
                 return response_length.track_brief(guarded,
                     lambda:bool(style) and not (proposal or diagnostics or draft),length_info,stop,
-                    "requested" if brief else "default")
+                    lambda:style)
             return guarded
 
         withheld=False
