@@ -6,6 +6,28 @@ from chat_capabilities import PendingDrafts, reference_day, date_label
 
 
 class Agenda(unittest.TestCase):
+    def test_explicit_contrast_keeps_tool_and_replaces_date(self):
+        from chat_capabilities import scope_edit, AGENDA, ScopeQuestion
+        now = datetime(2028, 2, 28, 12, tzinfo=timezone.utc)
+        day = reference_day(now)
+        self.assertEqual(date_label(day, "明日"), "2028-02-29")
+        with self.assertRaises(ValueError):
+            date_label(day, "未知时段")
+        cards = PendingDrafts()
+        for tool in AGENDA:
+            for text in ("不是今天，是明天。", "不对，别查今日，改查明日", "不看今天只看明天"):
+                token = cards.issue("test", dict(tool=tool,query="今天"), (), day=day)
+                revised = cards.revise_scope("test", token, (), scope_edit(text), at=now)
+                self.assertEqual((revised["tool"],revised["query"],revised["dateLabel"]),
+                                 (tool,"明天","2028-02-29"))
+                self.assertIsNone(cards.consume("test",token,(),at=now))
+        for text in ("不是今天，是今日", "不是今天，是明天上午", "不是今天，是明天吗？",
+                     "翻译：不是今日，是明日", "别查今天，改查明天，再发给同事", "不是今天"):
+            self.assertIsNone(scope_edit(text))
+        key = cards.issue("test",dict(tool="plan.review",query="今天"),(),day=day)
+        question = cards.revise_scope("test",key,(),scope_edit("不是今天，而是明天"),at=now)
+        self.assertIsInstance(question, ScopeQuestion)
+
     def test_approval_across_midnight(self):
         before=datetime(2026,12,31,15,59,59,tzinfo=timezone.utc)
         after=datetime(2026,12,31,16,0,tzinfo=timezone.utc)

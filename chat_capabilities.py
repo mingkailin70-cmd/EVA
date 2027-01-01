@@ -99,6 +99,9 @@ def reference_day(now):
 
 
 def date_label(day, scope):
+    scope = SCOPE_ALIASES.get(scope, scope)
+    if scope not in (*SCOPES, "下周"):
+        raise ValueError("unsupported date scope")
     if scope=="下周":
         begin=day+timedelta(days=7-day.weekday())
         return f"{begin} 至 {begin+timedelta(days=6)}"
@@ -169,10 +172,16 @@ def cancels_preview(text):
 
 
 _DATE_TERMS = frozenset(SCOPE_ALIASES).union(*(CATALOG[name].choices for name in DATED))
+_DATE_PATTERN = "|".join(map(re.escape, sorted(_DATE_TERMS)))
+_SCOPE_CORRECTION = re.compile(
+    r"(?:不对[，,]\s*)?(?:不是|不要看|别查|不看|不查)\s*(" + _DATE_PATTERN + r")"
+    r"\s*[，,；;]?\s*(?:而是|是|要看|只看|只查|改查|改看|改为|改成|换成)\s*("
+    + _DATE_PATTERN + r")"
+)
 _SCOPE_EDIT = re.compile(
     r"(?:请|帮我)?(?:把)?(?:时间范围|查询范围|范围|时段|日期|时间)?"
     r"(?:改成|调整到|改为|换成|缩小到|缩到|扩大到|只看|只查|仅看|仅查)"
-    r"\s*(" + "|".join(map(re.escape,sorted(_DATE_TERMS))) + r")(?:剩下的时间|剩余时间)?[。！!]?"
+    r"\s*(" + _DATE_PATTERN + r")(?:剩下的时间|剩余时间)?[。！!]?"
 )
 
 
@@ -181,6 +190,12 @@ def scope_edit(text):
     plain = text.strip().rstrip("。！!")
     if plain in _DATE_TERMS:
         return plain
+    correction = _SCOPE_CORRECTION.fullmatch(plain)
+    if correction:
+        old, new = correction.groups()
+        if SCOPE_ALIASES.get(old, old) != SCOPE_ALIASES.get(new, new):
+            return new
+        return None
     match = _SCOPE_EDIT.fullmatch(text.strip())
     if match:
         return match[1]
