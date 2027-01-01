@@ -23,6 +23,7 @@ OUT = ROOT / "state/local-regression"
 SUITES = {
     "receipts": ("tests/test_claim_streaming.py", "chat_capabilities.py",
                  "reminder_preview.py", "agent_loop.py"),
+    "length": ("tests/test_response_length.py", "response_length.py"),
     "weekly": ("tests/test_weekly_report_docx.py", "project_report.py", "local_projects.py",
                "project_port.py", "project_files.py", "server.py"),
     "edge": ("tests/test_report_card.py", "web/agent.html", "web/project-preview.js",

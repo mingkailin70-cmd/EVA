@@ -17,6 +17,15 @@ class Length(unittest.TestCase):
         for source in ("解释『示例，限三字", "翻译‘原话，限七字", "解释`示例，限五字"):
             self.assertIsNone(limit(source))
 
+    def test_full_width_and_colon_instruction_boundaries(self):
+        self.assertEqual(limit("请用２０字以内回答：什么是热传导？"), 20)
+        self.assertEqual(limit("最多三十字:概括“限五字：禁止入内”"), 30)
+        self.assertEqual(limit("描述晚霞，最多１２０字"), 120)
+        for text in ("分析告示：限２０字", "翻译「限２０字：面向新人」",
+                     "最多２０字：举例，限３０字", "限３０字，最多１０字，解释原理",
+                     "请解释 ２０ 字内回答的含义"):
+            self.assertIsNone(limit(text))
+
     def test_immediate(self):
         def stream():
             yield "a"

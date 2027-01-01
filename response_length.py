@@ -2,6 +2,7 @@
 import re
 # Only standalone constraints at the boundary, not numbers inside quoted material.
 _DIGITS = "零一二三四五六七八九"
+_WIDTH = str.maketrans("０１２３４５６７８９", "0123456789")
 _COUNT = r"([1-9][0-9]{0,3}|[零一二三四五六七八九两十百千]{1,8})"
 _MAX = re.compile(r"(?:请)?(?:全文|总共|回答|回复|输出|字数|总字数|正文|答案)?"
                   r"(?:不超过|最多|至多|限|控制在)\s*" + _COUNT + r"\s*(?:个)?字(?:符)?(?:以内|内)?")
@@ -38,7 +39,7 @@ def _count(value):
 
 
 def limit(text):
-    text=text.strip().rstrip("。！!？?")
+    text=text.translate(_WIDTH).strip().rstrip("。！!？?")
     if "```" in text:
         return None
     # Ignore punctuation and limits inside quoted material, including nested quotes.
@@ -57,12 +58,19 @@ def limit(text):
     if closing:
         return None
     clauses = re.split(r"[，,。；;！!？?\n]", "".join(protected))
+    # A colon introducing the task is meaningful only after a complete
+    # leading instruction. Never treat a quoted/example suffix as a command.
+    head, *tail = re.split(r"[:：]", clauses[0], maxsplit=1)
+    if tail and (_MAX.fullmatch(head.strip()) or _IN.fullmatch(head.strip())):
+        clauses[:1] = [head, tail[0]]
     if len(clauses)<2:
         return None
     values = set()
-    for part in (clauses[0],clauses[-1]):
+    for index, part in enumerate(clauses):
         match = _MAX.fullmatch(part.strip()) or _IN.fullmatch(part.strip())
         if match:
+            if index not in (0, len(clauses)-1):
+                return None
             count=_count(match[1])
             if count is None:
                 return None
@@ -122,7 +130,7 @@ def track_brief(stream, eligible, info, stop, style="requested"):
 
 
 def instruction(cap):
-    return f"\n仅输出所需成品，含标点和空格最多{cap}字符。保留原意、限定条件、必要风险提示，勿添加说明。"
+    return f"\n仅普通直答限{cap}字，标点和空格也计数。按用户要求的格式拟短答，核对总字数后只输出成品，保留原意、否定、数字、条件和必要风险提示。不要附字数说明。工具协议与参数保持完整。"
 
 
 def enforce(stream,cap,eligible,info,stop):
