@@ -349,3 +349,60 @@ class OutboxTests(unittest.TestCase):
         self.assertIsNone(w.check_inbox())
         with closing(self.f.connect()) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM file_notice_inbox").fetchone()[0], 0)
+
+    def controller(self):
+        from ports.environment.file_notice_session import FileNoticeSession
+        controller = FileNoticeSession(self.f.jobs, "alice")
+        self.addCleanup(controller.close)
+        return controller
+
+    def test_controller_consent_replay_and_revoke(self):
+        c = self.controller()
+        with patch.object(self.f.jobs, "enroll_file_notice", side_effect=AssertionError):
+            n = c.preview(*self.binding[4:7])["nonce"]
+            self.assertEqual(c.decide(n, confirmed=1)["state"], "dismissed")
+            with self.assertRaises(Denied):
+                c.decide(n, confirmed=True)
+        n = c.preview(*self.binding[4:7])["nonce"]
+        def decide(_):
+            try:
+                return c.decide(n, confirmed=True)["token"]
+            except Denied:
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            token, = filter(None, pool.map(decide, range(2)))
+        with self.assertRaises(Denied):
+            c.check("wrong")
+        self.touch()
+        self.assertIn(c.check(token)["state"], ("unread", "pending"))
+        c.revoke(token)
+        with self.assertRaises(Denied):
+            c.check(token)
+
+    def test_controller_expired_and_changed_permissions(self):
+        c = self.controller()
+        with patch.object(c, "clock", return_value=10):
+            n = c.preview(*self.binding[4:7])["nonce"]
+        with patch.object(c, "clock", return_value=70), self.assertRaises(Denied):
+            c.decide(n, confirmed=True)
+        n = c.preview(*self.binding[4:7])["nonce"]
+        with closing(self.f.connect()) as db, db:
+            db.execute("UPDATE memory_acl_epoch SET rev=rev+1 WHERE session='alice'")
+        with self.assertRaises(Denied):
+            c.decide(n, confirmed=True)
+        with self.assertRaises(Denied):
+            c.preview(self.binding[4], "../outside", self.binding[6])
+
+    def test_controller_abandonment_releases_pins_only_for_original_token(self):
+        c = self.controller()
+        n = c.preview(*self.binding[4:7])["nonce"]
+        token = c.decide(n, confirmed=True)["token"]
+        observer = c.watch.observer
+        c._expire("previous")
+        self.assertFalse(observer.closed)
+        c._expire(token)
+        self.assertTrue(observer.closed)
+        self.assertIsNone(observer.handle)
+        self.assertIsNone(observer.root_handle)
+        with self.assertRaises(Denied):
+            c.check(token)

@@ -46,6 +46,7 @@ SUITES = {
     "brief": ("tests/test_brief_recovery.py", "day_plan.py", "proactive.py", "life.py"),
     "inbox": ("tests/test_file_notice_outbox.py", "tests/test_process_notice_outbox.py",
               "index_jobs.py", "ports/event_notice.py", "ports/environment/file_notice_watch.py",
+              "ports/environment/file_notice_session.py",
               "ports/environment/file_notice_outbox.py", "ports/environment/process_notice_outbox.py"),
     "replay": ("tests/test_rsi_archive.py", "tests/test_rsi_replay.py",
                "qa/rsi_archive.py", "qa/rsi_replay.py"),
