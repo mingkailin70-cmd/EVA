@@ -9,7 +9,10 @@ from qa import local_regression as reg
 
 class Regression(unittest.TestCase):
     def test_selection(self):
-        self.assertEqual(reg.select(["chat_capabilities.py"]), ["receipts"])
+        self.assertEqual(reg.select(["chat_capabilities.py"]), ["receipts", "workspace", "scope"])
+        self.assertEqual(reg.select(["date_scope.py"]), ["workspace", "scope"])
+        self.assertEqual(reg.select(["web/agent.js"]), ["workspace"])
+        self.assertEqual(reg.select(["evidence_version_review.py"]), ["artifact"])
         self.assertEqual(reg.select(["project_report.py"]), ["weekly", "edge", "comparison"])
         self.assertEqual(reg.select(["web/mobile-task-card.mjs"]), ["node"])
         self.assertEqual(reg.select(["unexpected", "project_report.py"]), list(reg.SUITES))
