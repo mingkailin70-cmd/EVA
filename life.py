@@ -178,6 +178,24 @@ def goals(db,session):
     return profile_local.active_goals(db,session)
 
 
+def readable_rule(rule):
+    """Skip malformed stored schedules only for passive reads and inbox scans.
+    Mutation and rescheduling checks must still reject unverifiable data.
+    """
+    if (rule["kind"] not in ("reminder","brief","evening","plan")
+            or rule["quiet"] not in (0,1)
+            or not isinstance(rule["label"], str)
+            or not isinstance(rule["clock"], str)
+            or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",rule["clock"])
+            or not (rule["cadence"] in DAYS or
+                    (rule["kind"]=="reminder" and rule["cadence"] in MONTHLY))):
+        return False
+    try:
+        return datetime.fromisoformat(rule["created"]).tzinfo is not None
+    except (ValueError, TypeError):
+        return False
+
+
 def briefing(db, now, *, step_notes=None):
     if step_notes is None:
         from goal_watch import ordered_step_notes
@@ -203,7 +221,12 @@ def briefing(db, now, *, step_notes=None):
     # 周期提醒按现有预计入箱时点展示；简报、回顾和行动建议本身不是待办。
     recurring = []
     horizon = end + timedelta(days=1)
-    for rule in db.execute("SELECT * FROM life_rules WHERE kind='reminder' ORDER BY id"):
+    for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
+        if not readable_rule(rule):
+            result["invalidRules"] = result.get("invalidRules",0)+1
+            continue
+        if rule["kind"] != "reminder":
+            continue
         for scheduled,delivery in occurrences(rule,now):
             if now <= delivery < horizon:
                 recurring.append((delivery,rule['id'],scheduled,rule['label']))
@@ -226,6 +249,8 @@ def summary(data, evening=False):
     a,b,c,d=(len(data[k]) for k in ('late','today','tomorrow','completed'))
     parts=[('晚间回顾' if evening else '今日简报')+' · '+data['day'],
            f"已完成 {d} 项，逾期 {a} 项，今日剩余 {b} 项，明日 {c} 项，未定时间 {data['open']} 项。"]
+    if data.get("invalidRules"):
+        parts.append(f"有 {data['invalidRules']} 条周期计划无法核对，未计入，请检查计划设置。")
     for key,label in [('conflicts','时间冲突'),('late','逾期'),('today','接下来'),('tomorrow','明日'),('completed','今日完成')]:
         if data[key] and (evening or key!='completed'):
             parts.append(label+'：'+'；'.join(x[:90] for x in data[key][:3]))
@@ -269,6 +294,9 @@ def dashboard(db, now):
     result['rules']=[]
     for row in db.execute("SELECT * FROM life_rules ORDER BY id"):
         # 月期的 31 日可能跨过无该日的月份，只在查看下次送达时扩大范围。
+        if not readable_rule(row):
+            result['rules'].append({**dict(row),'next':None,'invalid':True})
+            continue
         future_days=62 if row['cadence'] in MONTHLY else 8
         upcoming=next((t for _,t in occurrences(row,now,future_days=future_days) if t>now),None)
         result['rules'].append({**dict(row),'next':upcoming.isoformat() if upcoming else None})
@@ -310,6 +338,8 @@ def collect(connect,now=None):
             return
         db.execute('BEGIN IMMEDIATE')
         for rule in db.execute('SELECT * FROM life_rules').fetchall():
+            if not readable_rule(rule):
+                continue
             for due,delivery in occurrences(rule,now):
                 if not now-timedelta(hours=24)<delivery<=now:
                     continue

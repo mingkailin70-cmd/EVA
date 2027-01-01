@@ -64,6 +64,8 @@ def _build(db, session, now):
         slots[rounded].append(_short(row["content"],32))
         refs[rounded].append({"kind":"task","id":row["id"]})
     for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
+        if not life.readable_rule(rule):
+            continue
         for _, delivery in life.occurrences(rule, now):
             if margin_start <= delivery < end:
                 window_slots.append(delivery)
@@ -125,19 +127,23 @@ def _build(db, session, now):
         ranked.append(watch)
         action = _watch_action(db, session, now, watch[2], notes)
     if action or goal or brief["open"]:
-        window = _window(now, window_slots)
+        window = None if brief.get("invalidRules") else _window(now, window_slots)
         tools.append("提醒间隔")
         title = "推进个人目标" if goal else "整理未定时间的待办"
         reason = _short(goal) if goal else f"还有 {brief['open']} 项未定时间，可先挑一项确定下一步"
         if action:
             tools.append("目标复查")
             title, reason = action
-        if window:
+        if brief.get("invalidRules"):
+            add(title, reason + "。周期计划未能全部核对，暂不建议具体时段。")
+        elif window:
             add(f"{window} · {title}", reason + "。这段时间未见已登记的提醒，实际是否有空请自行确认。")
         else:
             add(title, reason + "。今天 22:00 前未找到合适的 20 分钟提醒间隔，可另选时间。")
     if brief["tomorrow"] and not urgent:
         add("提前看看明天的安排", _short(brief["tomorrow"][0]) + "。这是明天首条单次提醒。")
+    if brief.get("invalidRules"):
+        add("核对周期计划", f"有 {brief['invalidRules']} 条计划记录异常，未计入本次统计。")
     if not steps:
         add("今天暂时不用排新任务", "没有待处理的逾期事项或今日剩余提醒。")
     summary = (f"今日剩余 {len(brief['today'])} 项定时待办，逾期 {len(brief['late'])} 项。"

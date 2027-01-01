@@ -53,6 +53,8 @@ def _rule_points(db, cutoff, horizon):
     start, end = map(datetime.fromisoformat, (cutoff, horizon))
     rows=[]
     for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
+        if not life.readable_rule(rule):
+            continue
         for scheduled,delivery in life.occurrences(rule,start):
             if start <= delivery < end:
                 due=delivery.astimezone(life.UTC)
