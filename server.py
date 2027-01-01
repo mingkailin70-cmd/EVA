@@ -510,9 +510,37 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
             agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
-            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/discard","/api/chat/reminder","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
+            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/prepare","/api/chat/discard","/api/chat/reminder","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
+
+            if self.path == "/api/chat/prepare":
+                if self.headers.get("Origin")!="http://"+self.headers["Host"]:
+                    return self.output({"error":"请从本机聊天页操作。"},403)
+                if set(payload)!={"session","tool","draftToken","query"}:
+                    raise ValueError()
+                owner=session_key(payload.pop("session"))
+                tool=payload.pop("tool")
+                import project_documents as documents
+                def chat_epoch(session):
+                    with closing(connect()) as db:
+                        return session_memory.epoch(db,session)
+                try:
+                    epoch=chat_epoch(owner)
+                    if tool=="web.search":
+                        from chat_web_adapter import prepare_chat_web
+                        preview=prepare_chat_web(research_desk,DRAFTS,owner,epoch,payload,
+                            current=lambda who,snapshot: chat_epoch(who)==snapshot)
+                    elif tool=="project.search_passages":
+                        from chat_project_adapter import prepare_chat_project
+                        if type(payload["query"]) is not str:raise ValueError()
+                        documents.terms(payload["query"])
+                        preview=prepare_chat_project(GOAL_HOST,PROJECTS,DRAFTS,owner,epoch,payload)
+                    else:
+                        raise ValueError()
+                except (Denied,PermissionError,ProjectRefused,ValueError,documents.ParseRefused):
+                    return self.output({"error":"提议过期或查询范围不可用，请重新提问。"},409)
+                return self.output(preview)
 
             if self.path == "/api/chat/discard":
                 if self.headers.get("Origin")!="http://"+self.headers["Host"]:

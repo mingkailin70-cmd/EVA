@@ -10,6 +10,8 @@ import sqlite3
 import threading
 import time
 
+import life
+
 BJ = timezone(timedelta(hours=8))
 UTC = timezone.utc
 MOVE_RECEIPT_TTL = 86400
@@ -24,15 +26,45 @@ class Move:
     collisions: tuple
 
 
-def pending_rows(db, scope, now, limit):
-    """在统一的北京时间范围内只读取有提醒时间的未完成待办。"""
+def _scope_bounds(scope, now):
     day = now.astimezone(BJ).replace(hour=0, minute=0, second=0, microsecond=0)
     start = day + timedelta(days=1) if scope == "明天" else now
     end = day + timedelta(days={"今天": 1, "明天": 2}.get(scope, 7))
+    return start, end
+
+
+def _minute(value):
+    actual = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if actual.utcoffset() is None:
+        raise ValueError("提醒时间缺少时区，无法核对冲突。")
+    return actual.astimezone(UTC).replace(second=0, microsecond=0)
+
+
+def pending_rows(db, scope, now, limit):
+    """比较真实时刻而非 ISO 字符串，兼容已登记的非 UTC 时区。"""
+    start, end = _scope_bounds(scope, now)
     return db.execute("""
         SELECT id, content, due FROM entries
-        WHERE kind='task' AND done=0 AND due>=? AND due<? ORDER BY due,id LIMIT ?
+        WHERE kind='task' AND done=0 AND julianday(due)>=julianday(?)
+          AND julianday(due)<julianday(?) ORDER BY julianday(due),id LIMIT ?
     """, (start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat(), limit)).fetchall()
+
+
+def _periodic_slots(db, scope, now):
+    """使用原周期调度的实际送达时点；损坏记录不生成可执行改期。"""
+    # 低层测试/无周期表的旧调用方不具备周期功能；正常宿主初始化 life_rules。
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='life_rules'").fetchone():
+        return {}
+    start, end = _scope_bounds(scope, now)
+    slots = {}
+    for rule in db.execute("SELECT * FROM life_rules ORDER BY id"):
+        if not life.readable_rule(rule):
+            raise ValueError("周期提醒记录异常，无法安全核对新时段。")
+        for scheduled, delivered in life.occurrences(rule, now):
+            if start <= delivered < end:
+                slots.setdefault(_minute(delivered), []).append(
+                    (rule["id"], rule["created"], scheduled.isoformat(), rule["label"]))
+    return {key:tuple(values) for key,values in slots.items()}
 
 
 def agenda_preview(db, scope, now, *, conflicts):
@@ -43,7 +75,7 @@ def agenda_preview(db, scope, now, *, conflicts):
     if len(rows)>500:
         return "待办超过 500 条，请缩小时间范围。"
     if conflicts:
-        view,_=inspect_rows(rows,scope)
+        view,_=inspect_rows(rows,scope,_periodic_slots(db,scope,now))
         note=view["text"]
         if "time" in view:
             note+=f"\n最早一组 {view['time']}，共 {view['together']} 条，包括 {view['other']}、{view['title']}。"
@@ -59,34 +91,37 @@ def agenda_preview(db, scope, now, *, conflicts):
 
 def inspect(db, scope, now):
     """只看提醒时间点，不推断活动时长。"""
-    return inspect_rows(pending_rows(db, scope, now, 501), scope)
+    return inspect_rows(pending_rows(db, scope, now, 501), scope, _periodic_slots(db,scope,now))
 
 
-def inspect_rows(rows, scope):
+def inspect_rows(rows, scope, periodic=None):
+    periodic = periodic or {}
     if len(rows) > 500:
         return {"text": "范围内超过 500 条提醒，请缩小时间范围。", "coverageComplete": False}, None
     slots = {}
     for row in rows:
-        slots.setdefault(row["due"][:16], []).append(tuple(row))
-    clashes = [group for group in slots.values() if len(group) > 1]
+        slots.setdefault(_minute(row["due"]), []).append(tuple(row))
+    clashes = [(minute,group) for minute,group in sorted(slots.items())
+               if len(group) + len(periodic.get(minute,())) > 1]
     summary = f"{scope}有 {len(rows)} 条未到期提醒，{len(clashes)} 个时间点重叠。"
     if not clashes:
         return {"text": summary}, None
     # 一次只处理最早一组中的一项。先保留排在前面的提醒。
-    group = clashes[0]
+    minute, group = clashes[0]
+    rules = periodic.get(minute, ())
     who, title, due = group[-1]
     old = datetime.fromisoformat(due).astimezone(BJ)
     view = {"text": summary, "time": old.strftime("%m-%d %H:%M"),
-            "other": group[0][1], "title": title, "taskId": who,
-            "together": len(group)}
+            "other": group[0][1] if len(group)>1 else "周期 · " + rules[0][3],
+            "title": title, "taskId": who, "together": len(group)+len(rules)}
     # 保存可见的首项及同一时点的编号，避免在内存里缓存整批私密标题。
-    snapshot = (group[0], tuple(row[0] for row in group))
+    snapshot = (group[0], tuple(row[0] for row in group), rules)
     for step in range(1, 9):
         new = old + timedelta(minutes=15 * step)
         if new.date() != old.date() or new.hour >= 22:
             break
         target = new.astimezone(UTC).isoformat()
-        if target[:16] not in slots:
+        if _minute(new) not in slots and _minute(new) not in periodic:
             view["newTime"] = new.strftime("%m-%d %H:%M")
             return view, Move(who, title, due, target, snapshot)
     view["text"] += " 两小时内没有合适的同日空位（只建议 22 点前的提醒）。"
@@ -131,6 +166,7 @@ class TaskLoop:
         if scope not in ("今天", "明天", "未来7天", "未来七天"):
             raise ValueError("scope")
         with closing(self.connect()) as db:
+            db.execute("BEGIN")
             view, move = inspect(db, scope, at or self.now())
         if move:
             with self.lock:

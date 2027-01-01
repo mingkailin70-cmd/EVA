@@ -18,3 +18,6 @@ class WorkspaceFlows(unittest.TestCase):
 
     def test_chat_http_scope(self):
         self.run_flow("qa.verify_scope_revision")
+
+    def test_chat_project_and_search(self):
+        self.run_flow("qa.verify_chat_tools")

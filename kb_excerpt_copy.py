@@ -341,7 +341,7 @@ class ExcerptCopy:
             self.check()
             yield
 
-    def confirm(self, owner, nonce, *, return_receipt=False):
+    def confirm(self, owner, nonce, *, return_receipt=False, commit_check=None):
         with self.lock:
             if self.state != "preview" or owner != self.owner or nonce != self.nonce:
                 raise Denied()
@@ -367,6 +367,8 @@ class ExcerptCopy:
                             if return_receipt is True:
                                 from evidence_version_review import seal_excerpt
                                 receipt = seal_excerpt(self)
+                            if commit_check is not None and (not callable(commit_check) or commit_check() is not True):
+                                raise Denied()
                             published_instance = publish(root/self.name)
                             published = True
                 def same_artifact(handle):

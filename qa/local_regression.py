@@ -49,6 +49,7 @@ SUITES = {
               "ports/environment/file_notice_session.py",
               "ports/environment/file_notice_outbox.py", "ports/environment/process_notice_outbox.py"),
     "workspace": ("tests/test_workspace_flows.py", "qa/verify_notice_workspace.py",
+                  "qa/verify_chat_tools.py", "chat_project_adapter.py", "chat_web_adapter.py",
                   "qa/verify_scope_revision.py", "web/agent.js", "web/agent.html", "web/app.js",
                   "web/index.html", "server.py", "ports/environment/notice_actions.py",
                   "ports/environment/file_notice_session.py", "ports/environment/file_notice_outbox.py",

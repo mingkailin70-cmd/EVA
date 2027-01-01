@@ -506,10 +506,10 @@ function showToolCard(p,owner,turn){
   const current=()=>epoch===toolEpoch&&box.isConnected&&session===owner&&!switching&&sameTurn(owner,turn)
   pendingDraft=()=>current()?p.draftToken:undefined
   const api=web?'/api/agent/research-desk':kb?'/api/agent/project-preview':reminder?'/api/chat/reminder':'/api/chat/agenda'
-  const call=async data=>{
+  const call=async (data,path=api)=>{
     const signal=AbortSignal.timeout(contract.timeout*1000)
     try{
-      const response=await fetch(api,{method:'POST',redirect:'error',signal,
+      const response=await fetch(path,{method:'POST',redirect:'error',signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,session:owner})})
       const result=await response.json()
       if(!response.ok)throw Error(result.error||'请求失败。')
@@ -542,7 +542,7 @@ function showToolCard(p,owner,turn){
   }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
     reminder?'申请时间 · '+p.reminder.when+'（'+p.reminder.weekday+'，北京时间） · '+p.reminder.title+'。仅提醒一次，确认后添加到本机待办。':
-    kb?'在已登记项目中检索。':week?'下周复习 · '+p.dateLabel+'，先核对三个时段，不创建待办。':agenda?'范围为'+p.dateLabel+'（北京时间）。只读尚未到期的单次定时待办，不含周期提醒。':'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
+    kb?'在已登记项目中检索。':week?'下周复习 · '+p.dateLabel+'，先核对三个时段，不创建待办。':agenda?'范围为'+p.dateLabel+'（北京时间）。'+(p.tool==='tasks.list'?'只读尚未到期的单次定时待办，不含周期提醒。':'只读单次待办及相同时段的周期提醒，核对单次待办的冲突，不自动改期。'):'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
@@ -593,7 +593,11 @@ function showToolCard(p,owner,turn){
           return
         }
         input.value=query
-        const r=await call(web?{action:'prepare',query}:{action:'prepare_kb',question:query})
+        const original=pendingDraft?.()===p.draftToken&&p.draftToken&&query===p.query
+        const r=original
+          ?await call({tool:p.tool,draftToken:p.draftToken,query},'/api/chat/prepare')
+          :await call(web?{action:'prepare',query}:{action:'prepare_kb',question:query})
+        pendingDraft=null
         ticket=web?r.id:r.requestId
         if(!current()){release();return}
         if(!ticket||(web?r.query!==query:r.state!=='await_consent'))throw Error(r.note||'未取得匹配的读取范围。')

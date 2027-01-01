@@ -62,11 +62,14 @@ class ResearchDesk:
                                   copies=copies, table=table, route=route, until=now+60)
         return dict(id=key, nonce=nonce, pptNonce=ppt, wordNonce=word, rowsNonce=copies.get("ExcelRows"), tableNonce=copies.get("ExcelTable"), table=table, draft=draft)
 
-    def prepare(self, owner, query):
+    def prepare(self, owner, query, *, scope_current=None):
         key = secrets.token_urlsafe(24)
         job = dict(owner=owner, state="search", until=time.monotonic()+60)
 
         def current(user, session, task):
+            # 聊天宿主可绑定原会话版本；普通面板保持原有行为。
+            if scope_current is not None and scope_current() is not True:
+                return False
             with self.lock:
                 return (user == session == owner and task == key and
                         self.jobs.get(key) is job and job["until"] > time.monotonic())

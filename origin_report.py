@@ -83,22 +83,27 @@ class OriginReport:
                    str(self.output.root), self.output.instance, digest)
         return c, text, digest, binding
 
-    def preview(self, owner, session, task):
+    def preview(self, owner, session, task, *, expected_binding=None):
         """Return the exact draft and destination; no file writes."""
         with self.desk.lock:
             c, text, digest, binding = self._snapshot_locked(owner, session, task)
+            if expected_binding is not None and binding != expected_binding:
+                raise PermissionError("origin_report_stage_changed")
             nonce = secrets.token_urlsafe(24)
             c["origin_report"] = (nonce, binding, min(c["until"], time.monotonic()+60))
             return dict(state="preview", text=text, sha256=digest, nonce=nonce,
                         directory=str(self.output.root), writes=0)
 
-    def save(self, owner, session, task, nonce, digest, *, host_confirmed=False):
+    def save(self, owner, session, task, nonce, digest, *, host_confirmed=False,
+             expected_binding=None, commit_check=None):
         """Consume the one-shot host confirmation and revalidate before exclusive creation."""
         if host_confirmed is not True:
             raise PermissionError("origin_report_confirmation")
         # 锁住授权登记，拒绝读取中、注销、更新后的旧预览，直至文件读回完成。
         with self.desk.lock:
             c, text, expected, binding = self._snapshot_locked(owner, session, task)
+            if expected_binding is not None and binding != expected_binding:
+                raise PermissionError("origin_report_stage_changed")
             token = c.get("origin_report")
             if (not token or token[0] != nonce or token[1] != binding
                     or expected != digest or time.monotonic() >= token[2]):
@@ -106,4 +111,141 @@ class OriginReport:
             del c["origin_report"]
             self.desk._compare_locked(owner, task, public_web.network())
             # TempOutput pins its exact directory and creates/reads back a new OOXML file.
+            if commit_check is not None and (not callable(commit_check) or commit_check() is not True):
+                raise PermissionError("origin_report_stage_cancelled")
             return self.output.save_docx(text, expected, Path(__file__).resolve().parent)
+
+ORIGIN_REPORT_PREVIEW = "web.report_preview"
+
+
+class OriginReportStage:
+    """Host-only bridge after actual ResearchDesk confirmed origin observations.
+
+    current is the trusted task-version predicate; the controller must update
+    it synchronously with the task's cancellation/approval lifecycle. It must
+    not acquire desk.lock. No model-supplied URL, ticket, payload or file path.
+    """
+
+    def __init__(self, report, owner, task, current):
+        from threading import RLock
+        if type(report) is not OriginReport or not callable(current) or current() is not True:
+            raise PermissionError("origin_stage_scope")
+        self._report, self._owner, self._task = report, owner, task
+        self._current, self._lock = current, RLock()
+        self._state, self._preview, self._receipt = "new", None, None
+        with report.desk.lock:
+            self._compare, _, _, self._binding = report._snapshot_locked(owner, owner, task)
+
+    def guard(self):
+        with self._lock:
+            try:
+                if self._state not in ("new", "preview") or self._current() is not True:
+                    raise PermissionError("origin_stage_scope")
+                with self._report.desk.lock:
+                    c, _, _, binding = self._report._snapshot_locked(
+                        self._owner, self._owner, self._task)
+                    if c is not self._compare or binding != self._binding:
+                        raise PermissionError("origin_stage_changed")
+                    if self._preview is not None:
+                        token = c.get("origin_report")
+                        if (not token or token[0] != self._preview["nonce"]
+                                or token[1] != binding or time.monotonic() >= token[2]):
+                            raise PermissionError("origin_stage_preview_changed")
+            except Exception:
+                self.cancel()
+                raise
+
+    def steps(self):
+        return {ORIGIN_REPORT_PREVIEW: ((), self._build)}
+
+    def _build(self):
+        with self._lock:
+            if self._state != "new":
+                raise PermissionError("origin_stage_already_attempted")
+            self.guard()
+            try:
+                self._preview = self._report.preview(self._owner, self._owner, self._task,
+                                                     expected_binding=self._binding)
+                self._state = "preview"
+                self.guard()
+                # 模型只看状态，源文和确认密钥由宿主保管。
+                return {"state": "awaiting_confirmation",
+                        "sources": len(self._binding[5]), "writes": 0}
+            except Exception:
+                self.cancel()
+                raise
+
+    def host_review(self):
+        with self._lock:
+            if self._state != "preview":
+                raise PermissionError("origin_stage_not_prepared")
+            self.guard()
+            return deepcopy(self._preview)
+
+    def confirm(self, owner, nonce, *, confirmed):
+        from project_report import WriteUncertain
+        with self._lock:
+            if (self._state != "preview" or owner != self._owner or type(confirmed) is not bool
+                    or type(nonce) is not str or nonce != self._preview["nonce"]):
+                raise PermissionError("origin_stage_confirmation")
+            if not confirmed:
+                return self.cancel()
+            self.guard()
+            preview = self._preview
+            self._state = "saving"
+            try:
+                saved = self._report.save(owner, owner, self._task, nonce, preview["sha256"],
+                        host_confirmed=True, expected_binding=self._binding, commit_check=self._current)
+                if (type(saved) is not dict or saved.get("state") != "saved" or saved.get("writes") != 1
+                        or saved.get("report_sha256") != preview["sha256"]
+                        or type(saved.get("bytes")) is not int or saved["bytes"] < 1
+                        or not isinstance(saved.get("sha256"), str)
+                        or len(saved["sha256"]) != 64):
+                    self._state = "uncertain"
+                    return {"state": "unverified"}
+                # 真实 TempOutput.save_docx 已对原文档文件身份和字节读回，只保留可追溯摘要。
+                self._receipt = {
+                    "owner": owner, "compare": self._task, "revision": self._binding[3],
+                    "sources": [dict(url=consent.url, request_id=consent.request_id,
+                                     trust=page["receipt"]["trust"],
+                                     body_sha256=page["receipt"]["digest"],
+                                     observed_at=page["receipt"]["observed_at"],
+                                     excerpt_sha256=[p["sha256"] for p in page["passages"]])
+                                for consent, result in self._binding[5] for page in result["pages"]],
+                    "artifact": {k: saved[k] for k in ("filename", "path", "sha256", "bytes", "report_sha256")}
+                }
+                self._state = "completed"
+                return {"state": "saved", "filename": saved["filename"],
+                        "sha256": saved["sha256"], "writes": 1}
+            except WriteUncertain:
+                self._state = "uncertain"
+                return {"state": "unverified"}
+            except Exception:
+                self._state = "failed"
+                raise
+            finally:
+                self._discard_preview()
+
+    def host_receipt(self):
+        with self._lock:
+            if self._state != "completed" or self._current() is not True:
+                raise PermissionError("origin_stage_no_receipt")
+            return deepcopy(self._receipt)
+
+    def _discard_preview(self):
+        # 只清理本阶段的预览令牌，不影响新的用户读取或其他预览。
+        with self._report.desk.lock:
+            c = self._report.desk.compares.get(self._task)
+            if self._preview and c is self._compare and c["owner"] == self._owner:
+                token = c.get("origin_report")
+                if token and token[0] == self._preview["nonce"] and token[1] == self._binding:
+                    c.pop("origin_report")
+            self._preview = None
+
+    def cancel(self):
+        with self._lock:
+            if self._state in ("new", "preview"):
+                self._state = "cancelled"
+                self._discard_preview()
+                return {"state": "cancelled", "writes": 0}
+            return {"state": self._state}
