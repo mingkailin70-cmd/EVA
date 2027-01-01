@@ -191,6 +191,30 @@ class FileNoticeOutbox(NoticeOutbox, FileNoticeWatch):
             WHERE owner=? AND binding_sha=? AND acl_epoch=? AND receipt_key=? AND attempt=?""",
             self._inbox_key(key, attempt)).fetchone()
 
+    def check_inbox(self, *, now=None):
+        """Trusted host tick after enrollment. Observe once, then only reconcile.
+
+        A metadata tick consumes the one-shot observation. A refresh tick is
+        invoked by the host after the selected project refresh has finished.
+        No polling thread or implicit re-enrollment is created.
+        """
+        with self.lock:
+            if self.closed:
+                raise Denied()
+            if not self.captured:
+                self.capture()
+            status = self.status(now)
+            if not status:
+                return None
+            if status["state"] != "confirmed":
+                status = self.deliver_inbox(now)
+            if not status:
+                return None
+            if status["state"] == "confirmed":
+                item = self.inbox_item(now=now)
+                return dict(state="unread", **item) if item else None
+            return dict(state=status["state"])
+
     def deliver_inbox(self, now=None):
         """Host-only. Acceptance into this inbox is not a desktop alert or a user read."""
         def receive(owner, notice):

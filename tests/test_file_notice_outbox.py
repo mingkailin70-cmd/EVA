@@ -324,3 +324,28 @@ class OutboxTests(unittest.TestCase):
         with self.assertRaises(Denied):
             w.inbox_item(now=now, acknowledge=key)
         self.assertEqual(w.inbox_item(now=now)["receipt_key"], key)
+
+    def test_host_tick_enrollment_to_inbox_and_ack(self):
+        w = self.enroll(lambda *_: True)
+        self.addCleanup(w.close)
+        self.touch()
+        w.check_inbox()
+        now = self.ready(w)
+        with patch.object(w, "capture", side_effect=AssertionError("duplicate observation")):
+            item = w.check_inbox(now=now)
+            self.assertEqual(item["state"], "unread")
+            self.assertEqual(item, w.check_inbox(now=now))
+            self.assertTrue(w.inbox_item(now=now, acknowledge=item["receipt_key"])["opened"])
+            self.assertIsNone(w.check_inbox(now=now))
+        w.close()
+        with self.assertRaises(Denied):
+            w.check_inbox(now=now)
+
+    def test_host_tick_no_change_does_not_extend_enrollment(self):
+        w = self.enroll(lambda *_: True)
+        self.addCleanup(w.close)
+        self.assertIsNone(w.check_inbox())
+        self.touch()
+        self.assertIsNone(w.check_inbox())
+        with closing(self.f.connect()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM file_notice_inbox").fetchone()[0], 0)
