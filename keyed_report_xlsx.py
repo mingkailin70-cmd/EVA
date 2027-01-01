@@ -29,6 +29,9 @@ def sheets(result,source_names):
         [result["metric"],result["unit"],"No",result["alignment"],"right minus left"],
         SOURCE_HEADER,*source_rows,
     ]
+    if result["alignment"]=="explicit_key_sum":
+        metadata.extend([["Rule","SUM of all selected literal numeric rows sharing exactly the same text key"],
+                         ["Limit","No partial group totals; missing key or value unresolved; not a full ledger balance"]])
     rows=[]
     for pair in result["pairs"]:
         rows.append([pair.get("key",""),pair["state"],

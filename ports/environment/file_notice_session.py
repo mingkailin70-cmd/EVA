@@ -16,7 +16,7 @@ class FileNoticeSession:
     def __init__(self, jobs, owner, *, clock=time.monotonic):
         self.jobs, self.owner, self.clock = jobs, owner, clock
         self.lock = RLock()
-        self.pending = self.active = self.watch = self.timer = None
+        self._frame = self.pending = self.active = self.watch = self.timer = None
         self.mode = self.deadline = self.refresh_job = self.review = self.review_receipt = None
 
     def _scope(self, generation, file_id, digest):
@@ -38,12 +38,37 @@ class FileNoticeSession:
         with self.lock, self.jobs.host.lock, self.jobs.store.lock:
             if self.active is not None:
                 raise Denied()
-            self.pending = None
+            self._frame = self.pending = None
             scope = self._scope(generation, file_id, digest)
             nonce = secrets.token_hex(24)
             self.pending = (nonce, self.clock()+60, scope, mode)
             return dict(state="preview", nonce=nonce, generation=generation,
                         fileId=file_id, sha256=digest, mode=mode, seconds=60)
+
+    def bound_preview(self, generation, file_id, digest, *, mode="metadata"):
+        """Hold the decision until the trusted HTTP writer submits its first byte."""
+        with self.lock:
+            body = self.preview(generation, file_id, digest, mode=mode)
+            pending, self.pending = self.pending, None
+            expected = body.copy()
+            # A newer preview or close invalidates even an unsent frame.
+            marker = self._frame = object()
+
+        def commit(send_one):
+            with self.lock:
+                if self._frame is not marker:
+                    raise Denied()
+                self._frame = None
+                with self.jobs.host.lock, self.jobs.store.lock, closing(self.jobs.db(True)) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if (body != expected or self.active is not None
+                            or self._scope(generation, file_id, digest) != pending[2]
+                            or self.clock() >= pending[1]):
+                        raise Denied()
+                    if send_one() != 1:
+                        raise OSError("notice preview first byte unavailable")
+                    self.pending = pending
+        return body, commit
 
     def decide(self, nonce, *, confirmed):
         with self.lock, self.jobs.host.lock, self.jobs.store.lock:
@@ -204,7 +229,7 @@ class FileNoticeSession:
 
     def close(self):
         with self.lock:
-            self.pending = self.active = None
+            self._frame = self.pending = self.active = None
             if self.timer is not None:
                 self.timer.cancel()
                 self.timer = None

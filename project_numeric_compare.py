@@ -140,7 +140,7 @@ def deliver_numeric_comparison(project, ticket, left, right, metric, unit, curre
         guard()
         return send_one(result)
 
-def deliver_keyed_numeric_comparison(project, ticket, left, right, metric, unit, current, send_one):
+def deliver_keyed_numeric_comparison(project, ticket, left, right, metric, unit, current, send_one, *, alignment="explicit_text_key"):
     """Compare explicitly selected text keys and literal numeric cells across two files.
 
     Selection: (file_id, sha256, sheet_or_table, key_col, value_col, first_row, last_row).
@@ -162,12 +162,12 @@ def deliver_keyed_numeric_comparison(project, ticket, left, right, metric, unit,
             raise Refused("comparison_scope")
         return value
     left,right=selection(left),selection(right)
-    if (type(project) is not RegisteredProject or not callable(current) or not callable(send_one)
+    if (type(alignment) is not str or alignment not in ("explicit_text_key","explicit_key_sum") or type(project) is not RegisteredProject or not callable(current) or not callable(send_one)
         or left[0]==right[0]
         or any(type(v) is not str or not v.strip() or v!=v.strip()
                or len(v)>80 or any(ord(c)<32 for c in v) for v in (metric,unit))):
         raise Refused("comparison_scope")
-    binding=(project.owner,project.key,project.generation,left,right,metric,unit,"explicit_text_key")
+    binding=(project.owner,project.key,project.generation,left,right,metric,unit,alignment)
     def guard():
         project.guard(ticket)
         if current(*binding) is not True:
@@ -207,16 +207,17 @@ def deliver_keyed_numeric_comparison(project, ticket, left, right, metric, unit,
                 l,r=a.get(key,[]),b.get(key,[])
                 pair=dict(key=key,leftRows=[x[0] for x in l],rightRows=[x[0] for x in r],
                           state="not_comparable")
-                if len(l)>1 or len(r)>1:
+                if alignment=="explicit_text_key" and (len(l)>1 or len(r)>1):
                     pair["state"]="ambiguous_key"
                 elif not l or not r:
                     pair["state"]="unmatched_key"
-                elif l[0][1] is not None and r[0][1] is not None:
-                    x,y=l[0][1],r[0][1]
+                elif all(value is not None for _,value in (*l,*r)):
+                    # 仅明确许可求和的模式合并重复键；整组必须有完整数值，不能把未知当零。
+                    x,y=(sum((value for _,value in group),Decimal(0)) for group in (l,r)) if alignment=="explicit_key_sum" else (l[0][1],r[0][1])
                     pair.update(state="equal" if x==y else "different",left=format(x,"f"),
                                 right=format(y,"f"),delta=format(y-x,"f"))
                 pairs.append(pair)
-        result=dict(state="literal_comparison",alignment="explicit_text_key",metric=metric,unit=unit,
+        result=dict(state="literal_comparison",alignment=alignment,metric=metric,unit=unit,
                     unitVerified=False,generation=gen,leftSelection=left,rightSelection=right,
                     pairs=pairs+missing)
         guard()

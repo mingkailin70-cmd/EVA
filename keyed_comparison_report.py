@@ -19,6 +19,9 @@ def _draft(project, result, output, format_name="docx"):
     lines=["Keyed numeric comparison (literal source cells)",
            "Metric: "+result["metric"]+" | Declared unit: "+result["unit"]+" (not verified)",
            "Delta = right - left; unresolved keys have no inferred values."]
+    if result["alignment"]=="explicit_key_sum":
+        lines.extend(["Mode: SUM of all selected literal numeric rows sharing exactly the same text key.",
+                      "No partial group totals. Rows missing a key or numeric value remain unresolved; not a full ledger balance."])
     for side,sel in (("Left",result["leftSelection"]),("Right",result["rightSelection"])):
         matches=[f["file"] for f in catalog["files"] if (f["fileId"],f["sha256"])==sel[:2]]
         if len(matches)!=1:raise PermissionError("comparison_source_changed")
@@ -59,7 +62,7 @@ def _draft(project, result, output, format_name="docx"):
              str(output.root),output.instance,project.knowledge_version())
     return {"text":text,"sha256":digest,"binding":binding,**extra},sources
 
-def preview(project,ticket,left,right,metric,unit,current,output,*,format_name="docx"):
+def preview(project,ticket,left,right,metric,unit,current,output,*,format_name="docx",alignment="explicit_text_key"):
     if type(output) is not TempOutput or format_name not in ("docx","xlsx"):raise PermissionError("report_output_scope")
     def make(result):
         draft,_=_draft(project,result,output,format_name)
@@ -78,12 +81,12 @@ def preview(project,ticket,left,right,metric,unit,current,output,*,format_name="
             pending[nonce] = (draft["binding"], min(ticket.expires, now + 60))
             draft["binding"] += (nonce,)
         return draft
-    return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,make)
+    return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,make,alignment=alignment)
 
-def save(project,ticket,left,right,metric,unit,current,output,approved_binding,approved,*,format_name="docx"):
+def save(project,ticket,left,right,metric,unit,current,output,approved_binding,approved,*,format_name="docx",alignment="explicit_text_key"):
     """Recompute after approval and retain both NTFS source handles through publication."""
     if type(output) is not TempOutput or not callable(approved) or format_name not in ("docx","xlsx"):raise PermissionError("report_output_scope")
-    scope=(project.owner,project.key,project.generation,left,right,metric,unit,"explicit_text_key")
+    scope=(project.owner,project.key,project.generation,left,right,metric,unit,alignment)
     def publish(result):
         draft,sources=_draft(project,result,output,format_name)
         binding=draft["binding"]
@@ -129,4 +132,4 @@ def save(project,ticket,left,right,metric,unit,current,output,approved_binding,a
                 if format_name=="xlsx":
                     return output.save_comparison_xlsx(draft["sheets"],draft["sha256"],pin.root,draft["text"])
                 return output.save_docx(draft["text"],draft["sha256"],pin.root)
-    return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,publish)
+    return deliver_keyed_numeric_comparison(project,ticket,left,right,metric,unit,current,publish,alignment=alignment)

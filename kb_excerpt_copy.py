@@ -16,6 +16,7 @@ from project_documents import budget_reviews, docx_segments
 from project_xlsx import read as read_xlsx
 from project_pptx import read as read_pptx
 from pdf_ocr import capture as capture_pdf
+from image_ocr import capture as capture_image
 
 
 def split_budget_review(rows, raw, grant):
@@ -174,6 +175,7 @@ class ExcerptCopy:
                         raise Denied()
                 self.sources = []
                 verified_pdf = None
+                verified_image = None
                 workbook = None
                 for ref in refs:
                     r = by_ref[ref]
@@ -241,6 +243,37 @@ class ExcerptCopy:
                                 or text[r["start"]-1:r["end"]]!=r["quote"]):
                             raise Denied()
                         loc = (f'{name} 幻灯片 {grant["slide"]} XML表格 {r["table"]} 行 {r["row"]} 单元格 {r["cell"]} ' if table else f'{name} 幻灯片 {grant["slide"]} ')+f'静态段落 {r["number"]} 字符 {r["start"]}-{r["end"]}'
+                    elif name.lower().endswith(".png") and r["locator"] == "ocr_line":
+                        # 只复核明确登记的原图，缓存OCR不能单独作为导出证据。
+                        pin = self.project.files.pin
+                        if name not in pin.ocr_names or name not in pin.ocr_images:
+                            raise Denied()
+                        if verified_image is None:
+                            instance, raw = read_pinned(pin.root,name)
+                            source = pin.sources[name]
+                            if (instance != source["instance"]
+                                    or sha256(raw).hexdigest() != r["content_sha256"]):
+                                raise Denied()
+                            try:
+                                fresh = capture_image(raw)
+                            except ValueError:
+                                raise Denied() from None
+                            if fresh != source["ocr"]:
+                                raise Denied()
+                            verified_image = (name, fresh)
+                        image, obs = verified_image
+                        if image != name or not 1 <= r["number"] <= len(obs["lines"]):
+                            raise Denied()
+                        line = obs["lines"][r["number"]-1]
+                        if (line["text"] != r["quote"] or r["start"] != 1 or r["end"] != len(line["text"])
+                                or line["box"] != r["ocr"]["box"] or line["words"] != r["ocr"]["words"]
+                                or (obs["width"],obs["height"]) != (r["ocr"]["width"],r["ocr"]["height"])
+                                or r["ocr"]["confidence"] is not None):
+                            raise Denied()
+                        box = ",".join(str(x) for x in line["box"])
+                        loc = (f'{name} PNG OCR 第{r["number"]}行; '
+                               f'原图{obs["width"]}x{obs["height"]}, 像素框 {box}; '
+                               '机器转录未人工核对, 无置信度')
                     elif name.lower().endswith(".pdf") and r["locator"] == "pdf_ocr_line":
                         # Fresh sealed rendering/OCR: a cached observation alone is never an export witness.
                         pin = self.project.files.pin
@@ -308,13 +341,14 @@ class ExcerptCopy:
             self.check()
             yield
 
-    def confirm(self, owner, nonce):
+    def confirm(self, owner, nonce, *, return_receipt=False):
         with self.lock:
             if self.state != "preview" or owner != self.owner or nonce != self.nonce:
                 raise Denied()
             self.state = "saving"
         root = self.output.root
         published = False
+        receipt = None
         try:
             h = open_checked(root,True)
             try:
@@ -330,11 +364,16 @@ class ExcerptCopy:
                         if self.state != "saving":
                             raise Denied()
                         with self.fence():
+                            if return_receipt is True:
+                                from evidence_version_review import seal_excerpt
+                                receipt = seal_excerpt(self)
                             publish(root/self.name)
                             published = True
                 if read_pinned(root,self.name)[1] != self.raw:
                     raise OSError()
-                return dict(state="saved",filename=self.name,sha256=self.digest,writes=1)
+                result = dict(state="saved",filename=self.name,sha256=self.digest,writes=1)
+                # 只有可信宿主可要求内存回执；原HTTP Registry不传此参数。
+                return (result,receipt) if return_receipt is True else result
             finally:
                 Close(h)
         except Exception:

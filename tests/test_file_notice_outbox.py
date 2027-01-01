@@ -356,6 +356,34 @@ class OutboxTests(unittest.TestCase):
         self.addCleanup(controller.close)
         return controller
 
+    def test_notice_preview_first_byte_fence(self):
+        c = self.controller()
+        args = self.binding[4:7]
+        frame, commit = c.bound_preview(*args)
+        with self.assertRaises(Denied):
+            c.decide(frame["nonce"], confirmed=True)
+        with self.assertRaises(OSError):
+            commit(lambda: 0)
+        with self.assertRaises(Denied):
+            commit(lambda: self.fail("replayed"))
+        self.assertIsNone(c.pending)
+        _, stale = c.bound_preview(*args)
+        frame, commit = c.bound_preview(*args)
+        with self.assertRaises(Denied):
+            stale(lambda: self.fail("obsolete"))
+        commit(lambda: 1)
+        self.assertEqual(c.decide(frame["nonce"], confirmed=False)["state"], "dismissed")
+        _, closed = c.bound_preview(*args)
+        c.close()
+        with self.assertRaises(Denied):
+            closed(lambda: self.fail("closed"))
+        _, revoked = c.bound_preview(*args)
+        with closing(self.f.connect()) as db, db:
+            db.execute("UPDATE memory_acl_epoch SET rev=rev+1 WHERE session='alice'")
+        with self.assertRaises(Denied):
+            revoked(lambda: self.fail("revoked"))
+        self.assertIsNone(c.pending)
+
     def test_controller_consent_replay_and_revoke(self):
         c = self.controller()
         with patch.object(self.f.jobs, "enroll_file_notice", side_effect=AssertionError):
