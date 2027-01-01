@@ -22,6 +22,16 @@ def prepare(port, results, goal_id, now):
     if now.utcoffset() is None or now < port.now:
         raise ValueError("aware_current_time_required")
     owner = port.scope[1]
+
+    def commit_guard(db):
+        # 旧周计划入口也必须复核日计划授权，防止换会话/任务、过期或目标转项目后仍提交。
+        port._scope()
+        if not life.allowed(db, owner):
+            raise PermissionError("review_changed")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_projects'").fetchone():
+            if db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?", (goal_id,)).fetchone():
+                raise PermissionError("project_goal_requires_project_scope")
+
     view = None
     with closing(port.connect()) as db:
         # 与原预览器共用短事务；只生成原有内存票据，不提交任务。
@@ -30,13 +40,11 @@ def prepare(port, results, goal_id, now):
             port._scope()
             if port._version(db) != port.rev or not life.allowed(db, owner):
                 raise PermissionError("review_changed")
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_projects'").fetchone():
-                if db.execute("SELECT 1 FROM goal_projects WHERE goal_id=?", (goal_id,)).fetchone():
-                    raise PermissionError("project_goal_requires_project_scope")
+            commit_guard(db)
             state, source = goal_watch.snapshot(db, goal_id, now)
             if state != goal_watch.ACTIVE or source is None:
                 raise PermissionError("goal_not_active")
-            view = weekly_review.change(db, {"action":"review_move","session":owner,"id":goal_id}, now)
+            view = weekly_review.change(db, {"action":"review_move","session":owner,"id":goal_id}, now, commit_guard=commit_guard)
             port._scope()
             # 正常只产生内存票据；绝不提交数据库修改。
         except BaseException:

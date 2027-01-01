@@ -21,9 +21,18 @@ class FileCopyRegistry:
                 return self._request(owner, data)
         return self._request(owner, data)
 
-    def _request(self, owner, data):
+    def offer_chat(self, owner, current_chat):
+        # 仅可信宿主调用。模型/HTTP不能传入权限回调。
+        if not callable(current_chat) or current_chat() is not True:
+            raise PermissionError("chat_scope_changed")
+        with self.offer_lock:
+            return self._request(owner, {"action":"offer"}, current_chat=current_chat)
+
+    def _request(self, owner, data, *, current_chat=None):
         if data in ({"action":"offer"},{"action":"offer_directory"}):
             directory=data["action"]=="offer_directory"
+            if current_chat is not None and current_chat() is not True:
+                raise PermissionError("chat_scope_changed")
             epoch = self.acl(owner)
             if epoch is None:
                 raise PermissionError()
@@ -38,7 +47,8 @@ class FileCopyRegistry:
             def current(who, task):
                 with self.lock:
                     ok = self.jobs.get(task) is job and job["state"] == "await_native" and time.monotonic() < job["end"]
-                if not ok or who != owner or self.acl(owner) != epoch:
+                if (not ok or who != owner or self.acl(owner) != epoch
+                        or (current_chat is not None and current_chat() is not True)):
                     return False
                 with self.projects.lock:
                     active = self.projects.current(owner, project, gen)
@@ -66,6 +76,8 @@ class FileCopyRegistry:
                 if len(self.jobs) >= 16 or any(j["owner"] == owner and j["state"] == "await_native" for j in self.jobs.values()):
                     raise PermissionError()
             job['current'] = current
+            job['chat_current'] = current_chat
+            job['chat_acl_epoch'] = epoch
             def settle(state):
                 # 只有本机选择器知道是未提交取消还是提交后结果未知。
                 with self.lock:
@@ -84,6 +96,11 @@ class FileCopyRegistry:
             if not job or job["owner"] != owner or time.monotonic() >= job["end"]:
                 raise PermissionError()
             state = job["state"]
+        # 已提交的回执不能泄露给已失效的聊天会话。
+        chat_current = job.get("chat_current")
+        if (state != "await_native" and chat_current is not None
+                and (chat_current() is not True or self.acl(owner) != job["chat_acl_epoch"])):
+            raise PermissionError("chat_scope_changed")
         if state == "created":
             if data["action"]=="cancel":raise PermissionError()
             return dict(id=task,state="created",writes=1)
@@ -108,8 +125,12 @@ class FileCopyRegistry:
                 raise
             # 可能刚提交，不虚报撤销；先核独立保存的确认回执。
             with self.lock:
-                if job["state"]=="created":
-                    return dict(id=task,state="created",writes=1)
-                if job["state"] in ("copied","renamed","rename_undone","copy_undone"):
-                    return dict(id=task, state=job["state"], sha256=job["sha256"], bytes=job["bytes"], writes=1)
+                outcome = job.copy()
+            if (chat_current is not None and
+                    (chat_current() is not True or self.acl(owner) != outcome["chat_acl_epoch"])):
+                raise PermissionError("chat_scope_changed")
+            if outcome["state"]=="created":
+                return dict(id=task,state="created",writes=1)
+            if outcome["state"] in ("copied","renamed","rename_undone","copy_undone"):
+                return dict(id=task, state=outcome["state"], sha256=outcome["sha256"], bytes=outcome["bytes"], writes=1)
             return dict(id=task, state="unverified")

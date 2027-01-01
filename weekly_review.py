@@ -97,11 +97,23 @@ def preview(db, owner, slots, now):
     return rev, title, signature, result
 
 
-def change(db, p, now):
+def _confirm_guard(guard, db):
+    if guard is not None:
+        try:
+            guard(db)
+        except PermissionError as exc:
+            # 复用既有目标确认 HTTP 的 ValueError 处理与事务回滚。
+            raise ValueError("日计划授权或目标归属已变化，请重新预览。") from exc
+
+
+def change(db, p, now, *, commit_guard=None):
     if not db.in_transaction:
         raise RuntimeError("transaction required")
     owner = p["session"]
     action = p["action"]
+    # 只有可信宿主可绑定确认守卫；HTTP 参数不能提供此函数。
+    if commit_guard is not None and (action != "review_move" or not callable(commit_guard)):
+        raise ValueError("invalid_commit_guard")
     if action in ("review_week", "review_move"):
         moving = action == "review_move"
         key = "id" if moving else "slots"
@@ -114,6 +126,8 @@ def change(db, p, now):
                     del _pending[k]
         if moving:
             arg = p["id"]
+            if commit_guard is not None:
+                commit_guard(db)
             snapshot = reschedule.preview(db, owner, arg, now)
             view = {k: v for k, v in snapshot.items() if k != "rev"}
             if not view["items"]:
@@ -126,7 +140,7 @@ def change(db, p, now):
         with _lock:
             if len(_pending) >= 64:
                 raise ValueError("预览过多，请稍后再试。")
-            _pending[token] = (time.monotonic() + 300, owner, arg, now, snapshot, action.replace("review_", "confirm_"))
+            _pending[token] = (time.monotonic() + 300, owner, arg, now, snapshot, commit_guard, action.replace("review_", "confirm_"))
         return dict(token=token, **view)
     if action == "cancel_move":
         if set(p) != {"action", "session", "token"} or type(p["token"]) is not str:
@@ -147,10 +161,11 @@ def change(db, p, now):
         if not ticket or ticket[1] != owner or ticket[-1] != action:
             raise ValueError("预览无效或已提交。")
         del _pending[p["token"]]
-    limit, _, arg, issued, snapshot, _ = ticket
+    limit, _, arg, issued, snapshot, guard, _ = ticket
     if time.monotonic() >= limit or not issued <= now < issued + timedelta(minutes=5):
         raise ValueError("预览已过期。")
     if action == "confirm_move":
+        _confirm_guard(guard, db)
         # 使用预览时刻重算方案，提交时仍要保证每个新时间都在未来。
         if reschedule.preview(db, owner, arg, issued) != snapshot:
             raise ValueError("日程或目标已变化，请重新预览。")
@@ -172,6 +187,7 @@ def change(db, p, now):
             row = db.execute("SELECT due,done FROM entries WHERE id=?", (item["id"],)).fetchone()
             if not row or tuple(row) != (item["due"], 0):
                 raise ValueError("调整结果不一致，请重新预览。")
+        _confirm_guard(guard, db)
         return dict(ok=True, id=arg)
     if preview(db, owner, arg, now) != snapshot:
         raise ValueError("日程、权限或目标已变化，请重新预览。")
