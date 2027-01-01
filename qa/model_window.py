@@ -190,7 +190,7 @@ def snapshot_summary(folder, directory, revision):
         return data
 
 
-def development(resume=None, *, inspect_only=False, frozen=False):
+def development(resume=None, *, inspect_only=False, frozen=False, admit=None):
     if not inspect_only:
         require(not sp.check_output(["git","status","--porcelain"],cwd=TREE), "commit candidate first")
     revision = resume if resume is not None else sp.check_output(
@@ -214,12 +214,18 @@ def development(resume=None, *, inspect_only=False, frozen=False):
         guarded(["-B","-X","utf8","-c",
                  "import server; from pathlib import Path; "
                  "assert (Path.cwd().parents[1]/'models/IQ4_XS/tokenizer.json').is_file()"],10,folder)
-        execute(folder,None,directory,revision=revision)
+        execute(folder,None,directory,revision=revision,admit=admit)
         print(json.dumps(snapshot_summary(folder,directory,revision),ensure_ascii=False))
 
 
-def execute(folder, source, output, *, revision=None, p7=False):
+def execute(folder, source, output, *, revision=None, p7=False, admit=None):
+    # Candidate extraction, imports and the three service probes can take
+    # seconds. Recheck user activity before committing to an interruption.
+    from qa.p7_window import hardware_idle
     server, model = map(int, preflight().split())
+    hardware_idle()
+    if admit is not None:
+        admit()
     start = time.monotonic()
     marker = ROOT/"state/stop-38117"
     with marker.open("xb"):

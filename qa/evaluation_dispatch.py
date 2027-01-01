@@ -70,8 +70,14 @@ def run_once(expected):
         # The model controller still owns the GPU lock, Job deadline and restoration.
         # A controller failure leaves the receipt consumed for manual investigation.
         receipt=state/("dispatch-"+expected+".json")
-        with receipt.open("x",encoding="utf8") as f:
-            json.dump(dict(stage=job["stage"],started=datetime.now(timezone.utc).isoformat()),f)
+        def claim():
+            quota()
+            with receipt.open("x",encoding="utf8") as f:
+                json.dump(dict(stage=job["stage"],started=datetime.now(timezone.utc).isoformat()),f)
+        if job["stage"]=="P7":
+            claim()
+        elif receipt.exists():
+            raise FileExistsError("dispatch already claimed")
         try:
             if job["stage"]=="P7":
                 require(job["model"]=="qwen","wrong model")
@@ -80,7 +86,7 @@ def run_once(expected):
                 require(job["revision"]==REVISION,"wrong revision")
                 with host.exclusive(state/"qa-model-window.lock"):
                     p7.hardware_idle()
-                    host.development(REVISION)
+                    host.development(REVISION, admit=claim)
         finally:
             h=host.health()
             require(h["generation"]=={"phase":"idle","waiting":0} and h["semantic"]=="idle",

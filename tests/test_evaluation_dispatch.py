@@ -61,3 +61,28 @@ class SingleWindow(unittest.TestCase):
         self.check.assert_called_once_with(d.host.CHECK)
         with self.assertRaises(FileExistsError):d.run_once(self.key)
         self.launch.assert_called_once()
+
+    def test_development_late_activity_before_marker_keeps_ticket(self):
+        self.snapshot["order"] = [dict(stage="P0/P1", revision=d.REVISION)]
+        key = d.ticket(self.snapshot)
+        state = d.host.TREE / "state"
+        def prepare(revision, *, admit):
+            with patch.object(d.host, "ROOT", d.host.TREE), patch.object(d.host, "preflight", return_value="1 2"):
+                d.host.execute(d.host.TREE, None, state, revision=revision, admit=admit)
+        self.idle.side_effect = [None, None, RuntimeError("desktop active")]
+        with patch.object(d.host, "development", side_effect=prepare), patch.object(d.host, "restore") as restore:
+            with self.assertRaisesRegex(RuntimeError, "desktop active"):
+                d.run_once(key)
+            restore.assert_not_called()
+        self.assertFalse((state/"stop-38117").exists())
+        self.assertFalse((state/("dispatch-"+key+".json")).exists())
+        self.idle.side_effect = None
+        def failed_after_claim(revision, *, admit):
+            admit()
+            raise TimeoutError()
+        with patch.object(d.host, "development", side_effect=failed_after_claim) as run:
+            with self.assertRaises(TimeoutError):
+                d.run_once(key)
+            with self.assertRaises(FileExistsError):
+                d.run_once(key)
+            run.assert_called_once()
