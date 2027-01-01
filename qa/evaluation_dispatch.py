@@ -74,14 +74,12 @@ def run_once(expected):
             quota()
             with receipt.open("x",encoding="utf8") as f:
                 json.dump(dict(stage=job["stage"],started=datetime.now(timezone.utc).isoformat()),f)
-        if job["stage"]=="P7":
-            claim()
-        elif receipt.exists():
+        if receipt.exists():
             raise FileExistsError("dispatch already claimed")
         try:
             if job["stage"]=="P7":
                 require(job["model"]=="qwen","wrong model")
-                p7.launch("screen-qwen")
+                p7.launch("screen-qwen", admit=claim)
             else:
                 require(job["revision"]==REVISION,"wrong revision")
                 with host.exclusive(state/"qa-model-window.lock"):

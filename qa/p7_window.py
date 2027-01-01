@@ -346,7 +346,7 @@ def worker(output):
         (output/"summary.json").write_text(json.dumps(info,indent=2),"utf8")
 
 
-def launch(model="qwen"):
+def launch(model="qwen", *, admit=None):
     frozen()
     require(not subprocess.check_output(["git","status","--porcelain"],cwd=TREE),"dirty tree")
     with exclusive(TREE/"state/qa-model-window.lock"):
@@ -376,7 +376,7 @@ def launch(model="qwen"):
         (output/"permit").write_text(model,"ascii")
         print(output,flush=True)
         try:
-            execute(TREE,None,output,p7=True)
+            execute(TREE,None,output,p7=True,admit=admit)
         finally:
             (output/"permit").unlink(missing_ok=True)
 

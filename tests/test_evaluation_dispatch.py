@@ -51,12 +51,17 @@ class SingleWindow(unittest.TestCase):
         with self.assertRaises(RuntimeError):d.run_once(self.key)
         self.launch.assert_not_called()
         self.idle.side_effect=None
+        self.launch.side_effect=lambda model, *, admit: admit()
         self.inspect.side_effect=[self.snapshot,dict(order=[])]
         self.assertEqual(d.run_once(self.key),[])
-        self.launch.assert_called_once_with("screen-qwen")
+        self.launch.assert_called_once()
+        self.assertEqual(self.launch.call_args.args, ("screen-qwen",))
 
     def test_timeout_verifies_and_prevents_replay(self):
-        self.launch.side_effect=TimeoutError
+        def timeout(model, *, admit):
+            admit()
+            raise TimeoutError()
+        self.launch.side_effect=timeout
         with self.assertRaises(TimeoutError):d.run_once(self.key)
         self.check.assert_called_once_with(d.host.CHECK)
         with self.assertRaises(FileExistsError):d.run_once(self.key)
