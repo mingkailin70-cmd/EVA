@@ -418,6 +418,31 @@ class ExcerptRegistry:
             self.jobs[owner,job.offer_id] = job
             return job
 
+    def goal_request(self, owner, payload, goals, now):
+        from project_evidence_goal import EvidenceGoalStage
+        action = payload["action"]
+        fields = {"evidence_plan":{"refs","spec"}, "evidence_decide":{"nonce","confirmed"}}
+        if (action not in fields or set(payload) != {"session","action","offer"} | fields[action]
+                or payload["session"] != owner or type(payload["offer"]) is not str):
+            raise Denied()
+        with self.lock:
+            job = self.jobs.get((owner, payload["offer"]))
+        if not job or time.monotonic() >= job.deadline:
+            raise Denied()
+        if action == "evidence_plan":
+            spec = payload["spec"]
+            if type(spec) is not dict or spec.get("action") != "preview":
+                raise Denied()
+            stage = EvidenceGoalStage(job, goals, owner, payload["refs"],
+                                      lambda: time.monotonic() < job.deadline)
+            review = stage.preview(spec, now)
+            job.goal_stage = stage
+            return review
+        stage = getattr(job, "goal_stage", None)
+        if not stage or stage.goals is not goals or type(payload["nonce"]) is not str:
+            raise Denied()
+        return stage.confirm(owner, payload["nonce"], confirmed=payload["confirmed"], now=now)
+
     def request(self, owner, payload):
         action = payload["action"]
         fields = {"excerpt_join":{"secondOffer"}, "excerpt_preview":{"refs"}, "excerpt_confirm":{"token"}, "excerpt_cancel":set()}

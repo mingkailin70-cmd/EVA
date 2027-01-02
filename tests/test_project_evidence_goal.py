@@ -30,6 +30,27 @@ class EvidenceGoal(unittest.TestCase):
         self.addCleanup(stage.cancel)
         view=stage.preview(spec,self.now)
         return stage,view
+    def test_host_preview_cancel_then_confirm_once(self):
+        registry=self.f.registry
+        for confirm in (False,True):
+            offer,refs=self.f.candidate()
+            base=dict(session="alice",offer=offer.offer_id)
+            spec=dict(action="preview",title="Review evidence",
+                      start=(self.now+timedelta(days=3)).date().isoformat(),
+                      clock="10:30",count=2,interval=2,steps=["Read","Compare"])
+            def call(body):
+                return registry.goal_request("alice",body,self.goals,self.now)
+            preview=call(dict(base,action="evidence_plan",refs=refs,spec=spec))
+            self.assertEqual(self.count(),(0,0,0))
+            self.assertEqual(len(preview["sources"]),len(refs))
+            decision=dict(base,action="evidence_decide",nonce=preview["nonce"],confirmed=confirm)
+            with self.assertRaises(Denied):
+                call(dict(decision,session="bob"))
+            result=call(decision)
+            self.assertEqual(self.count(),(1,2,1) if confirm else (0,0,0))
+            if confirm:self.assertEqual(result["tasksCreated"],2)
+            with self.assertRaises(Denied):call(decision)
+
     def test_real_evidence_then_explicit_write_and_revoke(self):
         stage,view=self.preview()
         self.assertEqual(self.count(),(0,0,0))

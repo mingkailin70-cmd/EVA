@@ -840,6 +840,14 @@ class Handler(BaseHTTPRequestHandler):
                 owner=session_key(payload["session"])
                 action=payload.get("action")
                 try:
+                    if action in ("evidence_plan","evidence_decide"):
+                        if not EXCERPTS or not PROJECT_GOALS:
+                            raise Denied()
+                        try:
+                            result=EXCERPTS.goal_request(owner,payload,PROJECT_GOALS,datetime.now(timezone.utc))
+                        except (ValueError,PermissionError,OSError,sqlite3.Error):
+                            raise Denied() from None
+                        return self.output(result)
                     if action in ("excerpt_join","excerpt_preview","excerpt_confirm","excerpt_cancel"):
                         if EXCERPTS is None:raise Denied()
                         try:
