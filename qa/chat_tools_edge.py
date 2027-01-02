@@ -359,11 +359,26 @@ def check(root):
             confirm=box.get_by_text("确认重新读取并回答",exact=True)
             expect(confirm).to_be_visible()
             expect(box).not_to_contain_text("片段给出的编号为983")
-            with page.expect_response("**/api/agent/project-preview") as result:
-                confirm.click()
-            assert result.value.json()["completion"]=="project_passage_answer",result.value.text()
-            expect(box).to_contain_text("片段给出的编号为983")
-            expect(box).to_contain_text("[1] demo.txt")
+            from kb_excerpt_copy import ExcerptRegistry
+            with tempfile.TemporaryDirectory(prefix="eva-report-output-") as out:
+                s.EXCERPTS=ExcerptRegistry(out)
+                with page.expect_response("**/api/agent/project-preview") as result:
+                    confirm.click()
+                assert result.value.json()["completion"]=="project_passage_answer",result.value.text()
+                expect(box).to_contain_text("片段给出的编号为983")
+                expect(box).to_contain_text("[1] demo.txt")
+                assert result.value.json().get("excerptOffer")
+                press("预览引用副本")
+                expect(box).to_contain_text("仅保存原文引用")
+                assert not list(Path(out).iterdir())
+                press("确认保存引用副本")
+                expect(box).to_contain_text("已保存并读回引用副本")
+                artifact,=Path(out).iterdir()
+                raw=artifact.read_bytes()
+                assert b"atlas catalogue 983" in raw and "片段给出的编号".encode() not in raw
+                expect(box).to_contain_text(hashlib.sha256(raw).hexdigest())
+                s.EXCERPTS=None
+                print("PASS chat cited excerpt save and readback",len(raw))
             with closing(s.connect()) as db:
                 assert not db.execute("select 1 from messages where content like '%编号%' or content like '%catalogue%'").fetchone()
             propose("plan.review")

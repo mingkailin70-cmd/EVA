@@ -906,7 +906,8 @@ class Handler(BaseHTTPRequestHandler):
                                     return model_port().complete_idle(GENERATION,ModelInput("off",prompt,(),raw,512))
                                 try:
                                     return confirm_knowledge(GOAL_HOST,owner,rid,BUDGET_SECONDS,run_readonly,
-                                                             self.output_goal,infer=infer_passages)
+                                                             self.output_goal,infer=infer_passages,
+                                                             export=EXCERPTS.reserve(owner) if EXCERPTS else None)
                                 except (Busy,TimeoutError,RuntimeError):
                                     return self.output({"error":"本机模型忙或追问未完成，请重新核对范围。"},503)
                             return confirm_knowledge(GOAL_HOST,owner,rid,BUDGET_SECONDS,run_readonly,self.output_goal,

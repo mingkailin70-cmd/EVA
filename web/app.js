@@ -728,11 +728,12 @@ function showToolCard(p,owner,turn){
       body:JSON.stringify(web?{session:owner,action:'cancel',id:t}:{session:owner,action:'revoke',requestId:t})
     }).catch(()=>{})
   }
-  let confirmedReceipt,sources,releaseComparison
+  let confirmedReceipt,sources,releaseComparison,dropCitation
   const discardCard=data=>fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,...data})
   }).catch(()=>{})
   disposeToolCard=keep=>{
+    dropCitation?.()
     releaseComparison?.()
     sources?.close()
     if(!keep){
@@ -989,6 +990,10 @@ function showToolCard(p,owner,turn){
                 status.textContent='正在本机核对原文并回答…'
                 try{
                   const result=await call({action:'confirm',requestId:ticket})
+                  if(result.excerptOffer){
+                    dropCitation=()=>call({action:'excerpt_cancel',offer:result.excerptOffer}).catch(()=>{})
+                    if(!current()){dropCitation();return}
+                  }
                   if(!current())return
                   const reply=result.reply
                   if(result.completion!=='project_passage_answer'||result.writes!==0||
@@ -1001,6 +1006,38 @@ function showToolCard(p,owner,turn){
                   }))throw Error('出处与原片段不一致。')
                   status.textContent='本机模型解读，请对照原文 · '+reply.text
                   for(const src of reply.sources)lifeNode(box,'p','['+src.number+'] '+src.file+' · '+src.quote)
+                  if(result.excerptOffer){
+                    const refs=[...new Set(reply.sources.map(src=>src.ref))]
+                    const note=lifeNode(box,'p','仅保存已引用的原文，不包含模型解读。')
+                    const save=lifeNode(box,'button','预览引用副本')
+                    save.type='button'
+                    let preview
+                    save.onclick=async()=>{
+                      if(!current()||save.disabled)return
+                      save.disabled=true
+                      const offer=result.excerptOffer
+                      try{
+                        if(!preview){
+                          preview=await call({action:'excerpt_preview',offer,refs})
+                          if(!current())return
+                          if(preview.state!=='await_save'||preview.writes!==0||!preview.token||!preview.sha256)throw Error()
+                          note.textContent='仅保存原文引用 · '+preview.filename+' · '+preview.directory
+                          save.textContent='确认保存引用副本'
+                          save.disabled=false
+                          return
+                        }
+                        const done=await call({action:'excerpt_confirm',offer,token:preview.token})
+                        if(!current())return
+                        if(done.state!=='saved'||done.writes!==1||done.filename!==preview.filename||done.sha256!==preview.sha256||
+                           !/^[a-f0-9]{64}$/i.test(done.sha256))throw Error()
+                        dropCitation=null
+                        save.remove()
+                        note.textContent='已保存并读回引用副本 · '+done.filename+' · SHA-256 '+done.sha256
+                      }catch{
+                        if(current())note.textContent=preview?.token?'保存状态未核实，请检查目标目录，未自动重试。':'无法核实引用，请重新检索。'
+                      }
+                    }
+                  }
                 }catch(e){
                   if(current())status.textContent='追问未完成。'+e.message
                 }finally{
