@@ -24,6 +24,22 @@ class MoveRecovery(unittest.TestCase):
         self.loop = self.restart()
         self.key = self.loop.review("owner", "今天")["proposal"]
 
+    def test_equal_titles_select_by_id_and_recheck_creation(self):
+        import task_loop as tasks
+        with closing(self.connect()) as db, db:
+            db.execute("CREATE TABLE goals(id INTEGER PRIMARY KEY, stopped INTEGER)")
+            db.execute("CREATE TABLE goal_steps(entry_id INTEGER, goal_id INTEGER)")
+            db.execute("UPDATE entries SET content='same'")
+            rows=tasks.pending_rows(db,"今天",self.now,501)
+            snapshot=tasks.agenda_snapshot(rows,tasks._periodic_slots(db,"今天",self.now))
+            proof=tasks.completion_identity(db,rows)
+            args=(db,"今天",self.now,snapshot,2,proof)
+            self.assertEqual(tasks.completion_selection(*args)["id"],2)
+            db.execute("UPDATE entries SET created='new instance' WHERE id=2")
+            with self.assertRaises(PermissionError):
+                tasks.completion_selection(*args)
+            self.assertEqual(db.execute("SELECT SUM(done) FROM entries").fetchone()[0],0)
+
     def connect(self):
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row

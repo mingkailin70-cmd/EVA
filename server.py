@@ -75,6 +75,8 @@ from chat_numeric_compare import ChatComparisons
 COMPARISONS = ChatComparisons()
 DRAFTS = chat_capabilities.PendingDrafts()
 REMINDER_RECEIPTS = chat_capabilities.PendingDrafts()
+AGENDA_RECEIPTS = chat_capabilities.PendingDrafts()
+TASK_STATE_OFFERS = chat_capabilities.PendingDrafts()
 
 
 def make_demand():
@@ -512,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"请求格式不正确"}, 400)
             self.connection.settimeout(5)
             agent_path = self.path in ("/api/agent/unknown-native","/api/agent/file-copy","/api/agent/outline","/api/agent/research-desk","/api/agent/combined","/api/agent/workflow","/api/agent/run", "/api/agent/cancel", "/api/agent/decision")
-            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/compare","/api/chat/prepare","/api/chat/discard","/api/chat/reminder","/api/chat/agenda","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
+            payload = json.loads(self.rfile.read(size), object_pairs_hook=strict_object if agent_path or self.path in ("/api/chat","/api/chat/compare","/api/chat/prepare","/api/chat/discard","/api/chat/reminder","/api/chat/agenda","/api/chat/agenda-followup","/api/chat/task-complete","/api/project-goals","/api/goals","/api/agent/project-preview","/api/experiences","/api/plan-tools","/api/projects") else None)
             if not isinstance(payload, dict):
                 raise ValueError("请求格式不正确。")
 
@@ -680,11 +682,80 @@ class Handler(BaseHTTPRequestHandler):
                                 return self.output({"error":"日程授权已变化，请重新查询。","writes":0},409)
                             return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],
                                                     note=plan["text"],plan=plan,toolReceipt=plan["toolReceipt"],writes=0))
-                        note=task_loop.agenda_preview(db,draft["query"],at,
-                                                      conflicts=draft["tool"]=="tasks.conflicts")
-                    return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],note=note,writes=0))
+                        note,snapshot=task_loop.agenda_preview(db,draft["query"],at,
+                                                      conflicts=draft["tool"]=="tasks.conflicts",receipt=True)
+                        listed=task_loop.pending_rows(db,draft["query"],at,501) if snapshot and draft["tool"]=="tasks.list" else []
+                        options=task_loop.completion_options(listed)
+                        instance=task_loop.completion_identity(db,listed) if options else None
+                        token=AGENDA_RECEIPTS.issue(owner,dict(tool="tasks.suggest_move",query=json.dumps([draft["query"],snapshot,draft["tool"],instance])),draft_epoch,
+                            day=chat_capabilities.reference_day(at)) if snapshot else None
+                    return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],note=note,writes=0,
+                                            **({"agendaReceipt":token,"taskOptions":options} if token else {})))
                 except sqlite3.Error:
                     return self.output({"error":"日程读取失败，请重新核对。"},503)
+            if self.path == "/api/chat/agenda-followup":
+                if self.headers.get("Origin")!="http://"+self.headers["Host"]:
+                    return self.output({"error":"请从本机工作台操作。"},403)
+                if set(payload)!={"session","receiptToken","action"} or payload["action"] not in ("prepare","cancel"):
+                    raise ValueError()
+                owner=session_key(payload["session"])
+                if payload["action"]=="cancel":
+                    AGENDA_RECEIPTS.discard(owner,payload["receiptToken"])
+                    return self.output(dict(state="cancelled",writes=0))
+                try:
+                    with closing(connect()) as db:
+                        db.execute("BEGIN")
+                        at=datetime.now(timezone.utc);epoch=session_memory.epoch(db,owner)
+                        receipt=AGENDA_RECEIPTS.consume(owner,payload["receiptToken"],epoch,at=at)
+                    if not receipt or receipt["tool"]!="tasks.suggest_move":raise PermissionError()
+                    scope,snapshot,_,_=json.loads(receipt["query"])
+                    if scope not in chat_capabilities.SCOPES or type(snapshot) is not str or len(snapshot)!=64:raise PermissionError()
+                    day=chat_capabilities.reference_day(at)
+                    plan=TASKS.review(owner,scope,at=at,expected=snapshot,current=lambda db:session_memory.epoch(db,owner)==epoch and chat_capabilities.reference_day(datetime.now(timezone.utc))==day)
+                    return self.output(dict(state="preview_only",tool="tasks.suggest_move",scope=scope,plan=plan,note=plan["text"],toolReceipt=plan["toolReceipt"],writes=0))
+                except (PermissionError,ValueError,sqlite3.Error):
+                    return self.output({"error":"已读日程或授权已变化，请重新读取，未修改待办。","writes":0},409)
+            if self.path == "/api/chat/task-complete":
+                if self.headers.get("Origin")!="http://"+self.headers["Host"]:
+                    return self.output({"error":"请在本机工作台明确确认。"},403)
+                action=payload.get("action")
+                fields={"session","action","receiptToken","taskId"} if action=="prepare" else {"session","action","nonce"}
+                if set(payload)!=fields or action not in ("prepare","confirm","cancel","status"):raise ValueError()
+                owner=session_key(payload["session"])
+                if action=="cancel":
+                    TASK_STATE_OFFERS.discard(owner,payload["nonce"])
+                    return self.output(dict(state="cancelled",writes=0))
+                try:
+                    with closing(connect()) as db,db:
+                        db.execute("BEGIN IMMEDIATE" if action=="confirm" else "BEGIN")
+                        at=datetime.now(timezone.utc);epoch=session_memory.epoch(db,owner)
+                        if action=="prepare":
+                            if type(payload["taskId"]) is not int:raise ValueError()
+                            receipt=AGENDA_RECEIPTS.consume(owner,payload["receiptToken"],epoch,at=at)
+                            if not receipt or receipt["tool"]!="tasks.suggest_move":raise PermissionError()
+                            scope,snapshot,tool,instance=json.loads(receipt["query"])
+                            if tool!="tasks.list" or scope not in chat_capabilities.SCOPES:raise PermissionError()
+                            selected=task_loop.completion_selection(db,scope,at,snapshot,payload["taskId"],instance)
+                            nonce=TASK_STATE_OFFERS.issue(owner,dict(tool="tasks.list",query=json.dumps([scope,snapshot,payload["taskId"],instance])),epoch,day=chat_capabilities.reference_day(at))
+                            return self.output(dict(state="await_confirmation",nonce=nonce,scope=scope,task=task_loop.completion_options([selected])[0],writes=0))
+                        nonce=payload["nonce"]
+                        if type(nonce) is not str or not nonce.isascii() or len(nonce)!=32:raise ValueError()
+                        # 持久回执绑定同一授权代际，不泄露标题/内容。
+                        key=nonce+chat_capabilities.PendingDrafts.fingerprint(epoch).hex()
+                        if action=="status":
+                            db.rollback()
+                            return self.output(TASKS.completion_receipt(owner,key) or dict(state="unverified",writes=0))
+                        receipt=TASK_STATE_OFFERS.consume(owner,nonce,epoch,at=at)
+                        if not receipt or receipt["tool"]!="tasks.list":
+                            db.rollback()
+                            return self.output(TASKS.completion_receipt(owner,key) or dict(state="stale",writes=0),409)
+                        scope,snapshot,task_id,instance=json.loads(receipt["query"])
+                        TASKS.complete_selected(db,owner,key,scope,snapshot,task_id,at,instance)
+                    proof=TASKS.completion_receipt(owner,key)
+                    if not proof or proof["state"]!="already_verified":return self.output(dict(state="unverified"),409)
+                    return self.output(dict(state="verified",taskId=task_id,done=True,writes=1))
+                except (ValueError,PermissionError,sqlite3.Error):
+                    return self.output({"error":"已读任务、期限或授权已变化，未核实完成。请先刷新。"},409)
             if self.path == "/api/experiences":
                 if self.headers.get("Origin") != "http://" + self.headers["Host"]:
                     return self.output({"error":"请从本机工作台操作。"},403)

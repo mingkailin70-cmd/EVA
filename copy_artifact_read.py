@@ -12,7 +12,7 @@ COPY_RECEIPT='project.copy_receipt'
 COPY_READ='project.read_generated_copy'
 
 
-def read_copy(root, witness, first, count, guard):
+def read_copy(root, witness, first, count, guard, *, continuation=None):
     guard()
     # 固定目录和两个实际文件实体；源只用于版本摘要校验，不展示其正文。
     with ExitStack() as stack:
@@ -52,4 +52,5 @@ def read_copy(root, witness, first, count, guard):
         steps={COPY_RECEIPT:((),observe),COPY_READ:((COPY_RECEIPT,),read)}
         run=ToolRun(steps,steps,guard);run.dispatch(run.plan([COPY_READ]));guard()
         result['toolReceipt']=dict(completed=list(run.results),result=run.results[COPY_READ])
-        return result
+        # 受信后续动作仍在同一源/副本固定句柄范围内。
+        return continuation(result) if continuation is not None else result

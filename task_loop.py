@@ -72,26 +72,39 @@ def _periodic_slots(db, scope, now):
     return {key:tuple(values) for key,values in slots.items()}
 
 
-def agenda_preview(db, scope, now, *, conflicts):
+def agenda_snapshot(rows,periodic):
+    # 仅缓存真实任务与实际周期送达快照摘要，不缓存私人正文。
+    return _digest(tuple(tuple(row) for row in rows),tuple((at.isoformat(),rules) for at,rules in sorted(periodic.items()))).hex()
+
+def agenda_preview(db, scope, now, *, conflicts, receipt=False):
     """按已核准的范围读取同一份快照，不生成改期票据。"""
     if scope not in ("今天","明天","未来7天"):
         raise ValueError("scope")
     rows = pending_rows(db,scope,now,501)
     if len(rows)>500:
-        return "待办超过 500 条，请缩小时间范围。"
+        note="待办超过 500 条，请缩小时间范围。"
+        return (note,None) if receipt else note
+    try:
+        periodic=_periodic_slots(db,scope,now) if conflicts or receipt else {}
+        snapshot=agenda_snapshot(rows,periodic) if receipt else None
+    except ValueError:
+        if conflicts:raise
+        # 单次待办仍可读；周期记录损坏不得产生后续改期票据。
+        periodic={};snapshot=None
     if conflicts:
-        view,_=inspect_rows(rows,scope,_periodic_slots(db,scope,now))
+        view,_=inspect_rows(rows,scope,periodic)
         note=view["text"]
         if "time" in view:
             note+=f"\n最早一组 {view['time']}，共 {view['together']} 条，包括 {view['other']}、{view['title']}。"
-        return note
+        return (note,snapshot) if receipt else note
     lines = [scope+"（北京时间，尚未到期的单次定时待办）"]
     for row in rows:
         when = datetime.fromisoformat(row[2]).astimezone(BJ)
         lines.append(f"{when:%m-%d %H:%M} · {row[1]}")
     if not rows:
         lines.append("该时段没有匹配的定时待办。")
-    return "\n".join(lines)
+    note="\n".join(lines)
+    return (note,snapshot) if receipt else note
 
 
 def inspect(db, scope, now):
@@ -145,8 +158,9 @@ def _suggest_move(view, context):
 
 class AgendaMoveStage:
     """Only invoked by TaskLoop.review after explicit scope selection."""
-    def __init__(self, db, scope, at, current):
+    def __init__(self, db, scope, at, current, expected=None):
         self.db,self.scope,self.at,self.current=db,scope,at,current
+        self.expected=expected
         self._rows=self._periodic=self._context=self._view=self._move=None
         self._listed=self._conflicts=self._proposal=None
         self.guard()
@@ -164,6 +178,8 @@ class AgendaMoveStage:
         if self._listed is not None:raise PermissionError("agenda_already_read")
         self._rows=pending_rows(self.db,self.scope,self.at,501)
         self._periodic=_periodic_slots(self.db,self.scope,self.at)
+        if self.expected is not None and (len(self._rows)>500 or agenda_snapshot(self._rows,self._periodic)!=self.expected):
+            raise PermissionError("agenda_read_snapshot_changed")
         self._listed=dict(state="read_only",count=min(len(self._rows),500),coverageComplete=len(self._rows)<=500,writes=0)
         return dict(self._listed)
 
@@ -193,19 +209,41 @@ def _digest(*parts):
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).digest()
 
 
-def _snapshot(db, task_id, token):
+def completion_options(rows):
+    # 仅已明确读取的前20条，ID由真实记录产生，标题重名不推断。
+    return [dict(id=row["id"],title=row["content"],due=datetime.fromisoformat(row["due"]).astimezone(BJ).strftime("%Y-%m-%d %H:%M")) for row in rows[:20]]
+
+def completion_identity(db,rows):
+    # SQLite可复用自增末尾ID，额外固定已展示记录的创建字段。
+    ids=tuple(row["id"] for row in rows[:20])
+    if not ids:return _digest(()).hex()
+    records=db.execute("SELECT id,created FROM entries WHERE id IN ("+",".join("?" for _ in ids)+") ORDER BY id",ids).fetchall()
+    return _digest(tuple(tuple(row) for row in records)).hex()
+
+def completion_selection(db,scope,at,snapshot,task_id,expected_identity):
+    rows=pending_rows(db,scope,at,501)
+    if (len(rows)>500 or agenda_snapshot(rows,_periodic_slots(db,scope,at))!=snapshot
+            or completion_identity(db,rows)!=expected_identity):
+        raise PermissionError("task_read_snapshot_changed")
+    row=next((r for r in rows[:20] if r["id"]==task_id),None)
+    if row is None or db.execute("""SELECT 1 FROM goal_steps s JOIN goals g ON s.goal_id=g.id
+                                      WHERE s.entry_id=? AND g.stopped=1""",(task_id,)).fetchone():
+        raise PermissionError("task_selection_changed")
+    return row
+
+def _snapshot(db, task_id, token, done=0):
     row = db.execute("SELECT content, due, created FROM entries "
-                     "WHERE id=? AND kind='task' AND done=0", (task_id,)).fetchone()
+                     "WHERE id=? AND kind='task' AND done=?", (task_id,done)).fetchone()
     return _digest(token, task_id, *row) if row else None
 
 
-def _record_move(db, session, token, task_id, now):
+def _record_move(db, session, token, task_id, now, done=0):
     # 只保存已提交操作的核对依据，不持久化确认权限、提议明文或任务正文。
     db.execute("""CREATE TABLE IF NOT EXISTS task_move_receipts(
         receipt BLOB PRIMARY KEY, task_id INTEGER NOT NULL,
         snapshot BLOB NOT NULL, expires REAL NOT NULL)""")
     db.execute("DELETE FROM task_move_receipts WHERE expires<=?", (now,))
-    receipt = (_digest(session, token), task_id, _snapshot(db, task_id, token), now + MOVE_RECEIPT_TTL)
+    receipt = (_digest(session, token), task_id, _snapshot(db, task_id, token, done), now + MOVE_RECEIPT_TTL)
     db.execute("INSERT INTO task_move_receipts VALUES(?,?,?,?)", receipt)
     db.execute("DELETE FROM task_move_receipts WHERE rowid IN "
                "(SELECT rowid FROM task_move_receipts ORDER BY rowid DESC LIMIT -1 OFFSET 256)")
@@ -213,7 +251,7 @@ def _record_move(db, session, token, task_id, now):
     # its recovery proof atomic even if retention or a trigger removed the row.
     if not db.execute("SELECT 1 FROM task_move_receipts WHERE receipt=? AND task_id=? "
                       "AND snapshot=? AND expires=?", receipt).fetchone() or (
-            _snapshot(db, task_id, token) != receipt[2]):
+            _snapshot(db, task_id, token, done) != receipt[2]):
         raise sqlite3.IntegrityError("reschedule receipt verification failed")
 
 
@@ -223,13 +261,13 @@ class TaskLoop:
         self.pending = {}
         self.lock = threading.Lock()
 
-    def review(self, session, scope, *, at=None, current=None):
+    def review(self, session, scope, *, at=None, current=None, expected=None):
         if scope not in ("今天", "明天", "未来7天", "未来七天"):
             raise ValueError("scope")
         with closing(self.connect()) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            stage=AgendaMoveStage(db,scope,at or self.now(),current)
+            stage=AgendaMoveStage(db,scope,at or self.now(),current,expected)
             steps=stage.steps()
             run=ToolRun(steps,steps,stage.guard)
             run.dispatch(run.plan([AGENDA_MOVE]))
@@ -250,7 +288,7 @@ class TaskLoop:
                 view["proposal"] = key
         return view
 
-    def _lookup_move(self, session, token):
+    def _lookup_move(self, session, token, done=0):
         # 断线后相同请求只能查回执，不能重新执行；两次读使用同一快照。
         with closing(self.connect()) as db:
             db.execute("BEGIN")
@@ -266,11 +304,31 @@ class TaskLoop:
                              (_digest(session, token), now, now + MOVE_RECEIPT_TTL)).fetchone()
             if row is None:
                 return None
-            if _snapshot(db, row[0], token) != row[1]:
+            if _snapshot(db, row[0], token, done) != row[1]:
                 return {"state": "changed_since_commit", "writes": 0,
                         "error": "此前改期已提交，当前记录已变化。本次未重复修改，请刷新待办核对。"}
             return {"state": "already_verified", "writes": 0,
                     "error": "此前改期已提交，当前记录与提交结果一致。本次未重复修改。"}
+
+    def completion_receipt(self,session,token):
+        # 与改期共用原回执表，操作域分离且核对done=1。
+        receipt=self._lookup_move(session,"complete:"+token,done=1)
+        return dict(state=receipt["state"],writes=0) if receipt else None
+
+    def complete_selected(self,db,session,token,scope,snapshot,task_id,at,expected_identity):
+        if not db.in_transaction:raise PermissionError("task_transaction")
+        row=completion_selection(db,scope,at,snapshot,task_id,expected_identity)
+        n=db.execute("""UPDATE entries SET done=1
+                        WHERE id=? AND kind='task' AND done=0 AND content=? AND due=?""",
+                     (task_id,row["content"],row["due"])).rowcount
+        if n!=1:raise sqlite3.IntegrityError("completion changed")
+        import goal_watch
+        goal_watch.entry_completed(db,task_id,at)
+        token="complete:"+token
+        if not db.execute("SELECT 1 FROM entries WHERE id=? AND kind='task' AND done=1 AND content=? AND due=?",
+                          (task_id,row["content"],row["due"])).fetchone():
+            raise sqlite3.IntegrityError("completion verification failed")
+        _record_move(db,session,token,task_id,at.timestamp(),done=1)
 
     def decide(self, session, token, action):
         if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{48}", token):

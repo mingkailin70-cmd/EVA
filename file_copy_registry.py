@@ -106,6 +106,8 @@ class FileCopyRegistry:
             with self.lock:
                 self.jobs[task] = job
                 return dict(id=task, state=job["state"], writes=0)
+        if data.get("action") in ("artifact_report_prepare","artifact_report_decide"):
+            return self.artifact_report_request(owner,data)
         if data.get("action") in ("artifact_prepare","artifact_decide"):
             return self.artifact_request(owner,data)
         if set(data) != {"action", "id"} or data["action"] not in ("status", "cancel") or type(data["id"]) is not str:
@@ -194,4 +196,51 @@ class FileCopyRegistry:
             del job["artifact_offer"]
             job["artifact_used"]=True
         if not data["confirmed"]:return dict(state="cancelled",writes=0,registered=False)
-        return read_copy(root,witness,offer[1],offer[2],guard)
+        from copy import deepcopy
+        result=read_copy(root,witness,offer[1],offer[2],guard)
+        guard()
+        with self.lock:
+            if self.jobs.get(task) is not job:raise PermissionError()
+            job["artifact_readback"]=deepcopy(result)
+        return result
+
+    def artifact_report_request(self,owner,data):
+        """同一次可信读取的明确选段，另行预览与确认Word保存。"""
+        from copy_artifact_report import report_preview, report_save
+        from copy_artifact_read import read_copy
+        prepare=data.get("action")=="artifact_report_prepare"
+        fields={"action","id"} if prepare else {"action","id","nonce","confirmed"}
+        if set(data)!=fields or type(data["id"]) is not str:raise ValueError()
+        task=data["id"]
+        with self.lock:
+            job=self.jobs.get(task)
+            if not job or job["owner"]!=owner or not job.get("artifact_readback") or job.get("artifact_report_used"):
+                raise PermissionError()
+            witness=dict(job["artifact"]);root=job["artifact_root"];prior=job["artifact_readback"]
+        def guard():
+            if not job["artifact_current"](owner,task):raise PermissionError("copy_report_scope")
+        guard()
+        def checked(current):
+            if current!=prior:raise PermissionError("copy_report_readback_changed")
+        if prepare:
+            def build(current):
+                checked(current)
+                return report_preview(current,guard)
+            preview=read_copy(root,witness,prior["first"],prior["count"],guard,continuation=build)
+            nonce=token_urlsafe(24)
+            with self.lock:
+                if self.jobs.get(task) is not job or job.get("artifact_report_offer") or job.get("artifact_report_used"):raise PermissionError()
+                job["artifact_report_offer"]=(nonce,preview)
+            return dict(preview,nonce=nonce)
+        if type(data["confirmed"]) is not bool:raise ValueError()
+        with self.lock:
+            offer=job.get("artifact_report_offer")
+            if not offer or offer[0]!=data["nonce"] or job.get("artifact_report_used"):raise PermissionError()
+            del job["artifact_report_offer"]
+            job["artifact_report_used"]=True
+        if not data["confirmed"]:return dict(state="cancelled",writes=0,registered=False)
+        def save(current):
+            checked(current)
+            return report_save(root,current,offer[1],guard)
+        with self.projects.lock:
+            return read_copy(root,witness,prior["first"],prior["count"],guard,continuation=save)

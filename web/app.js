@@ -945,13 +945,13 @@ function fileWorkbenchCard(box,p,owner,current,call){
   const body=lifeNode(box,'div','')
   const start=lifeNode(box,'button','打开本机文件工作台'), close=lifeNode(box,'button','取消')
   start.type=close.type='button'
-  let task=null,phase='new',pending=null,closed=false
+  let task=null,phase='new',pending=null,pendingAction='artifact_decide',closed=false
   const api='/api/agent/file-copy'
   const request=data=>call(data,api)
   const live=()=>!closed&&current()
   function release(){
     closed=true
-    const data=task&&pending?{action:'artifact_decide',id:task,nonce:pending,confirmed:false}:
+    const data=task&&pending?{action:pendingAction,id:task,nonce:pending,confirmed:false}:
       task&&phase==='await_native'?{action:'cancel',id:task}:null
     if(data)fetch(api,{method:'POST',keepalive:true,redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,session:owner})}).catch(()=>{})
     pending=null
@@ -971,7 +971,7 @@ function fileWorkbenchCard(box,p,owner,current,call){
         const r=await request({action:'artifact_prepare',id:task,first:+first.value,count:+count.value})
         if(!live()){if(r.nonce)request({action:'artifact_decide',id:task,nonce:r.nonce,confirmed:false}).catch(()=>{});return}
         if(r.state!=='await_confirmation'||!r.nonce||r.writes!==0||r.registered!==false)throw Error('未取得可信读取预览。')
-        pending=r.nonce
+        pending=r.nonce;pendingAction='artifact_decide'
         lifeNode(body,'p','只读取 '+r.file+' · SHA-256 '+r.sha256+' · 第 '+r.first+' 起 '+r.count+' 行/段，不自动登记。')
         const yes=lifeNode(body,'button','确认只读此副本'),no=lifeNode(body,'button','取消读取');yes.type=no.type='button'
         const decide=async confirmed=>{
@@ -985,10 +985,41 @@ function fileWorkbenchCard(box,p,owner,current,call){
             if(out.state!=='literal_copy_readback'||out.writes!==0||out.registered!==false||out.sha256!==r.sha256||!Array.isArray(out.observations))throw Error('未核实读取结果。')
             status.textContent='已核验生成副本版本并读取明确范围，未登记、未写入。'
             for(const item of out.observations){lifeNode(body,'p',(item.locator==='line'?'第 '+item.number+' 行':'第 '+item.number+' 段')+' · '+out.file);lifeNode(body,'blockquote',item.quote);lifeNode(body,'small','摘录 SHA-256 '+item.sha256+(item.truncated?' · 已截断':''))}
+            offerReport()
           }catch(e){if(live())status.textContent='读取范围已失效或未核实：'+e.message}
         }
         yes.onclick=()=>decide(true);no.onclick=()=>decide(false)
       }catch(e){if(live())status.textContent='未获得读取预览：'+e.message}
+    }
+  }
+  function offerReport(){
+    const button=lifeNode(body,'button','预览选段整理报告（Word）');button.type='button'
+    button.onclick=async()=>{
+      if(!live()||button.disabled)return
+      button.disabled=true
+      try{
+        const r=await request({action:'artifact_report_prepare',id:task})
+        if(!live()){if(r.nonce)request({action:'artifact_report_decide',id:task,nonce:r.nonce,confirmed:false}).catch(()=>{});return}
+        if(r.state!=='await_confirmation'||!r.nonce||r.writes!==0||r.registered!==false)throw Error('未取得可信报告预览。')
+        pending=r.nonce;pendingAction='artifact_report_decide'
+        lifeNode(body,'pre',r.text)
+        lifeNode(body,'small','Word SHA-256 '+r.docxSha256+' · 尚未保存')
+        const yes=lifeNode(body,'button','确认保存Word报告'),no=lifeNode(body,'button','取消报告');yes.type=no.type='button'
+        const decide=async confirmed=>{
+          if(!live()||!pending||yes.disabled)return
+          yes.disabled=no.disabled=true
+          const nonce=pending;pending=null
+          try{
+            const out=await request({action:'artifact_report_decide',id:task,nonce,confirmed})
+            if(!live())return
+            if(!confirmed){status.textContent='已取消报告，未保存新文件。';return}
+            if(out.state!=='saved'||out.writes!==1||out.readbackVerified!==true||out.sha256!==r.docxSha256||out.registered!==false)throw Error('保存结果未核实，不自动重试。')
+            status.textContent='已保存并核验Word报告 · SHA-256 '+out.sha256
+            const link=lifeNode(body,'a','下载已核验Word报告');link.download=out.filename;link.href='data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,'+out.docxBase64
+          }catch(e){if(live())status.textContent='报告未核实或授权失效：'+e.message}
+        }
+        yes.onclick=()=>decide(true);no.onclick=()=>decide(false)
+      }catch(e){if(live())status.textContent='未获得报告预览：'+e.message}
     }
   }
   async function poll(){
@@ -1055,12 +1086,16 @@ function showToolCard(p,owner,turn){
       body:JSON.stringify(web?{session:owner,action:'cancel',id:t}:{session:owner,action:'revoke',requestId:t})
     }).catch(()=>{})
   }
-  let confirmedReceipt,sources,releaseComparison,dropCitation
+  let confirmedReceipt,sources,releaseComparison,dropCitation,agendaReceipt,completionNonce
   const discardCard=data=>fetch('/api/chat/discard',{method:'POST',keepalive:true,redirect:'error',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,...data})
   }).catch(()=>{})
   disposeToolCard=keep=>{
     dropCitation?.()
+    if(agendaReceipt)call({action:'cancel',receiptToken:agendaReceipt},'/api/chat/agenda-followup').catch(()=>{})
+    agendaReceipt=null
+    if(completionNonce)call({action:'cancel',nonce:completionNonce},'/api/chat/task-complete').catch(()=>{})
+    completionNonce=null
     releaseComparison?.()
     sources?.close()
     if(!keep){
@@ -1080,7 +1115,7 @@ function showToolCard(p,owner,turn){
   }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':
     reminder?'申请时间 · '+p.reminder.when+'（'+p.reminder.weekday+'，北京时间） · '+p.reminder.title+'。仅提醒一次，确认后添加到本机待办。':
-    kb?'在已登记项目中检索。':week?'下周复习 · '+p.dateLabel+'，先核对三个时段，不创建待办。':agenda?'范围为'+p.dateLabel+'（北京时间）。'+(p.tool==='tasks.list'?'只读尚未到期的单次定时待办，不含周期提醒。':'只读单次待办及相同时段的周期提醒，核对单次待办的冲突，不自动改期。'):'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
+    kb?'在已登记项目中检索。':week?'下周复习 · '+p.dateLabel+'，先核对三个时段，不创建待办。':agenda?'范围为'+p.dateLabel+'（北京时间）。'+(p.tool==='tasks.list'?'只展示尚未到期的单次定时待办；为后续冲突核对固定本机周期提醒摘要，不展示周期正文。':'只读单次待办及相同时段的周期提醒，核对单次待办的冲突，不自动改期。'):'只读复盘 '+p.dateLabel+' 的日程与目标，不修改安排。')
   const input=lifeNode(box,'input','')
   input.hidden=!web&&!kb
   input.setAttribute('aria-label',p.permission)
@@ -1448,6 +1483,58 @@ function showToolCard(p,owner,turn){
           showPlan(r.plan)
         }
         msg.textContent=r.note||'未取得复盘结果。'
+        if(['tasks.list','tasks.conflicts'].includes(p.tool)&&typeof r.agendaReceipt==='string'){
+          agendaReceipt=r.agendaReceipt
+          const next=lifeNode(box,'button','基于已读日程预览错开冲突');next.type='button'
+          next.onclick=async()=>{
+            if(!current()||next.disabled||!agendaReceipt)return
+            next.disabled=true
+            try{
+              const out=await call({action:'prepare',receiptToken:r.agendaReceipt},'/api/chat/agenda-followup')
+              agendaReceipt=null
+              if(!current()){
+                if(out.plan?.proposal)call({proposal:out.plan.proposal,action:'dismiss'},'/api/tasks/decision').catch(()=>{})
+                return
+              }
+              if(out.state!=='preview_only'||out.scope!==r.scope||out.writes!==0||out.plan?.text!==out.note)throw Error('回执不符。')
+              showPlan(out.plan);msg.textContent=out.note+' 尚未改期。'
+            }catch(e){if(current())msg.textContent='原日程已失效，请重新查询：'+e.message}
+          }
+          if(p.tool==='tasks.list'&&Array.isArray(r.taskOptions)&&r.taskOptions.length){
+            const select=lifeNode(lifeNode(box,'label','选择已读待办（最多20条）'),'select','')
+            const placeholder=lifeNode(select,'option','请选择明确任务');placeholder.value=''
+            for(const item of r.taskOptions){const opt=lifeNode(select,'option','#'+item.id+' · '+item.due+' · '+item.title);opt.value=String(item.id)}
+            const complete=lifeNode(box,'button','预览标记完成');complete.type='button'
+            complete.onclick=async()=>{
+              if(!current()||complete.disabled||!agendaReceipt||!select.value)return
+              const selected=Number(select.value);if(!Number.isSafeInteger(selected))return
+              complete.disabled=select.disabled=next.disabled=true
+              try{
+                const offer=await call({action:'prepare',receiptToken:agendaReceipt,taskId:selected},'/api/chat/task-complete')
+                agendaReceipt=null
+                if(!current()){if(offer.nonce)call({action:'cancel',nonce:offer.nonce},'/api/chat/task-complete').catch(()=>{});return}
+                if(offer.state!=='await_confirmation'||offer.writes!==0||offer.task?.id!==selected||!offer.nonce)throw Error('完成回执不符。')
+                completionNonce=offer.nonce
+                lifeNode(box,'p','只标记完成 #'+offer.task.id+' · '+offer.task.due+'（北京时间） · '+offer.task.title+'，不直接发送通知。')
+                const yes=lifeNode(box,'button','确认标记完成'),no=lifeNode(box,'button','取消完成');yes.type=no.type='button'
+                const decide=async confirm=>{
+                  if(!current()||!completionNonce||yes.disabled)return
+                  yes.disabled=no.disabled=true
+                  const nonce=completionNonce;completionNonce=null
+                  try{
+                    const out=await call({action:confirm?'confirm':'cancel',nonce},'/api/chat/task-complete')
+                    if(!current())return
+                    if(!confirm){msg.textContent='已取消完成，未修改待办。';return}
+                    if(out.state!=='verified'||out.done!==true||out.taskId!==selected||out.writes!==1)throw Error('结果未核实。')
+                    msg.textContent='已标记完成并读回核对 · 待办 #'+selected+'。'
+                    await refresh(false).catch(()=>notify('请刷新待办核对。'))
+                  }catch(e){if(current())msg.textContent='完成状态未核实，请刷新待办，不自动重试：'+e.message}
+                }
+                yes.onclick=()=>decide(true);no.onclick=()=>decide(false)
+              }catch(e){if(current())msg.textContent='已读任务失效或未核实：'+e.message}
+            }
+          }
+        }
       }
     }catch(e){
       if(current())msg.textContent=e.message+' 未自动重试。'
