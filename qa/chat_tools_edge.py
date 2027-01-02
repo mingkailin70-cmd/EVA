@@ -143,7 +143,8 @@ class Scripted:
         yield "A:" + json.dumps(dict(tool=self.tool, query="atlas"))
 
 
-def check(root):
+def check(root, plan=False):
+    if plan:os.environ["EVA_PROJECT_GOALS"]="1"
     os.environ.update(EVA_NO_MODEL="1", EVA_DB=str(root/"main.db"), EVA_PROJECT_DB=str(root/"projects.db"))
     import server as s
     import public_web as web
@@ -368,6 +369,34 @@ def check(root):
                 expect(box).to_contain_text("片段给出的编号为983")
                 expect(box).to_contain_text("[1] demo.txt")
                 assert result.value.json().get("excerptOffer")
+                if plan:
+                    from datetime import datetime,timedelta,timezone
+                    press("根据引用安排待办")
+                    box.get_by_label("计划名称").fill("整理项目证据")
+                    box.get_by_label("开始日期").fill((datetime.now(timezone.utc)+timedelta(days=3)).date().isoformat())
+                    box.get_by_label("北京时间").fill("10:30")
+                    box.get_by_label("计划步骤").fill("复核资料\n核对编号")
+                    press("预览引用计划")
+                    expect(box).to_contain_text("以下待办尚未添加")
+                    with closing(s.connect()) as db:
+                        assert db.execute("select count(*) from entries").fetchone()[0]==1
+                    if plan=="cancel":
+                        press("取消计划")
+                        expect(box).to_contain_text("已取消计划，未添加待办")
+                        with closing(s.connect()) as db:
+                            assert db.execute("select count(*) from entries").fetchone()[0]==1
+                            assert db.execute("select count(*) from goal_projects").fetchone()[0]==0
+                        assert not errors and not list(Path(out).iterdir())
+                        print("PASS chat citation plan cancelled, zero writes")
+                        return
+                    press("确认加入日程")
+                    expect(box).to_contain_text("添加 2 项待办")
+                    with closing(s.connect()) as db:
+                        assert db.execute("select count(*) from entries").fetchone()[0]==3
+                        assert db.execute("select count(*) from goal_projects").fetchone()[0]==1
+                    assert not list(Path(out).iterdir()) and not errors
+                    print("PASS chat citations to two verified tasks in isolated SQLite")
+                    return
                 press("预览引用副本")
                 expect(box).to_contain_text("仅保存原文引用")
                 assert not list(Path(out).iterdir())
@@ -686,4 +715,5 @@ def check(root):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as d:
-        check(Path(d))
+        import sys
+        check(Path(d), "cancel" if "--cancel-plan" in sys.argv else "--plan" in sys.argv)

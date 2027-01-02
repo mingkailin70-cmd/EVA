@@ -592,6 +592,81 @@ function chatSources(box,call,current,query,ranked){
   }
   return {add,close}
 }
+function citationPlan(box,offer,refs,current,call,save,note,setCleanup){
+  const start=lifeNode(box,'button','根据引用安排待办')
+  start.type='button'
+  start.onclick=()=>{
+    if(!current()||save.disabled)return
+    start.remove()
+    save.remove()
+    note.textContent='引用仅供参考。请填写自己的安排，预览后再决定是否加入日程。'
+    const panel=lifeNode(box,'div','')
+    function field(name,type,value=''){
+      const node=lifeNode(lifeNode(panel,'label',name+' '),'input','')
+      node.type=type
+      node.value=value
+      node.setAttribute('aria-label',name)
+      return node
+    }
+    const title=field('计划名称','text')
+    const day=field('开始日期','date')
+    const clock=field('北京时间','time')
+    const gap=field('间隔天数','number','1')
+    gap.min='1';gap.max='30'
+    const steps=lifeNode(panel,'textarea','')
+    steps.placeholder='每行一项待办，最多 12 项'
+    steps.setAttribute('aria-label','计划步骤')
+    const run=lifeNode(box,'button','预览引用计划')
+    run.type='button'
+    run.onclick=async()=>{
+      if(!current()||run.disabled)return
+      const names=steps.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
+      const spec={action:'preview',title:title.value.trim(),start:day.value,clock:clock.value,
+        interval:Number(gap.value),count:names.length,steps:names}
+      if(!spec.title||!spec.start||!spec.clock||!gap.checkValidity()||!spec.interval||!names.length||names.length>12){
+        note.textContent='请核对名称、日期、时间、间隔和步骤。'
+        return
+      }
+      run.disabled=true
+      try{
+        const r=await call({action:'evidence_plan',offer,refs,spec})
+        if(!current())return
+        if(!r.nonce||r.writes!==0||r.items?.length!==names.length||!r.sources?.length)throw Error()
+        const decide=confirmed=>call({action:'evidence_decide',offer,nonce:r.nonce,confirmed})
+        setCleanup(()=>decide(false).catch(()=>{}))
+        panel.replaceChildren()
+        note.textContent='项目 '+r.projectName+' · 以下待办尚未添加（北京时间）'
+        for(const src of r.sources)lifeNode(panel,'small',src.file+' · SHA-256 '+src.sha256)
+        for(const item of r.items)lifeNode(panel,'p',beijing(item.due)+' · '+item.title+(item.conflict?' · 时间有冲突':''))
+        const abort=lifeNode(box,'button','取消计划')
+        abort.type='button'
+        const finish=async confirmed=>{
+          if(!current()||run.disabled)return
+          run.disabled=abort.disabled=true
+          setCleanup(null)
+          try{
+            const done=await decide(confirmed)
+            if(!current())return
+            if(confirmed){
+              if(done.writes!==1||done.tasksCreated!==names.length||!done.id)throw Error()
+              note.textContent='已创建目标 #'+done.id+'，添加 '+done.tasksCreated+' 项待办。'
+              refresh(false).catch(()=>notify('请刷新日程核对。'))
+            }else{
+              if(done.state!=='cancelled'||done.writes!==0)throw Error()
+              note.textContent='已取消计划，未添加待办。'
+            }
+          }catch{if(current())note.textContent='未核实处理结果，请检查日程，未自动重试。'}
+          run.remove();abort.remove()
+        }
+        abort.onclick=()=>finish(false)
+        run.textContent='确认加入日程'
+        run.onclick=()=>finish(true)
+        run.disabled=false
+      }catch{if(current())note.textContent='未获得计划预览，请核对日期和资料授权后重新发起。'}
+    }
+  }
+  return start
+}
 function compareCard(box,p,current,call){
   const status=lifeNode(box,'p','只读比较 · '+p.query)
   status.setAttribute('role','status')
@@ -1011,10 +1086,13 @@ function showToolCard(p,owner,turn){
                     const note=lifeNode(box,'p','仅保存已引用的原文，不包含模型解读。')
                     const save=lifeNode(box,'button','预览引用副本')
                     save.type='button'
+                    const plan=!el('goal-bind-box').hidden&&refs.length<=3?
+                      citationPlan(box,result.excerptOffer,refs,current,call,save,note,fn=>{dropCitation=fn}):null
                     let preview
                     save.onclick=async()=>{
                       if(!current()||save.disabled)return
                       save.disabled=true
+                      plan?.remove()
                       const offer=result.excerptOffer
                       try{
                         if(!preview){

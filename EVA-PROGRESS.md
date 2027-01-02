@@ -537,3 +537,6 @@ qa.p7_window --check-fermion 通过，停服务前独立重算 SHA，禁自动�
 
 - 08:38 cb9e46e第六窗56.24秒，已采集21/31，余10。正式46968/31184独立核验idle等待0。下窗继续 --resume-development cb9e46e65fa94ed244f3a9798dc7693d02b89cbedae2315bf5a36214c8a4645d。
 - #40 已接项目预览HTTP分发 evidence_plan/evidence_decide，复用登记引用、版本保护和独立确认，仅隔离配置可用。9测通过，注册表隔离事务确认前及取消0写，确认后1目标2待办1关联，跨会话与重放拒绝。待接聊天UI及端到端HTTP联验。
+
+- 09:08 cb9e46e第七窗59.34秒，已采集25/31，余6。正式39508/55240独立核验idle等待0。下窗继续 --resume-development cb9e46e65fa94ed244f3a9798dc7693d02b89cbedae2315bf5a36214c8a4645d。
+- #40 聊天引用转日程已接入。通过qa.chat_tools_edge --plan、--cancel-plan及默认回归。合成模型、真实Edge/HTTP/临时SQLite，用户填写计划并预览原文来源与北京时间，取消零写入，明确测试确认后新增2待办及1项目关联，无文件生成。仅隔离启用，真实模型自主安排及正式版未验。下一步账本对比转报告。
