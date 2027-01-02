@@ -36,7 +36,30 @@ NS={P,A,R,"{http://schemas.openxmlformats.org/officeDocument/2006/extended-prope
 TEXT_NS=A[1:-1]+"|"
 P_NS=P[1:-1]+"|"
 
-def package(raw,slide,shape):
+def native_presprops_nodes(node):
+    # 仅独占原生PowerPoint本次输出中的三个固定、无执行的默认属性。
+    specs={
+        "{E76CE94A-603C-4142-B9EB-6D1370010A27}":("{http://schemas.microsoft.com/office/powerpoint/2010/main}discardImageEditData","0"),
+        "{D31A062A-798A-4329-ABDD-BBA856620510}":("{http://schemas.microsoft.com/office/powerpoint/2010/main}defaultImageDpi","220"),
+        "{FD5EFAAD-0ECE-453E-9831-46B23BE46B34}":("{http://schemas.microsoft.com/office/powerpoint/2012/main}chartTrackingRefBased","0"),
+    }
+    boxes=node.findall(P+"extLst")
+    if not boxes:return set()
+    if len(boxes)!=1 or node.attrib or (node.text or "").strip() or [e.tag for e in node] != [P+"extLst"]:
+        fail("native_ppt_presprops")
+    box=boxes[0]
+    if box.attrib or len(box)!=3:fail("native_ppt_presprops")
+    for ext in box:
+        uri=ext.get("uri")
+        if ext.tag!=P+"ext" or ext.attrib!={"uri":uri} or uri not in specs or len(ext)!=1:
+            fail("native_ppt_presprops")
+        tag,val=specs.pop(uri);leaf=ext[0]
+        if leaf.tag!=tag or leaf.attrib!={"val":val} or len(leaf):fail("native_ppt_presprops")
+    if specs or any((e.text or "").strip() or (e.tail or "").strip() for e in box.iter()):fail("native_ppt_presprops")
+    return set(box.iter())
+
+
+def package(raw,slide,shape,*,native_generated=False):
     # 复用既有 ZIP、大小、路径、哈希、外部关系及可见页检查。
     read(raw,dict(name="copy.pptx",slide=slide,sha256=hashlib.sha256(raw).hexdigest()))
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -83,7 +106,9 @@ def package(raw,slide,shape):
                 category=n.split("/")[1]
                 expected={"slides":P+"sld","slideLayouts":P+"sldLayout","slideMasters":P+"sldMaster","theme":A+"theme"}.get(category)
             if node.tag!=expected:fail("pptx_copy_part_root")
+            native_metadata=native_presprops_nodes(node) if native_generated and n=="ppt/presProps.xml" else set()
             for el in node.iter():
+                if el in native_metadata:continue
                 local=el.tag.rsplit("}",1)[-1]
                 if (el.tag[:-len(local)] not in NS or local in BLOCK or
                     any(k.rsplit("}",1)[-1]=="action" or (k.startswith("{") and k.split("}")[0]+"}" not in NS) for k in el.attrib)):
@@ -103,7 +128,7 @@ def package(raw,slide,shape):
             if not sid or not re.fullmatch(r"[1-9][0-9]{0,8}",sid) or sid in seen:fail("pptx_copy_shape_id")
             seen.add(sid)
             if shape is not None and sid!=shape:continue
-            try:old=ordinary_text(sp,nv)
+            try:old=ordinary_text(sp,nv,native_generated=native_generated)
             except ValueError:
                 if shape is not None:raise
                 continue
@@ -115,7 +140,7 @@ def package(raw,slide,shape):
         _,index,old=options[0]
         return part,index,old
 
-def ordinary_text(sp,nv):
+def ordinary_text(sp,nv,*,native_generated=False):
     if nv.get("hidden","0") not in ("false","0"):fail("pptx_copy_hidden")
     props=sp.find(P+"nvSpPr/"+P+"cNvSpPr")
     if props is None or props.get("txBox") not in ("1","true"):fail("pptx_copy_textbox_only")
@@ -123,6 +148,29 @@ def ordinary_text(sp,nv):
     body=sp.find(P+"txBody")
     if [e.tag for e in body]!=[A+"bodyPr",A+"lstStyle",A+"p"] or len(body.find(A+"lstStyle")):fail("pptx_copy_single_paragraph")
     para=body.find(A+"p")
+    if native_generated and len(para.findall(A+"r"))>1:
+        # 原生编辑混合语言文本时可能拆成连续run；只能是单段普通文本，拒绝特殊格式或字段。
+        seq=list(para)
+        end=None
+        if seq and seq[-1].tag==A+"endParaRPr":end=seq[-1];seq=seq[:-1]
+        if not 1<=len(seq)<=16 or any(e.tag!=A+"r" for e in seq):fail("native_ppt_run_scope")
+        def font(node):
+            if len(node) or set(node.attrib)-{"lang","altLang","sz"} or (node.text or "").strip() or (node.tail or "").strip():fail("native_ppt_run_scope")
+            for k,v in node.attrib.items():
+                if k=="sz":
+                    if not re.fullmatch(r"[1-9][0-9]{0,5}",v):fail("native_ppt_run_scope")
+                elif not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}",v):fail("native_ppt_run_scope")
+        if end is not None:font(end)
+        pieces=[]
+        for run in seq:
+            if run.attrib or (run.text or "").strip() or (run.tail or "").strip() or [e.tag for e in run] not in ([A+"t"],[A+"rPr",A+"t"]):fail("native_ppt_run_scope")
+            if len(run)==2:font(run[0])
+            t=run[-1]
+            if t.attrib or len(t) or (t.tail or "").strip() or not t.text or any(ord(c)<32 for c in t.text):fail("native_ppt_run_scope")
+            pieces.append(t.text)
+        text="".join(pieces)
+        if not text.strip() or len(text)>512:fail("native_ppt_run_scope")
+        return text
     if [e.tag for e in para] not in ([A+"r"],[A+"r",A+"endParaRPr"],[A+"pPr",A+"r"],[A+"pPr",A+"r",A+"endParaRPr"]):fail("pptx_copy_single_run")
     run=para.find(A+"r")
     if [e.tag for e in run] not in ([A+"t"],[A+"rPr",A+"t"]):fail("pptx_copy_single_run")
@@ -169,8 +217,9 @@ def replace(raw,slide,shape,expected,new):
     return result
 
 class PptxTextCopy(FileCopy):
+    enable_flag="EVA_PPTX_TEXT_COPY"
     def __init__(self,owner,root,source,target,current,slide,shape,new,listed_sha=None):
-        if os.environ.get("EVA_PPTX_TEXT_COPY")!="1":raise PermissionError("pptx_text_disabled")
+        if os.environ.get(self.enable_flag)!="1":raise PermissionError("pptx_text_disabled")
         if type(shape) is not str or not re.fullmatch(r"[1-9][0-9]{0,8}",shape):raise ValueError("pptx_text_target")
         slide=slide_number(slide)
         if type(new) is not str or not new.strip() or len(new.encode("utf-16-le"))//2>512 or any(ord(c)<32 for c in new):raise ValueError("pptx_text_value")

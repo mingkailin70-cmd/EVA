@@ -116,7 +116,7 @@ class NativeFilePicker(NativePicker):
         finally:
             Close(handle)
 
-    def choose_local(self, task, path, new_name, *, numeric=None, append=None, rename_mode=None, pptx=None, xlsx_text=None, listed=None):
+    def choose_local(self, task, path, new_name, *, numeric=None, append=None, rename_mode=None, pptx=None, xlsx_text=None, listed=None, native_append=None, native_numeric=None, native_pptx=None, text_line=None):
         """仅可信本机 UI 调用。路径不接受 HTTP 或模型输入。"""
         with self.lock, ExitStack() as stack:
             self._active(task)
@@ -139,7 +139,7 @@ class NativeFilePicker(NativePicker):
                 return ok
             if listed is not None:
                 live.source_check=lambda h:self._check_listed(h,listed)
-            if sum(v is not None for v in (numeric,append,rename_mode,pptx,xlsx_text))>1:
+            if sum(v is not None for v in (numeric,append,rename_mode,pptx,xlsx_text,native_append,native_numeric,native_pptx,text_line))>1:
                 raise ValueError("exclusive_file_operation")
             if rename_mode is not None:
                 from file_rename_port import FileRename
@@ -170,15 +170,27 @@ class NativeFilePicker(NativePicker):
                     copying=FileCopyUndo(owner,root,p.name,new_name,live,receipt[2])
                 else:
                     copying=FileRename(owner,root,p.name,new_name,live,undo=undo)
+            elif text_line is not None:
+                from text_line_copy import TextLineCopy
+                copying=TextLineCopy(owner,root,p.name,new_name,live,*text_line)
+            elif native_pptx is not None:
+                from pptx_native_text_copy import NativePptxTextCopy
+                copying=NativePptxTextCopy(owner,root,p.name,new_name,live,*native_pptx)
             elif pptx is not None:
                 from pptx_text_copy import PptxTextCopy
                 copying = PptxTextCopy(owner,root,p.name,new_name,live,*pptx)
+            elif native_append is not None:
+                from word_native_append import NativeWordAppend
+                copying = NativeWordAppend(owner, root, p.name, new_name, live, native_append)
             elif append is not None:
                 from word_openxml_append import OpenXmlWordAppend
                 copying = OpenXmlWordAppend(owner, root, p.name, new_name, live, append)
             elif xlsx_text is not None:
                 from xlsx_numeric_copy import TextXlsxCopy
                 copying=TextXlsxCopy(owner,root,p.name,new_name,live,*xlsx_text)
+            elif native_numeric is not None:
+                from xlsx_native_numeric_copy import NativeExcelNumericCopy
+                copying=NativeExcelNumericCopy(owner,root,p.name,new_name,live,*native_numeric)
             elif numeric is not None:
                 from xlsx_numeric_copy import NumericXlsxCopy
                 copying = NumericXlsxCopy(owner, root, p.name, new_name, live, *numeric)
@@ -218,14 +230,14 @@ class NativeFilePicker(NativePicker):
             if not current(owner,task) or not root_allowed(owner,root):raise PermissionError("file_find_scope")
             return root,matches
 
-    def pptx_choices_local(self,task,path,slide,listed=None):
+    def pptx_choices_local(self,task,path,slide,listed=None,*,native=False):
         # 列表仅本机选择窗；复核当前任务及所选文件所在登记根，不经网页。
         import hashlib
         from file_copy_port import read_pinned
         from pptx_text_copy import package,slide_number
         with self.lock:
             self._active(task)
-            if os.environ.get("EVA_PPTX_TEXT_COPY")!="1" or task in self.selected or task in self.directory_roots:
+            if os.environ.get("EVA_PPTX_NATIVE_TEXT_COPY" if native else "EVA_PPTX_TEXT_COPY")!="1" or task in self.selected or task in self.directory_roots:
                 raise PermissionError("pptx_choice_scope")
             owner,current,root_allowed=self.scopes[task]
             p=Path(path)
@@ -290,7 +302,9 @@ class NativeFilePicker(NativePicker):
                     copying.guard()
                     internal = result.pop("local_receipt", None)
                     copied = result.pop("local_copy_receipt", None)
-                    publish(result)
+                    if getattr(publish,"accept_artifact",False):
+                        publish(result,artifact=getattr(copying,"artifact_receipt",None))
+                    else:publish(result)
                     self.settled.pop(task, None)
                     if internal is not None:
                         if len(self.rename_receipts) >= 16:
@@ -371,24 +385,54 @@ def choose_file_dialog(picker, task, parent):
                 if mode not in ("copy","rename","undo","copy_undo"):return
             elif mode not in ("copy","rename","undo"):return
             rename_mode=None if mode=="copy" else mode
+        text_line=None
+        if rename_mode is None and os.environ.get("EVA_TEXT_LINE_COPY")=="1" and Path(path).suffix.casefold()==".txt":
+            if messagebox.askyesno("EVA TXT 指定行", "在新副本中替换一行普通 UTF-8 文本？保留原BOM、换行及其他行，不打开应用或修改原件。",parent=parent):
+                line=simpledialog.askinteger("EVA TXT 指定行","输入原行号（从1开始）",minvalue=1,maxvalue=1024,parent=parent)
+                if line is None:return
+                text=simpledialog.askstring("EVA TXT 指定行","输入新一行文字（留空可清空已终止行）",parent=parent)
+                if text is None:return
+                text_line=(line,text)
+        native_numeric=None
+        if rename_mode is None and os.environ.get("EVA_XLSX_NATIVE_NUMERIC_COPY")=="1" and Path(path).suffix.casefold()==".xlsx":
+            if messagebox.askyesno("EVA 原生 Excel","隐藏独占 Excel 读取一个已有普通数值格，再预览确认更新新副本？不支持公式或复杂工作簿，不修改原件；Excel在用时停止。",parent=parent):
+                values=[simpledialog.askstring("EVA 原生 Excel",label,parent=parent) for label in ("工作表名称","已有普通数值格（例如 B1）","新数值")]
+                if not all(values):return
+                native_numeric=tuple(values)
         numeric=None
-        if rename_mode is None and os.environ.get("EVA_XLSX_NUMERIC_COPY")=="1" and Path(path).suffix.casefold()==".xlsx":
+        if rename_mode is None and native_numeric is None and os.environ.get("EVA_XLSX_NUMERIC_COPY")=="1" and Path(path).suffix.casefold()==".xlsx":
             if messagebox.askyesno("EVA XLSX", "\u662f\u5426\u5728\u65b0\u526f\u672c\u4e2d\u9759\u6001\u66ff\u6362\u4e00\u4e2a\u5df2\u6709\u6570\u503c\u5355\u5143\u683c\uff1f\u4e0d\u542f\u52a8 Excel\uff0c\u4e0d\u4fee\u6539\u539f\u4ef6\u3002",parent=parent):
                 values=[simpledialog.askstring("EVA XLSX",label,parent=parent) for label in ("Worksheet name","Cell (e.g. B2)","New raw numeric value")]
                 if not all(values):return
                 numeric=tuple(values)
-        if rename_mode is None and numeric is None and os.environ.get("EVA_XLSX_TEXT_COPY")=="1" and Path(path).suffix.casefold()==".xlsx":
+        if rename_mode is None and native_numeric is None and numeric is None and os.environ.get("EVA_XLSX_TEXT_COPY")=="1" and Path(path).suffix.casefold()==".xlsx":
             if messagebox.askyesno("EVA XLSX 文本","在新副本中静态替换已有普通文本格？支持单内联文本及计数完整、旧值仍被其他格引用的简单共享字符串；不支持富文本或公式，不启动 Excel，不修改原件。",parent=parent):
                 values=[simpledialog.askstring("EVA XLSX 文本",label,parent=parent) for label in ("工作表名称","已有文本单元格（例如 A1）","新字面文本")]
                 if not all(values):return
                 xlsx_text=tuple(values)
+        native_append=None
+        if rename_mode is None and os.environ.get("EVA_WORD_NATIVE_APPEND_COPY")=="1" and Path(path).suffix.casefold()==".docx":
+            if messagebox.askyesno("EVA 原生 Word", "使用隐藏独占 Word 读取普通文档的隔离副本，再预览确认追加文字？若 Word 正在使用则停止，不会修改原件。",parent=parent):
+                native_append=simpledialog.askstring("EVA 原生 Word","填写要附加的一段纯文字",parent=parent)
+                if not native_append:return
         append=None
-        if rename_mode is None and os.environ.get("EVA_WORD_OPENXML_APPEND_COPY")=="1" and Path(path).suffix.casefold()==".docx":
+        if rename_mode is None and native_append is None and os.environ.get("EVA_WORD_OPENXML_APPEND_COPY")=="1" and Path(path).suffix.casefold()==".docx":
             if messagebox.askyesno("EVA DOCX OpenXML", "是否选择静态附加一段业务说明到新副本？不启动 Word，不修改原件。",parent=parent):
                 append=simpledialog.askstring("EVA DOCX OpenXML", "输入要附加的一个纯文字段落",parent=parent)
                 if not append:return
+        native_pptx=None
+        if rename_mode is None and os.environ.get("EVA_PPTX_NATIVE_TEXT_COPY")=="1" and Path(path).suffix.casefold()==".pptx":
+            if messagebox.askyesno("EVA 原生 PowerPoint","使用隐藏独占 PowerPoint 读取普通文本框，另确认后修改新副本？仅支持普通文本幻灯片，不修改原件，在用时拒绝。",parent=parent):
+                slide=simpledialog.askstring("EVA 原生 PowerPoint","幻灯片顺序（从1开始）",parent=parent)
+                if not slide:return
+                choices,listed_sha=picker.pptx_choices_local(task,path,slide,listed=listed,native=True)
+                shape=simpledialog.askstring("EVA 原生 PowerPoint","请选择支持的文本框编号：\n"+"\n".join(sid+"："+old for sid,old in choices),parent=parent)
+                if shape not in {sid for sid,_ in choices}:return
+                new=simpledialog.askstring("EVA 原生 PowerPoint","新的单段文字",parent=parent)
+                if not new:return
+                native_pptx=(slide,shape,new,listed_sha)
         pptx=None
-        if rename_mode is None and os.environ.get("EVA_PPTX_TEXT_COPY")=="1" and Path(path).suffix.casefold()==".pptx":
+        if rename_mode is None and native_pptx is None and os.environ.get("EVA_PPTX_TEXT_COPY")=="1" and Path(path).suffix.casefold()==".pptx":
             if messagebox.askyesno("EVA PPTX OpenXML", "静态替换新副本中一个普通文本框，不启动 PowerPoint、不修改原件？",parent=parent):
                 slide=simpledialog.askstring("EVA PPTX OpenXML","幻灯片顺序（从1开始）",parent=parent)
                 if not slide:return
@@ -398,7 +442,7 @@ def choose_file_dialog(picker, task, parent):
                 new=simpledialog.askstring("EVA PPTX OpenXML","新的单段文字",parent=parent)
                 if not new:return
                 pptx=(slide,shape,new,listed_sha)
-        options = dict(numeric=numeric, append=append, rename_mode=rename_mode, pptx=pptx, xlsx_text=xlsx_text)
+        options = dict(numeric=numeric, append=append, rename_mode=rename_mode, pptx=pptx, xlsx_text=xlsx_text, native_append=native_append, native_numeric=native_numeric, native_pptx=native_pptx, text_line=text_line)
         try:
             preview = picker.choose_local(task, path, name, listed=listed, **options)
         except CopyNameConflict as conflict:
@@ -418,12 +462,20 @@ def choose_file_dialog(picker, task, parent):
             text=("同目录"+("撤销改名（另次授权）" if rename_mode=="undo" else "改名")+"\n旧名："+preview["source"]+"\n新名："+preview["target"]+"\nSHA-256："+preview["sha256"]+"\n原路径将消失、内容不变，不覆盖、不跨目录。明确确认？")
         if rename_mode=="copy_undo":
             text="收回最近普通副本（不删除，保留恢复名称）\n"+preview["source"]+" → "+preview["target"]+"\nSHA-256："+preview["sha256"]+"\n原件不变，副本内容不变，不覆盖现有文件。确认？"
+        if text_line is not None:
+            text += "\n普通文本指定行（"+preview["encoding"]+"），第 "+str(preview["line"])+" 行。\n旧文字：\n"+preview["old"]+"\n新文字：\n"+preview["new"]+"\n其他行、BOM和换行保持原样。"
+        if native_numeric is not None:
+            text += "\n已由隐藏 Excel 只读核对原值，确认后更新新副本并重开读回。\n工作表："+preview["sheet"]+" / "+preview["cell"]+"\n旧数值："+preview["old"]+"\n新数值："+preview["new"]
         if numeric is not None:
             text += "\nStatic XLSX, no Excel\nSheet: "+preview["sheet"]+" / "+preview["cell"]+"\nOld raw number: "+preview["old"]+"\nNew raw number: "+preview["new"]
         if xlsx_text is not None:
             text += "\n静态 XLSX 新副本，不启动 Excel，不改变文本单元格类型\n工作表："+preview["sheet"]+" / "+preview["cell"]+"\n旧字面文本："+preview["old"]+"\n新字面文本："+preview["new"]
+        if native_append is not None:
+            text += "\n已由隐藏 Word 读取原文的隔离副本，尚未写入业务文件。确认后原生追加，再关闭并重新打开读回。\n旧原文：\n"+preview["original"]+"\n新增：\n"+preview["append"]
         if append is not None:
             text += "\nOpenXML 静态新副本，不启动 Word\n旧原文：\n"+preview["original"]+"\n新增：\n"+preview["append"]
+        if native_pptx is not None:
+            text += "\n已由隐藏 PowerPoint 读取原文。确认后只修改此文本框的新副本，再打开核对全部页面及文字。\n页码："+str(preview["slide"])+" / 文本框 ID："+preview["shape"]+"\n旧文字："+preview["old"]+"\n新文字："+preview["new"]
         if pptx is not None:
             text += "\nOpenXML 静态新副本，不启动 PowerPoint\n页码："+str(preview["slide"])+" / 文本框 ID："+preview["shape"]+"\n旧文字："+preview["old"]+"\n新文字："+preview["new"]
         if messagebox.askyesno("EVA 单次副本确认", text, parent=parent):

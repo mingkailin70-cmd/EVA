@@ -20,30 +20,55 @@ FORBIDDEN={"object","altChunk","control","ins","del","moveFrom","moveTo","fldSim
 FORMAT={"pPr","rPr","pStyle","rStyle","rFonts","b","bCs","i","iCs","u","color","sz","szCs","lang","jc","spacing","ind","keepNext","keepLines","pageBreakBefore","widowControl","contextualSpacing","rtl","bidi","sectPr","pgSz","pgMar","cols","docGrid"}
 
 
-def plain_paragraphs(raw):
+def plain_paragraphs(raw, *, native_generated=False):
+    # 输入校验始终维持既有白名单。只有新启动 Word 写出的隔离结果可校验默认空分隔符部件。
+    types_allowed, word_allowed = TYPES.copy(), WORD.copy()
+    allowed_parts = set(SAFE_PARTS)
+    note_parts = {}
+    if native_generated:
+        for kind in ("footnote", "endnote"):
+            name = "word/"+kind+"s.xml"
+            note_parts[name] = kind
+            types_allowed[name] = "application/vnd.openxmlformats-officedocument.wordprocessingml."+kind+"s+xml"
+            word_allowed[name] = R+kind+"s"
+            allowed_parts.add(name)
     # Existing bounded ZIP/XML, macro/hidden-style checks remain mandatory.
     docx_segments(raw,literal_only=True)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         names=set(z.namelist())
-        if not {"[Content_Types].xml","_rels/.rels","word/document.xml"}<=names or not names<=SAFE_PARTS:
+        if not {"[Content_Types].xml","_rels/.rels","word/document.xml"}<=names or not names<=allowed_parts:
             raise ParseRefused("word_append_package")
         roots={name:xml(z.read(name)) for name in names}
         expected_roots={"word/document.xml":W+"document","word/styles.xml":W+"styles","word/stylesWithEffects.xml":W+"styles","word/settings.xml":W+"settings","word/webSettings.xml":W+"webSettings","word/fontTable.xml":W+"fonts","word/theme/theme1.xml":"{http://schemas.openxmlformats.org/drawingml/2006/main}theme","docProps/core.xml":"{http://schemas.openxmlformats.org/package/2006/metadata/core-properties}coreProperties","docProps/app.xml":"{http://schemas.openxmlformats.org/officeDocument/2006/extended-properties}Properties"}
+        expected_roots.update({name: W+kind+"s" for name,kind in note_parts.items()})
         if any(roots[name].tag!=tag for name,tag in expected_roots.items() if name in roots):raise ParseRefused("word_append_package")
+        for name,kind in note_parts.items():
+            if name not in roots:continue
+            # Word 自动生成脚注/尾注的两个空分隔符；拒绝任何真实注释、引用或额外内容。
+            root=roots[name]
+            if len(root)!=2:raise ParseRefused("native_word_notes_content")
+            for node,(typ,num) in zip(root,(("separator","-1"),("continuationSeparator","0"))):
+                if node.tag!=W+kind or node.attrib!={W+"type":typ,W+"id":num} or [p.tag for p in node]!=[W+"p"]:
+                    raise ParseRefused("native_word_notes_content")
+                p=node[0]
+                if [e.tag for e in p]!=[W+"pPr",W+"r"] or [e.tag for e in p[1]]!=[W+typ] or len(p[1][0]) or p[1][0].attrib:
+                    raise ParseRefused("native_word_notes_content")
+                if any(e.tag not in {W+x for x in FORMAT} for e in p[0].iter()) or any((e.text or "").strip() for e in node.iter()):
+                    raise ParseRefused("native_word_notes_content")
         types=roots["[Content_Types].xml"]
         declared={};defaults={}
         for node in types:
             if node.tag==CT+"Override":
                 part=node.get("PartName","")[1:];mime=node.get("ContentType")
-                if node.get("PartName")!="/"+part or part in declared or TYPES.get(part)!=mime or part not in names:raise ParseRefused("word_append_type")
+                if node.get("PartName")!="/"+part or part in declared or types_allowed.get(part)!=mime or part not in names:raise ParseRefused("word_append_type")
                 declared[part]=mime
             elif node.tag==CT+"Default":
                 ext=node.get("Extension");mime=node.get("ContentType")
                 if ext in defaults or {"rels":"application/vnd.openxmlformats-package.relationships+xml","xml":"application/xml"}.get(ext)!=mime:raise ParseRefused("word_append_type")
                 defaults[ext]=mime
             else:raise ParseRefused("word_append_type")
-        if set(declared)!=names&set(TYPES) or "rels" not in defaults:raise ParseRefused("word_append_type")
-        for name,allowed,prefix in (("_rels/.rels",ROOT,""),("word/_rels/document.xml.rels",WORD,"word/")):
+        if set(declared)!=names&set(types_allowed) or "rels" not in defaults:raise ParseRefused("word_append_type")
+        for name,allowed,prefix in (("_rels/.rels",ROOT,""),("word/_rels/document.xml.rels",word_allowed,"word/")):
             targets=set();ids=set()
             if name in roots:
                 root=roots[name]
@@ -123,8 +148,10 @@ def append_xml(raw, old, append):
 
 
 class OpenXmlWordAppend(FileCopy):
+    enable_flag = "EVA_WORD_OPENXML_APPEND_COPY"
+
     def __init__(self,owner,root,source,target,current,append):
-        if os.environ.get("EVA_WORD_OPENXML_APPEND_COPY")!="1":raise PermissionError("openxml_append_disabled")
+        if os.environ.get(self.enable_flag)!="1":raise PermissionError("openxml_append_disabled")
         if (type(append) is not str or not append.strip() or len(append.encode("utf-16-le"))//2>512
                 or any(ord(c)<32 for c in append)):
             raise ValueError("word_append_text")

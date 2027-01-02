@@ -938,9 +938,91 @@ function compareCard(box,p,current,call){
   }
   return release
 }
+// 用户明确申请本机文件选择；完成后可另外确认只读刚创建的同一副本。
+function fileWorkbenchCard(box,p,owner,current,call){
+  const status=lifeNode(box,'p','本机文件操作：'+p.query+'。仅申请选择，不自动操作文件。')
+  status.setAttribute('role','status')
+  const body=lifeNode(box,'div','')
+  const start=lifeNode(box,'button','打开本机文件工作台'), close=lifeNode(box,'button','取消')
+  start.type=close.type='button'
+  let task=null,phase='new',pending=null,closed=false
+  const api='/api/agent/file-copy'
+  const request=data=>call(data,api)
+  const live=()=>!closed&&current()
+  function release(){
+    closed=true
+    const data=task&&pending?{action:'artifact_decide',id:task,nonce:pending,confirmed:false}:
+      task&&phase==='await_native'?{action:'cancel',id:task}:null
+    if(data)fetch(api,{method:'POST',keepalive:true,redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,session:owner})}).catch(()=>{})
+    pending=null
+  }
+  close.onclick=()=>{if(live())clearToolCard()}
+  function offerRead(){
+    const first=lifeNode(lifeNode(body,'label','起始行/段 '),'input','')
+    first.type='number';first.min='1';first.max='1024';first.value='1'
+    const count=lifeNode(lifeNode(body,'label','读取数量（最多8）'),'input','')
+    count.type='number';count.min='1';count.max='8';count.value='4'
+    const preview=lifeNode(body,'button','预览读取刚生成的副本');preview.type='button'
+    preview.onclick=async()=>{
+      if(!live()||preview.disabled)return
+      if(!first.checkValidity()||!count.checkValidity()||!Number.isInteger(+first.value)||!Number.isInteger(+count.value))return
+      preview.disabled=first.disabled=count.disabled=true
+      try{
+        const r=await request({action:'artifact_prepare',id:task,first:+first.value,count:+count.value})
+        if(!live()){if(r.nonce)request({action:'artifact_decide',id:task,nonce:r.nonce,confirmed:false}).catch(()=>{});return}
+        if(r.state!=='await_confirmation'||!r.nonce||r.writes!==0||r.registered!==false)throw Error('未取得可信读取预览。')
+        pending=r.nonce
+        lifeNode(body,'p','只读取 '+r.file+' · SHA-256 '+r.sha256+' · 第 '+r.first+' 起 '+r.count+' 行/段，不自动登记。')
+        const yes=lifeNode(body,'button','确认只读此副本'),no=lifeNode(body,'button','取消读取');yes.type=no.type='button'
+        const decide=async confirmed=>{
+          if(!live()||!pending||yes.disabled)return
+          yes.disabled=no.disabled=true
+          const nonce=pending;pending=null
+          try{
+            const out=await request({action:'artifact_decide',id:task,nonce,confirmed})
+            if(!live())return
+            if(!confirmed){status.textContent='已取消后续读取，原已创建的副本不变。';return}
+            if(out.state!=='literal_copy_readback'||out.writes!==0||out.registered!==false||out.sha256!==r.sha256||!Array.isArray(out.observations))throw Error('未核实读取结果。')
+            status.textContent='已核验生成副本版本并读取明确范围，未登记、未写入。'
+            for(const item of out.observations){lifeNode(body,'p',(item.locator==='line'?'第 '+item.number+' 行':'第 '+item.number+' 段')+' · '+out.file);lifeNode(body,'blockquote',item.quote);lifeNode(body,'small','摘录 SHA-256 '+item.sha256+(item.truncated?' · 已截断':''))}
+          }catch(e){if(live())status.textContent='读取范围已失效或未核实：'+e.message}
+        }
+        yes.onclick=()=>decide(true);no.onclick=()=>decide(false)
+      }catch(e){if(live())status.textContent='未获得读取预览：'+e.message}
+    }
+  }
+  async function poll(){
+    if(!live()||phase!=='await_native')return
+    try{
+      const r=await request({action:'status',id:task})
+      if(!live())return
+      if(r.state==='await_native'){setTimeout(poll,500);return}
+      phase=r.state;close.textContent='关闭'
+      if(r.state==='copied'&&r.writes===1&&/^[a-f0-9]{64}$/i.test(r.sha256)){
+        status.textContent='已创建并核对新副本 · SHA-256 '+r.sha256
+        if(r.artifactAvailable===true)offerRead()
+      }else if(['renamed','rename_undone','copy_undone'].includes(r.state)&&r.writes===1)status.textContent='本机文件操作已核对 · SHA-256 '+r.sha256
+      else if(r.state==='cancelled'&&r.writes===0)status.textContent='已取消，未写入。'
+      else status.textContent='状态未核实，不自动重试。'
+    }catch(e){if(live()){phase='unknown';status.textContent='状态未核实：'+e.message}}
+  }
+  start.onclick=async()=>{
+    if(!live()||start.disabled)return
+    start.disabled=true
+    try{
+      const r=await call({tool:p.tool,draftToken:p.draftToken,query:p.query},'/api/chat/prepare')
+      task=r.id;phase=r.state
+      if(!live()){if(task)request({action:'cancel',id:task}).catch(()=>{});return}
+      if(r.state!=='await_native'||r.writes!==0||!task)throw Error('未核实本机选择任务。')
+      status.textContent='请在本机选择器中选择并确认文件、操作，尚未写入。'
+      poll()
+    }catch(e){if(live())status.textContent=e.message}
+  }
+  return release
+}
 function showToolCard(p,owner,turn){
   const contract=p.contract
-  if(!contract||!['public','project','agenda','review','week','reminder'].includes(contract.adapter))return
+  if(!contract||!['public','project','agenda','review','week','reminder','file_workbench'].includes(contract.adapter))return
   const web=contract.adapter==='public', kb=contract.adapter==='project'
   const week=contract.adapter==='week', reminder=contract.adapter==='reminder'
   const agenda=contract.adapter==='agenda', schema=contract.input_schema
@@ -990,6 +1072,10 @@ function showToolCard(p,owner,turn){
   }
   if(p.tool==='project.compare_values'){
     releaseComparison=compareCard(box,p,current,call)
+    return
+  }
+  if(p.tool==='project.file_workbench'){
+    releaseComparison=fileWorkbenchCard(box,p,owner,current,call)
     return
   }
   const msg=lifeNode(box,'p',web?'仅向 Bing 发送核对后的公开词，请移除私人信息。':

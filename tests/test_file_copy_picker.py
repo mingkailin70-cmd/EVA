@@ -19,6 +19,21 @@ class PickerTests(unittest.TestCase):
     def offer(self):
         return self.p.offer_file("alice", lambda owner, task: self.active,
             lambda owner, root: owner == "alice" and root == self.root, self.results.append)
+    def test_reviewed_line_copy_preserves_other_bytes(self):
+        from unittest.mock import patch
+        raw=b"\xef\xbb\xbfone\r\nrepeat\nrepeat\rend"
+        self.src.write_bytes(raw)
+        target=self.root/"revised.txt"
+        with patch.dict("os.environ",EVA_TEXT_LINE_COPY="1"):
+            task=self.offer()
+            view=self.p.choose_local(task,self.src,target.name,text_line=(3,"new"))
+            self.assertEqual((view["line"],view["old"],view["new"]),(3,"repeat","new"))
+            self.assertFalse(target.exists())
+            receipt=self.p.confirm_local(task)
+        self.assertEqual(self.src.read_bytes(),raw)
+        self.assertEqual(target.read_bytes(),raw.replace(b"repeat\r",b"new\r"))
+        self.assertEqual(receipt["sha256"],hashlib.sha256(target.read_bytes()).hexdigest())
+
     def test_select_and_confirm(self):
         task = self.offer()
         self.assertEqual(self.p.status_owner("alice",task),{"id":task,"state":"await_native"})

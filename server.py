@@ -596,6 +596,11 @@ class Handler(BaseHTTPRequestHandler):
                         from chat_web_adapter import prepare_chat_web
                         preview=prepare_chat_web(research_desk,DRAFTS,owner,epoch,payload,
                             current=lambda who,snapshot: chat_epoch(who)==snapshot)
+                    elif tool=="project.file_workbench":
+                        from chat_file_workbench import prepare_chat_file_workbench
+                        if file_copies is None:raise PermissionError()
+                        preview=prepare_chat_file_workbench(file_copies,DRAFTS,owner,epoch,payload,
+                            current=lambda who,snapshot: chat_epoch(who)==snapshot)
                     elif tool=="project.search_passages":
                         from chat_project_adapter import prepare_chat_project
                         if type(payload["query"]) is not str:raise ValueError()
@@ -1583,7 +1588,7 @@ class Handler(BaseHTTPRequestHandler):
         draft=None
         reference_day=None
         automatic = choice=="auto"
-        excluded=chat_capabilities.excluded_adapters(user)
+        excluded=chat_capabilities.excluded_adapters(user) | (frozenset(("file_workbench",)) if file_copies is None else frozenset())
         text_only=bool(excluded and not chat_capabilities.model_catalog(excluded))
         cap=response_length.limit(user)
         style=None

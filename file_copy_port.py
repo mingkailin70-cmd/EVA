@@ -249,6 +249,10 @@ class FileCopy:
                         raise OSError("copy_result_unknown") from None
                     raise
                 receipt=dict(state="copied", filename=self.target, sha256=result_sha, bytes=len(result), source_sha256=self.sha)
+                # 只保存本次真实原子提交的宿主实体见证，不进入公开复制回执。
+                if not self.cross_directory and Path(self.target).suffix.lower() in (".txt",".docx"):
+                    self.artifact_receipt=dict(root_id=self.root_id,source=self.source,source_id=self.source_id,
+                        source_sha256=self.sha,target=self.target,target_id=actual,sha256=result_sha,size=len(result))
                 if self.copy_undo_allowed() and os.environ.get("EVA_FILE_COPY_UNDO")=="1" and os.environ.get("EVA_FILE_RENAME")=="1":
                     receipt["local_copy_receipt"]=dict(source=self.source,target=self.target,root_id=self.destination_id,file_id=actual,sha256=result_sha,size=len(result))
                 return receipt

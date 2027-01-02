@@ -3,6 +3,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 from threading import Lock
+from secrets import token_urlsafe
 import time
 
 from project_files import open_checked, Close, identity
@@ -62,7 +63,14 @@ class FileCopyRegistry:
                     return identity(h) == instance
                 finally:
                     Close(h)
-            def publish(result):
+            def artifact_current(who, task):
+                with self.lock:
+                    ok=self.jobs.get(task) is job and job["state"]=="copied" and time.monotonic()<job["end"]
+                if not ok or who!=owner or self.acl(owner)!=epoch or (current_chat is not None and current_chat() is not True):return False
+                with self.projects.lock:
+                    active=self.projects.current(owner,project,gen)
+                return active and self.picker.registry_version(self.projects.path)==version
+            def publish(result, *, artifact=None):
                 with self.lock:
                     if self.jobs.get(task) is job:
                         if directory:
@@ -71,10 +79,20 @@ class FileCopyRegistry:
                         else:
                             if result["state"] not in ("copied","renamed","rename_undone","copy_undone"):raise ValueError("file_receipt")
                             job.update(state=result["state"],sha256=result["sha256"],bytes=result["bytes"],writes=1)
+                            if result.get("method") in ("native_word_copy","native_excel_numeric_copy","native_ppt_text_copy") and result.get("nativeReadback") is True:
+                                job.update(method=result["method"],nativeReadback=True)
+                            if result.get("method")=="text_line_copy" and result.get("readbackVerified") is True:
+                                job.update(method="text_line_copy",readbackVerified=True)
+                            if (current_chat is not None and result["state"]=="copied" and type(artifact) is dict and artifact.get("root_id")==instance
+                                    and artifact.get("sha256")==result["sha256"] and artifact.get("size")==result["bytes"]):
+                                job["artifact"]=dict(artifact)
+            publish.accept_artifact=True
             with self.lock:
                 self.jobs = {key: j for key, j in self.jobs.items() if time.monotonic() < j["end"]}
                 if len(self.jobs) >= 16 or any(j["owner"] == owner and j["state"] == "await_native" for j in self.jobs.values()):
                     raise PermissionError()
+            job['artifact_current']=artifact_current
+            job['artifact_root']=root
             job['current'] = current
             job['chat_current'] = current_chat
             job['chat_acl_epoch'] = epoch
@@ -88,6 +106,8 @@ class FileCopyRegistry:
             with self.lock:
                 self.jobs[task] = job
                 return dict(id=task, state=job["state"], writes=0)
+        if data.get("action") in ("artifact_prepare","artifact_decide"):
+            return self.artifact_request(owner,data)
         if set(data) != {"action", "id"} or data["action"] not in ("status", "cancel") or type(data["id"]) is not str:
             raise ValueError()
         task = data["id"]
@@ -107,7 +127,9 @@ class FileCopyRegistry:
         if state in ("copied","renamed","rename_undone","copy_undone"):
             if data["action"] == "cancel":
                 raise PermissionError()
-            return dict(id=task, state=state, sha256=job["sha256"], bytes=job["bytes"], writes=1)
+            response=dict(id=task, state=state, sha256=job["sha256"], bytes=job["bytes"], writes=1, **{k:job[k] for k in ("method","nativeReadback","readbackVerified") if k in job})
+            if job.get("artifact") and not job.get("artifact_used") and job["artifact_current"](owner,task):response["artifactAvailable"]=True
+            return response
         if state == "unverified":
             return dict(id=task, state=state)
         if state != "await_native":
@@ -132,5 +154,44 @@ class FileCopyRegistry:
             if outcome["state"]=="created":
                 return dict(id=task,state="created",writes=1)
             if outcome["state"] in ("copied","renamed","rename_undone","copy_undone"):
-                return dict(id=task, state=outcome["state"], sha256=outcome["sha256"], bytes=outcome["bytes"], writes=1)
+                return dict(id=task, state=outcome["state"], sha256=outcome["sha256"], bytes=outcome["bytes"], writes=1, **{k:outcome[k] for k in ("method","nativeReadback","readbackVerified") if k in outcome})
             return dict(id=task, state="unverified")
+
+    def artifact_request(self,owner,data):
+        """只允许从真实已交付副本另预览明确页段/行范围，不自动读取或登记。"""
+        from copy_artifact_read import read_copy
+        prepare=data.get("action")=="artifact_prepare"
+        fields={"action","id","first","count"} if prepare else {"action","id","nonce","confirmed"}
+        if set(data)!=fields or type(data["id"]) is not str:raise ValueError()
+        task=data["id"]
+        with self.lock:
+            job=self.jobs.get(task)
+            if not job or job["owner"]!=owner or not job.get("artifact") or job.get("artifact_used"):
+                raise PermissionError()
+            witness=dict(job["artifact"]);root=job["artifact_root"]
+        def guard():
+            if not job["artifact_current"](owner,task):raise PermissionError("copy_artifact_scope")
+        guard()
+        if prepare:
+            first,count=data["first"],data["count"]
+            if type(first) is not int or type(count) is not int or not 1<=first<=1024 or not 1<=count<=8:raise ValueError()
+            # 预览只核对文件实体、展示旧提交摘要，不读取正文。
+            for path,expected in ((root,witness["root_id"]),(root/witness["source"],witness["source_id"]),(root/witness["target"],witness["target_id"])):
+                h=open_checked(path,path==root)
+                try:
+                    if identity(h)!=expected:raise PermissionError("copy_artifact_changed")
+                finally:Close(h)
+            guard()
+            nonce=token_urlsafe(24)
+            with self.lock:
+                if job.get("artifact_offer") or job.get("artifact_used") or self.jobs.get(task) is not job:raise PermissionError()
+                job["artifact_offer"]=(nonce,first,count)
+            return dict(state="await_confirmation",nonce=nonce,file=witness["target"],sha256=witness["sha256"],sourceSha256=witness["source_sha256"],first=first,count=count,writes=0,registered=False)
+        if type(data["confirmed"]) is not bool:raise ValueError()
+        with self.lock:
+            offer=job.get("artifact_offer")
+            if not offer or offer[0]!=data["nonce"] or job.get("artifact_used"):raise PermissionError()
+            del job["artifact_offer"]
+            job["artifact_used"]=True
+        if not data["confirmed"]:return dict(state="cancelled",writes=0,registered=False)
+        return read_copy(root,witness,offer[1],offer[2],guard)

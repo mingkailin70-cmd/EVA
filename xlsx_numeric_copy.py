@@ -217,8 +217,9 @@ def numeric_copy(raw,grant,cell,old,new,*,text=False):
 
 class XlsxCellCopy(FileCopy):
     text=False
+    enable_flag=None
     def __init__(self,owner,root,source,target,current,sheet,cell,new):
-        gate="EVA_XLSX_TEXT_COPY" if self.text else "EVA_XLSX_NUMERIC_COPY"
+        gate=self.enable_flag or ("EVA_XLSX_TEXT_COPY" if self.text else "EVA_XLSX_NUMERIC_COPY")
         if os.environ.get(gate)!="1":raise PermissionError("xlsx_edit_disabled")
         if self.text:
             if not plain_text(new):raise ValueError("xlsx_edit_text_literal")
