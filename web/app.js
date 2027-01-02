@@ -545,6 +545,66 @@ function chatSources(box,call,current,query,ranked){
     button(controls,'确认新建 Word 文档',()=>decide(true))
     button(controls,'取消保存',()=>decide(false))
   }
+  // 复用工作台原站证据核验，不另发网络请求或生成无来源的结论。
+  async function reviewOrigins(){
+    if(!task||controls.childElementCount)return
+    const r=await call({action:'compare_review',id:task})
+    if(!live())return
+    if(!Array.isArray(r.observations)||!Array.isArray(r.candidate_pairs))throw Error('没有有效原站核对结果。')
+    const panel=lifeNode(controls,'div','')
+    const done=button(panel,'关闭来源核验',()=>{controls.replaceChildren();status.textContent='已关闭核验，可继续读取其他来源。'})
+    lifeNode(panel,'p','已观察 '+r.observations.length+' 页；候选来源对 '+r.candidate_pairs.length+'。不同发布方不等于独立事实来源。')
+    for(const o of r.observations){
+      lifeNode(panel,'p',o.publisher+' · '+o.url+' · '+o.trust)
+      lifeNode(panel,'small','正文 SHA-256 '+o.body_sha256+' · '+o.observed_at)
+      if(!o.excerpts.length)lifeNode(panel,'p','暂无匹配摘录，不能作为候选证据。')
+      for(const [i,text] of o.excerpts.entries()){
+        lifeNode(panel,'blockquote',text)
+        lifeNode(panel,'small','摘录 SHA-256 '+o.excerpt_sha256[i])
+      }
+    }
+    const reasons={unknown:'缺少逐页编辑出处',shared_upstream:'共同上游链接或标准编号，不能独立计数',cross_reference:'存在相互引用关系，不能独立计数',distinct_editorial_sources:'不同编辑来源，未发现共同链接（事实独立性仍未核实）'}
+    for(const check of r.origin_checks||[]){
+      lifeNode(panel,'p',check.urls.join(' / ')+' · '+(reasons[check.status]||'来源独立性未核实'))
+      for(const source of check.editorial_sources||[])lifeNode(panel,'small',source)
+      if(check.common_standards?.length)lifeNode(panel,'small','共同标准编号 '+check.common_standards.join('、'))
+      if(check.shared_link_count)lifeNode(panel,'small','共同链接路径 '+check.shared_link_count+' 个')
+    }
+    const excluded={same_publisher:'同一发布方',same_body:'正文完全相同',same_excerpt:'摘录完全相同',shared_passage:'命中摘录重合，可能转载',declared_same_canonical:'声明同一 canonical 页面'}
+    for(const o of r.exclusions||[])lifeNode(panel,'p','排除：'+(excluded[o.reason]||o.reason)+' · '+o.urls.join(' / '))
+    if(!r.review||!r.candidate_pairs.length){
+      lifeNode(panel,'p','目前没有可用于双源陈述核验的候选对。可关闭核验后逐页确认其他原站。')
+      return
+    }
+    const pick=lifeNode(lifeNode(panel,'label','比较来源对 '),'select','')
+    pick.setAttribute('aria-label','比较来源对')
+    lifeNode(pick,'option','请选择两份来源').value=''
+    r.candidate_pairs.forEach((urls,i)=>{lifeNode(pick,'option',urls.join(' / ')).value=String(i)})
+    const claim=lifeNode(lifeNode(panel,'label','待核陈述 '),'input','')
+    claim.setAttribute('aria-label','待核陈述');claim.maxLength=240;claim.placeholder='输入有明确范围的一条陈述'
+    lifeNode(panel,'p','确认后只把该陈述与所选两页已观察摘录交给本机模型。不会重新联网或写入文件。')
+    const answer=lifeNode(panel,'div','');answer.setAttribute('role','status')
+    const confirm=button(panel,'确认比较两页原文',async()=>{
+      if(!pick.value||!claim.value.trim())return
+      confirm.disabled=pick.disabled=claim.disabled=true
+      answer.textContent='正在核对…'
+      try{
+        const result=await call({action:'compare_claim',id:task,review:r.review,pair:Number(pick.value),claim:claim.value.trim()})
+        if(!live()||!answer.isConnected)return
+        if(result.writes!==0||result.claim_proven!==false||result.factual_independence_verified!==false||result.publisher_independence_verified!==false||!Array.isArray(result.evidence))throw Error('结果证据未核实。')
+        const labels={agree:'两页摘录均'+result.evidence[0]?.label+'该陈述',conflict:'两页摘录对该陈述意见冲突',insufficient:'摘录不足，无法作双源判断'}
+        if(!labels[result.verdict])throw Error('未核实比较结果。')
+        answer.textContent='模型判断：'+labels[result.verdict]+'。'+(reasons[result.origin_status]||'来源独立性未核实')+'；事实未证实。'
+        for(const e of result.evidence){
+          lifeNode(answer,'p',e.label+' · '+e.url)
+          lifeNode(answer,'blockquote',e.excerpt)
+          lifeNode(answer,'small','摘录 SHA-256 '+e.sha256+' · 正文 SHA-256 '+e.body_sha256)
+        }
+      }catch{if(live())answer.textContent='未核实比较结果，请关闭后重新查看来源；未自动重试。'}
+    })
+    confirm.disabled=true
+    pick.onchange=claim.oninput=()=>{confirm.disabled=!pick.value||!claim.value.trim()}
+  }
   function add(row,url,id){
     const prepare=async (reason='')=>{
       if(controls.childElementCount){status.textContent='请先处理当前预览。';return}
@@ -576,6 +636,7 @@ function chatSources(box,call,current,query,ranked){
             return
           }
         }
+        if(!pane.querySelector('[data-origin-review]'))button(pane,'查看多源核验',reviewOrigins).dataset.originReview='true'
         if(page.passages.length&&!reportEnabled)status.textContent+=' 本机未开启报告输出。'
         if(reportEnabled&&page.passages.length&&!pane.querySelector('[data-report]')){
           button(pane,'预览原页摘录报告',async()=>{if(!controls.childElementCount)await preview()}).dataset.report='preview'

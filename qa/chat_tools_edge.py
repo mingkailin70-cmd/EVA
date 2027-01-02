@@ -347,6 +347,12 @@ def check(root, plan=False):
                 press("确认读取此原页")
                 expect(box.locator("blockquote")).to_contain_text("synthetic reference")
                 assert pages_read==["https://developer.mozilla.org/en-US/","https://docs.python.org/3/"]
+                prior_reads=list(pages_read)
+                press("查看多源核验")
+                expect(box).to_contain_text("目前没有可用于双源陈述核验的候选对")
+                expect(box.get_by_role("button",name="确认比较两页原文")).to_have_count(0)
+                press("关闭来源核验")
+                assert pages_read==prior_reads
                 press("预览原页摘录报告")
                 expect(box).to_contain_text("尚未写入")
                 assert not list(Path(output).iterdir())
