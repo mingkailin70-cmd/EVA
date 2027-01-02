@@ -519,11 +519,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/chat/compare":
                 if self.headers.get("Origin")!="http://"+self.headers["Host"]:
                     return self.output({"error":"请从本机聊天页操作。"},403)
-                if set(payload)!={"session","requestId","confirmed"}:
-                    raise ValueError()
                 try:
+                    if set(payload)=={"session","reportNonce","confirmed"}:
+                        return self.output(COMPARISONS.report_decision(session_key(payload["session"]),
+                                                                     payload["reportNonce"],payload["confirmed"]))
+                    if set(payload)-{"format"}!={"session","requestId","confirmed"}:
+                        raise ValueError()
                     return COMPARISONS.decide(session_key(payload["session"]),payload["requestId"],
-                                              payload["confirmed"],self.output)
+                                              payload["confirmed"],self.output,output=REPORT_OUTPUT,fmt=payload.get("format"))
                 except (Denied,PermissionError,ProjectRefused,ValueError):
                     return self.output({"error":"比较范围失效或原文件已变化，请重新选择。"},409)
 
@@ -546,6 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                     if tool=="project.compare_values":
                         preview=COMPARISONS.prepare(PROJECTS,DRAFTS,owner,epoch,payload,
                             lambda who,snapshot: chat_epoch(who)==snapshot)
+                        preview["reportEnabled"]=REPORT_OUTPUT is not None and preview["alignment"]!="explicit_position"
                     elif tool=="web.search":
                         from chat_web_adapter import prepare_chat_web
                         preview=prepare_chat_web(research_desk,DRAFTS,owner,epoch,payload,

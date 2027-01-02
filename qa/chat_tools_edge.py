@@ -211,6 +211,8 @@ def check(root, plan=False):
 
             from tests.test_chat_numeric_compare import ChatNumericCompareTest
             from tests.test_project_kb_xlsx import GRANT
+            ledgerOutput=tempfile.TemporaryDirectory(prefix="eva-report-output-")
+            s.REPORT_OUTPUT=s.project_report.TempOutput(ledgerOutput.name)
             fixture=ChatNumericCompareTest()
             fixture.setUp()
             try:
@@ -229,14 +231,24 @@ def check(root, plan=False):
                 box.get_by_label("右工作表").fill(GRANT["sheet"])
                 run.click()
                 expect(run).to_have_text("确认只读比较")
+                box.get_by_label("报告格式").select_option("xlsx")
                 run.click()
                 expect(box).to_contain_text("A · 0.3 − 0.1 = 0.2")
                 expect(box).to_contain_text("键重复")
                 expect(box).not_to_contain_text("SECRET")
-                print("PASS chat ledger CSV XLSX paired delta and duplicate")
+                assert not list(Path(ledgerOutput.name).iterdir())
+                box.get_by_role("button",name="确认保存比较报告").click()
+                expect(box).to_contain_text("已保存并读回比较报告")
+                import hashlib,zipfile
+                report,=Path(ledgerOutput.name).glob("*.xlsx")
+                with zipfile.ZipFile(report) as z:assert z.testzip() is None
+                expect(box).to_contain_text(hashlib.sha256(report.read_bytes()).hexdigest())
+                print("PASS chat ledger CSV XLSX paired delta and duplicate, report bytes",report.stat().st_size)
             finally:
                 s.PROJECTS.select("default",project)
                 fixture.doCleanups()
+                s.REPORT_OUTPUT=None
+                ledgerOutput.cleanup()
             propose("web.search")
             run.click()
             expect(run).to_have_text("确认搜索")

@@ -44,6 +44,28 @@ def check(root):
                     assert any(x.get("key")=="A" and x["delta"]=="0.2" for x in receipt["pairs"])
                 else:
                     assert receipt["state"] == "dismissed"
+            with tempfile.TemporaryDirectory(prefix="eva-report-output-") as folder:
+                s.REPORT_OUTPUT=s.project_report.TempOutput(folder)
+                for save in (False, True):
+                    body = dict(case.issue(),session="alice",tool=TOOL)
+                    body["draftToken"] = s.DRAFTS.issue("alice",dict(tool=TOOL,query=body["query"]),epoch)
+                    code, view = post("prepare",body)
+                    assert code == 200 and view["reportEnabled"]
+                    code, result = post("compare",dict(session="alice",requestId=view["requestId"],
+                                                       confirmed=True,format="docx"))
+                    assert code == 200 and result["writes"] == 0 and not list(Path(folder).iterdir())
+                    action=dict(session="alice",reportNonce=result["report"]["nonce"],confirmed=save)
+                    assert post("compare",dict(action,session="other"))[0] == 409
+                    code, received = post("compare",action)
+                    assert code == 200 and received["writes"] == int(save)
+                    assert post("compare",action)[0] == 409
+                    assert len(list(Path(folder).iterdir())) == int(save)
+                    if save:
+                        import hashlib
+                        artifact=Path(received["path"])
+                        assert artifact.suffix==".docx" and artifact.parent==Path(folder)
+                        assert hashlib.sha256(artifact.read_bytes()).hexdigest()==received["sha256"]
+                        print("PASS isolated DOCX report",artifact.stat().st_size)
             http.shutdown()
             print("PASS isolated HTTP CSV/XLSX: preview, cancel, exact delta, replay, owner")
     finally:

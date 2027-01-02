@@ -156,6 +156,7 @@ class ChatComparisons:
     def __init__(self):
         self.lock = Lock()
         self.entries = {}
+        self.reports = {}
 
     def _expire(self, owner, offer):
         with self.lock:
@@ -186,7 +187,33 @@ class ChatComparisons:
         timer.start()
         return review
 
-    def decide(self, owner, request_id, confirmed, deliver):
+    def _drop_report(self, owner, stage):
+        with self.lock:
+            if self.reports.get(owner) is not stage:
+                return
+            del self.reports[owner]
+        stage.cancel()
+
+    def report_decision(self, owner, nonce, confirmed):
+        if type(nonce) is not str or type(confirmed) is not bool:
+            raise ValueError()
+        with self.lock:
+            stage = self.reports.get(owner)
+            if not stage:
+                raise PermissionError()
+        try:
+            result = stage.confirm(owner, nonce, confirmed=confirmed)
+            if result["state"] == "saved":
+                try:
+                    result["path"] = stage.host_receipt()["path"]
+                except PermissionError:
+                    return {"state":"unverified"}
+            return result
+        finally:
+            if stage.state != "preview":
+                self._drop_report(owner, stage)
+
+    def decide(self, owner, request_id, confirmed, deliver, *, output=None, fmt=None):
         if type(confirmed) is not bool or type(request_id) is not str:
             raise ValueError()
         with self.lock:
@@ -199,4 +226,32 @@ class ChatComparisons:
         if not confirmed:
             offer.cancel()
             return deliver({"state":"dismissed","writes":0})
-        return offer.confirm(owner, request_id, True, deliver)
+        if fmt is None:
+            return offer.confirm(owner, request_id, True, deliver)
+        if output is None or fmt not in ("docx","xlsx") or offer.alignment=="explicit_position":
+            offer.cancel()
+            raise PermissionError()
+        from threading import Timer
+        result, stage = offer.confirm(owner,request_id,True,lambda row:row,
+                                      report_output=output,report_format=fmt)
+        try:
+            stage.build()
+            preview = stage.host_review()
+            with self.lock:
+                if owner not in self.reports and len(self.reports)>=16:
+                    raise PermissionError()
+                old = self.reports.get(owner)
+                self.reports[owner] = stage
+            if old:
+                old.cancel()
+            timer = Timer(60,self._drop_report,args=(owner,stage))
+            timer.daemon = True
+            timer.start()
+            result["report"] = dict(nonce=preview["binding"][-1],text=preview["text"],
+                                    sha256=preview["sha256"],directory=str(output.root),format=fmt)
+            stage.guard()
+            return deliver(result)
+        except BaseException:
+            self._drop_report(owner,stage)
+            stage.cancel()
+            raise

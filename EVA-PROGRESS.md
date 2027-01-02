@@ -540,3 +540,6 @@ qa.p7_window --check-fermion 通过，停服务前独立重算 SHA，禁自动�
 
 - 09:08 cb9e46e第七窗59.34秒，已采集25/31，余6。正式39508/55240独立核验idle等待0。下窗继续 --resume-development cb9e46e65fa94ed244f3a9798dc7693d02b89cbedae2315bf5a36214c8a4645d。
 - #40 聊天引用转日程已接入。通过qa.chat_tools_edge --plan、--cancel-plan及默认回归。合成模型、真实Edge/HTTP/临时SQLite，用户填写计划并预览原文来源与北京时间，取消零写入，明确测试确认后新增2待办及1项目关联，无文件生成。仅隔离启用，真实模型自主安排及正式版未验。下一步账本对比转报告。
+
+- 09:38 cb9e46e第八窗61.02秒，采集29/31余2，正式48660/32676独立复核idle等待0。下窗继续 --resume-development cb9e46e65fa94ed244f3a9798dc7693d02b89cbedae2315bf5a36214c8a4645d，完成后集中评分，旧版本证据不替代新提示复测。
+- 已接双表按键对比到Word/Excel报告，默认仅比较，另预览和确认。隔离Edge合成模型真实CSV/XLSX生成9699字节Excel，CRC/SHA读回通过；隔离EVA HTTP真实Word 3718字节，取消、跨会话及重放拒绝，11项专项通过。正式未配置写入，未宣称真机自然语言验收。
