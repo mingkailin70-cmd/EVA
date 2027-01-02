@@ -48,9 +48,10 @@ class PassageChecks:
             binding=bind(dict(question=question,refs=[r["ref"] for r in items]))
             with measure() as metrics:
                 start=time.monotonic()
-                reply=answer(binding,dict(items=items),infer,lambda:None)
+                diagnostics={}
+                reply=answer(binding,dict(items=items),infer,lambda:None,diagnostics=diagnostics)
                 elapsed=round((time.monotonic()-start)*1000)
-            self.records[key]=dict(reply=reply,elapsed_ms=elapsed,metrics=metrics)
+            self.records[key]=dict(reply=reply,elapsed_ms=elapsed,metrics=metrics,diagnostics=diagnostics)
             tmp=self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(dict(revision=self.revision,records=self.records),ensure_ascii=False),encoding="utf8")
             tmp.replace(self.path)

@@ -10,6 +10,19 @@ class Followup(unittest.TestCase):
         self.review=dict(items=[dict(file="secret.txt",ref="ref",quote="原文"*400)])
         self.guard=Mock()
 
+    def test_internal_diagnostics_do_not_copy_model_data(self):
+        import project_followup as follow
+        binding=follow.bind(dict(question="查询金额",refs=["a"]))
+        review=dict(items=[dict(ref="a",file="a.txt",quote="金额为12元")])
+        for raw,expected in [('private','json'),('{}','fields'),
+                             ('{"answer":"private","sources":[2]}','answer_or_citations'),
+                             ('{"answer":"99元","sources":[1]}','unsupported_literal')]:
+            stats={}
+            result=follow.answer(binding,review,lambda *_:raw,lambda:None,diagnostics=stats)
+            self.assertEqual(result["state"],"invalid")
+            self.assertEqual(stats,{"failure":expected})
+            self.assertNotIn("private",str(result))
+
     def test_only_numbered_excerpt_reaches_inference(self):
         infer=Mock(return_value='{"answer":"答复","sources":[1]}')
         result=answer(self.bound,self.review,infer,self.guard)
