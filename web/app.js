@@ -350,6 +350,7 @@ el('today-project-check').onclick=async()=>{
 }
 
 function clearPersonal(message='正在读取建议…'){
+  clearGoalSources()
   personalSeq++
   for(const id of ['plan-summary','plan-steps','today-focus','profile-info','profile-groups'])el(id).replaceChildren()
   clearTodayProject()
@@ -636,7 +637,17 @@ function citationPlan(box,offer,refs,current,call,save,note,setCleanup){
         setCleanup(()=>decide(false).catch(()=>{}))
         panel.replaceChildren()
         note.textContent='项目 '+r.projectName+' · 以下待办尚未添加（北京时间）'
-        for(const src of r.sources)lifeNode(panel,'small',src.file+' · SHA-256 '+src.sha256)
+        for(const src of r.sources){
+          const scope=r.comparison?' · 文件 ID '+src.fileId+' · '+(src.sheet??'CSV')+
+            ' · 行 '+src.firstRow+'–'+src.lastRow+' · 键列 '+src.keyColumn+' · 数值列 '+src.valueColumn:''
+          lifeNode(panel,'small',src.file+' · SHA-256 '+src.sha256+scope)
+        }
+        if(r.comparison)for(const pair of r.comparison.pairs){
+          const why={ambiguous_key:'键重复',unmatched_key:'单侧缺失',missing_or_nontext_key:'缺少文本键'}
+          const value=pair.delta!=null?pair.right+' − '+pair.left+' = '+pair.delta:(why[pair.state]||'无法核实数值')
+          lifeNode(panel,'p','计划依据 第 '+pair.index+' 对 · '+(pair.key??'缺少文本键')+' · '+value+
+            ' · 左行 '+(pair.leftRows.join(', ')||'无')+' · 右行 '+(pair.rightRows.join(', ')||'无'))
+        }
         for(const item of r.items)lifeNode(panel,'p',beijing(item.due)+' · '+item.title+(item.conflict?' · 时间有冲突':''))
         const abort=lifeNode(box,'button','取消计划')
         abort.type='button'
@@ -745,12 +756,13 @@ function compareCard(box,p,current,call){
         if(!current()){release();return}
         if(!id||r.state!=='await_consent'||r.alignment!==scope.alignment||r.writes!==0)throw Error('未核实比较范围。')
         status.textContent=r.left.file+' 与 '+r.right.file+' · '+r.note
-        if(r.reportEnabled||r.goalEnabled){
+        if(r.reportEnabled||r.goalEnabled||r.analysisEnabled){
           format=lifeNode(lifeNode(body,'label','比较后预览报告 '),'select','')
           format.setAttribute('aria-label','报告格式')
           const outputs=[['','仅比较']]
           if(r.reportEnabled)outputs.push(['docx','Word'],['xlsx','Excel'])
           if(r.goalEnabled)outputs.push(['goal','选择差异安排待办'])
+          if(r.analysisEnabled)outputs.push(['analysis','比较后继续分析'])
           for(const [key,name] of outputs){
             lifeNode(format,'option',name).value=key
           }
@@ -761,9 +773,11 @@ function compareCard(box,p,current,call){
         id=null
         run.remove()
         if(format)format.disabled=true
-        const goal=format?.value==='goal'
+        const goal=format?.value==='goal', analysis=format?.value==='analysis'
         const compare=data=>call(data,'/api/chat/compare')
-        const r=await compare({requestId,confirmed:true,...(goal?{goalPlan:true}:{format:format?.value||undefined})})
+        const r=await compare({requestId,confirmed:true,...(goal?{goalPlan:true}:analysis?{analyze:true}:{format:format?.value||undefined})})
+        const analysisOffer=r.analysisOffer
+        if(analysisOffer)cleanupGoal=()=>compare({action:'analysis_cancel',analysisOffer}).catch(()=>{})
         const goalOffer=r.goalOffer?.id
         if(goalOffer)cleanupGoal=()=>compare({action:'goal_cancel',goalOffer}).catch(()=>{})
         reportNonce=r.report?.nonce
@@ -776,11 +790,44 @@ function compareCard(box,p,current,call){
           const why={ambiguous_key:'键重复',unmatched_key:'单侧缺失',missing_or_nontext_key:'缺少文本键'}
           lifeNode(body,'p',key+' · '+(pair.delta!=null?pair.right+' − '+pair.left+' = '+pair.delta:(why[pair.state]||'无法核实数值')))
         })
+        if(analysisOffer){
+          const q=lifeNode(body,'input','')
+          q.setAttribute('aria-label','继续分析问题');q.placeholder='例如：哪些项目减少？'
+          const ask=lifeNode(body,'button','核对分析范围');ask.type='button'
+          const note=lifeNode(body,'p','只分析已确认结果，不读取其他文件。')
+          ask.onclick=async()=>{
+            if(!current()||ask.disabled||!q.value.trim())return
+            ask.disabled=true;q.disabled=true
+            try{
+              const p=await compare({action:'analysis_preview',analysisOffer,question:q.value.trim()})
+              if(!current())return
+              if(p.state==='unsupported'){note.textContent='该问题超出已比较结果的支持范围。';return}
+              if(p.state!=='await_confirmation'||!p.nonce||p.writes!==0)throw Error()
+              note.textContent=p.label+' · '+p.note
+              ask.textContent='确认只读分析';ask.disabled=false
+              ask.onclick=async()=>{
+                if(!current()||ask.disabled)return
+                ask.disabled=true
+                try{
+                  const a=await compare({action:'analysis_decide',analysisOffer,nonce:p.nonce,confirmed:true})
+                  if(!current())return
+                  if(a.state!=='literal_analysis'||a.writes!==0||a.unitVerified!==false)throw Error()
+                  note.textContent='已核算 · 单位由你指定为 '+a.unit+'；不能比较项 '+a.counts.uncomparable+' 项 · 可比较净差 '+a.totals.netComparable
+                  for(const [kind,rows] of Object.entries(a.rows)){
+                    const names={increases:'增加',decreases:'减少',unchanged:'未变化',uncomparable:'不能比较'}
+                    lifeNode(body,'p',names[kind]+' '+rows.length+' 项'+(a.totals[kind]!=null?' · 合计 '+a.totals[kind]:''))
+                    for(const row of rows)lifeNode(body,'p',(row.key??'第 '+row.index+' 对')+' · '+(row.delta!=null?row.delta:row.state)+' · 左行 '+(row.leftRows??row.leftRow??'—')+' / 右行 '+(row.rightRows??row.rightRow??'—'))
+                  }
+                }catch{if(current())note.textContent='分析未核实，请重新比较。'}
+              }
+            }catch{if(current())note.textContent='未取得有效分析范围，请重新比较。'}
+          }
+        }
         if(goalOffer){
           const selected=[]
           const note=lifeNode(body,'p','请勾选 1 至 3 项差异作为计划依据。')
           for(const item of r.goalOffer.choices){
-            const row=lifeNode(body,'label','第 '+item.index+' 对 · '+item.key)
+            const row=lifeNode(body,'label','第 '+item.index+' 对 · '+(item.key??'缺少文本键'))
             const check=lifeNode(row,'input','')
             check.type='checkbox'
             selected.push([item.index,check])
@@ -1505,6 +1552,7 @@ el('access').onchange=async()=>{
     return
   }finally{accessPending=false;taskBusy=false;sessionBusy(false)}
   refreshPersonal()
+  refreshGoals()
 }
 let desktopBusy=false,desktopEpoch=0
 function showDesktop(enabled,prefix=''){
@@ -1597,6 +1645,89 @@ async function refreshBrief(){
   }catch(e){if(seq===briefSeq)el('brief-stamp').textContent='简报刷新失败，请重试。'}
 }
 const goalForm=el('goal-form'), goalStatus=el('goal-status'), goalList=el('goal-list')
+// 跟进来源附在现有目标卡；只在用户主动查看时读取当前登记元数据。
+let goalSourceSeq=0
+const goalSourceBox=el('goal-source-box'),goalSourceButton=el('goal-source-check'),goalSourceStatus=el('goal-source-status')
+const sourceStateText={
+  current:'当前：登记版本及文件元数据一致（未重新计算内容哈希）',
+  stale:'过期：来源变化或暂无法核实，重读原文需另行授权',
+  missing:'缺失：当前登记或原文件已找不到，不能复用旧引用',
+  revoked:'当前项目或授权已失效',
+  legacy:'历史目标：没有保存来源绑定'
+}
+function goalSourceAllowed(){
+  return !goalSourceBox.hidden&&!accessPending&&!el('access').indeterminate&&el('access').checked
+}
+function clearGoalSources(message='点击查看所选项目关联目标的来源状态。',allowRetry=false){
+  goalSourceSeq++
+  goalList.querySelectorAll('.goal-source-review').forEach(n=>n.remove())
+  goalSourceStatus.textContent=message
+  goalSourceButton.disabled=!allowRetry||!goalSourceAllowed()
+}
+function showGoalSources(card,item){
+  const box=lifeNode(card,'div','');box.className='goal-source-review'
+  lifeNode(box,'strong','跟进来源 · '+(sourceStateText[item.state]||'未核实'))
+  if(!Array.isArray(item.sources)||item.state==='revoked'||item.state==='legacy')return
+  for(const src of item.sources){
+    if(typeof src.fileId!=='string'||typeof src.sha256!=='string')throw Error('invalid source')
+    lifeNode(box,'p',(src.file||'原来源')+' · 文件 ID '+src.fileId+' · SHA-256 '+src.sha256+
+      ' · '+(sourceStateText[src.state]||'未核实'))
+  }
+  const selection=item.selection
+  if(item.kind==='citation'&&Array.isArray(selection)){
+    const labels={locator:'位置类型',number:'序号',start:'开始',end:'结束',row:'行',column:'列',sheet:'工作表',cell:'单元格',page:'页',slide:'幻灯片',table:'表',shape:'形状',paragraph:'段'}
+    for(const ref of selection){
+      const place=Object.entries(ref.location||{}).filter(([k,v])=>labels[k]&&(typeof v==='number'||typeof v==='string'))
+        .map(([k,v])=>labels[k]+' '+v).join(' · ')
+      lifeNode(box,'p','文件 ID '+ref.fileId+' · 原引用 '+ref.ref+(place?' · '+place:''))
+    }
+  }else if(item.kind==='comparison'&&selection){
+    lifeNode(box,'p',selection.alignment==='explicit_key_sum'?'原明确分组求和':'原按文本键比较')
+    for(const [i,src] of (selection.scopes||[]).entries()){
+      lifeNode(box,'p',(i===0?'左来源':'右来源')+' · 文件 ID '+src.fileId+' · '+(src.sheet??'CSV')+
+        ' · 行 '+src.firstRow+'–'+src.lastRow+' · 键列 '+src.keyColumn+' · 数值列 '+src.valueColumn)
+    }
+    const states={different:'原差异项',not_comparable:'原无法核实数值',unmatched_key:'原单侧缺失',ambiguous_key:'原键重复',missing_or_nontext_key:'原缺少文本键'}
+    for(const pair of selection.items||[]){
+      lifeNode(box,'p','原选择 第 '+pair.index+' 对 · '+(states[pair.state]||'未核实')+
+        ' · 左行 '+(pair.leftRows.join(', ')||'无')+' · 右行 '+(pair.rightRows.join(', ')||'无'))
+    }
+  }
+  lifeNode(box,'small','仅显示原来源标识及位置，不打开正文。计划时间见上方实际待办。')
+}
+goalSourceButton.onclick=async()=>{
+  if(!goalSourceAllowed()||switching)return
+  clearGoalSources('正在只读核对所选项目的跟进来源…')
+  const owner=session,seq=goalSourceSeq
+  const current=()=>seq===goalSourceSeq&&owner===session&&goalSourceAllowed()&&!switching
+  try{
+    const data=await req('/api/project-goals',{session:owner,action:'sources'})
+    if(!current())return
+    if(data.state==='revoked'){clearGoalSources('当前项目或授权已失效，请重新核对登记。');return}
+    if(data.state!=='reviewed'||!Array.isArray(data.items)||data.items.length>16)throw Error('invalid list')
+    let shown=0
+    for(const item of data.items){
+      if(!Number.isInteger(item.goalId)||item.goalId<1)throw Error('invalid goal')
+      const card=el('goal-'+item.goalId)
+      if(card&&goalList.contains(card)){showGoalSources(card,item);shown++}
+    }
+    goalSourceStatus.textContent=beijing().slice(0,16)+' 北京时间 · '+
+      (shown?'已查看 '+shown+' 个目标的跟进来源。':'未找到当前所选项目可显示的跟进目标。')+
+      (shown<data.items.length?'部分目标未在当前日程列表核实，请刷新。':'')+
+      (data.truncated?'仅返回最近16项，其余未展示。':'')+
+      ' 当前仅指登记版本及元数据一致，未重新计算内容哈希。'
+  }catch(_){
+    if(current())clearGoalSources('来源状态未核实，请刷新后再查看。',true)
+  }finally{if(current())goalSourceButton.disabled=false}
+}
+window.addEventListener('eva.projectRegistryChanged',()=>clearGoalSources('所选项目已变化，请重新查看来源。',true))
+window.addEventListener('storage',e=>{
+  if(!e.key||['eva.activeSession','eva.accessChanged','eva.projectRegistryChanged'].includes(e.key))
+    clearGoalSources('项目或会话授权已变化，旧来源已清除，请重新查看。',e.key==='eva.projectRegistryChanged')
+})
+el('access').addEventListener('change',()=>clearGoalSources('授权已变化，旧来源已清除。'))
+window.addEventListener('pagehide',()=>clearGoalSources())
+
 let goalSeq=0,goalEditing=0,goalBusy=false,goalDraft=null,goalTimer
 el('goal-start').value=beijing(Date.now()+86400000).slice(0,10)
 function cancelGoalTicket(draft){
@@ -1867,11 +1998,14 @@ async function refreshGoalWatches(){
 }
 
 async function refreshGoals(){
-  const seq=++goalSeq
+  clearGoalSources()
+  const owner=session,seq=++goalSeq
   try{
     const {goals,projectBinding}=await req('/api/goals')
-    if(seq!==goalSeq)return
+    if(seq!==goalSeq||owner!==session)return
     el('goal-bind-box').hidden=!projectBinding
+    goalSourceBox.hidden=!projectBinding
+    goalSourceButton.disabled=!goalSourceAllowed()
     goalList.replaceChildren()
     for(const g of goals){
       const box=lifeNode(goalList,'article',''),head=lifeNode(box,'div','')

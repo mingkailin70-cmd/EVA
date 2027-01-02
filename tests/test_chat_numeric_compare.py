@@ -27,6 +27,26 @@ class ChatNumericCompareTest(unittest.TestCase):
     def prepare(self,payload=None):
         return prepare_chat_comparison(self.store,self.drafts,"alice",1,payload or self.issue(),current=self.current)
 
+    def test_followup_uses_only_reviewed_rows(self):
+        import json
+        from chat_numeric_compare import ChatComparisons
+        registry=ChatComparisons()
+        view=registry.prepare(self.store,self.drafts,"alice",1,self.issue(),self.current)
+        result=registry.decide("alice",view["requestId"],True,lambda r:r,analysis=True)
+        offer=result["analysisOffer"]
+        def infer(profile,data):
+            self.assertEqual(set(json.loads(data)),{"question","operations"})
+            self.assertNotIn(self.left[1],profile+data)
+            return '{"operation":"increases"}'
+        with patch("local_projects.RegisteredProject.ensure_source",side_effect=AssertionError("reread")):
+            preview=registry.analysis_preview("alice",offer,"哪些项目上升了？",infer)
+            args=("alice",offer,preview["nonce"],True,lambda r:r)
+            receipt=registry.analysis_decision(*args)
+            self.assertEqual(receipt["writes"],0)
+            self.assertEqual([r["delta"] for r in receipt["rows"]["increases"] if r["key"]=="A"],["0.2"])
+            with self.assertRaises(PermissionError):
+                registry.analysis_decision(*args)
+
     def test_real_two_files_confirmation(self):
         payload=self.issue()
         # 原登记项目仅取元数据，确认前不载入源文件。

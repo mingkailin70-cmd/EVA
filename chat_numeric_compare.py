@@ -96,6 +96,7 @@ class ComparisonPreview:
         self.active=False
         self.report_stage=None
         self.goal_stage=None
+        self.analysis_stage=None
 
     def cancel(self):
         # 运行中只撤销，等原比较函数退出后释放文件句柄。
@@ -105,12 +106,13 @@ class ComparisonPreview:
             close=not self.active
         if self.report_stage is not None:self.report_stage.cancel()
         elif self.goal_stage is not None:self.goal_stage.cancel()
+        elif self.analysis_stage is not None:self.analysis_stage.cancel()
         elif close:self.project.close()
 
-    def confirm(self,owner,request_id,confirmed,send_one,*,report_output=None,report_format="docx",goal_host=None):
+    def confirm(self,owner,request_id,confirmed,send_one,*,report_output=None,report_format="docx",goal_host=None,analysis=False):
         if owner!=self.owner or request_id!=self.request_id or type(confirmed) is not bool or not callable(send_one):
             raise PermissionError("comparison_confirmation")
-        if report_output is not None and goal_host is not None:
+        if sum((report_output is not None, goal_host is not None, analysis is True)) > 1:
             raise PermissionError('comparison_followup_exclusive')
         if (report_output is not None or goal_host is not None) and self.alignment not in ("explicit_text_key","explicit_key_sum"):
             raise PermissionError("report_requires_keyed_comparison")
@@ -138,6 +140,9 @@ class ComparisonPreview:
                 elif goal_host is not None:
                     from numeric_evidence_goal import NumericEvidenceGoalStage
                     stage=NumericEvidenceGoalStage(self,result,goal_host)
+                elif analysis:
+                    from comparison_analysis import ComparisonAnalysis
+                    stage=ComparisonAnalysis(self,result)
                 try:
                     response=send_one({**result,"writes":0})
                     if stage is None:return response
@@ -145,6 +150,7 @@ class ComparisonPreview:
                     with self.lock:
                         if self.stop.is_set():raise PermissionError("comparison_scope_changed")
                         if goal_host is not None:self.goal_stage=stage
+                        elif analysis:self.analysis_stage=stage
                         else:self.report_stage=stage
                     # 仅可信宿主持有后续阶段对象；HTTP只发送原比较回执。
                     return response,stage
@@ -156,7 +162,7 @@ class ComparisonPreview:
         finally:
             self.stop.set()
             with self.lock:self.active=False
-            if self.report_stage is None and self.goal_stage is None:p.close()
+            if self.report_stage is None and self.goal_stage is None and self.analysis_stage is None:p.close()
 
 
 class ChatComparisons:
@@ -191,7 +197,8 @@ class ChatComparisons:
             self.entries[owner] = (offer, timer)
             from numeric_evidence_goal import NumericEvidenceGoalStage
             previous=self.reports.get(owner)
-            if type(previous) is NumericEvidenceGoalStage:
+            from comparison_analysis import ComparisonAnalysis
+            if type(previous) in (NumericEvidenceGoalStage, ComparisonAnalysis):
                 del self.reports[owner]
             else:
                 previous=None
@@ -253,6 +260,36 @@ class ChatComparisons:
         return result
 
 
+    def _analysis_stage(self, owner, offer_id):
+        from comparison_analysis import ComparisonAnalysis
+        with self.lock:
+            stage = self.reports.get(owner)
+            if type(stage) is not ComparisonAnalysis or stage.offer_id != offer_id:
+                raise PermissionError()
+            return stage
+
+    def analysis_preview(self, owner, offer_id, question, infer):
+        stage = self._analysis_stage(owner, offer_id)
+        try:
+            return stage.preview(owner, question, infer)
+        except BaseException:
+            self._drop_report(owner,stage)
+            raise
+        finally:
+            if stage.state == "cancelled": self._drop_report(owner,stage)
+
+    def analysis_decision(self, owner, offer_id, nonce, confirmed, deliver):
+        stage = self._analysis_stage(owner,offer_id)
+        try:
+            return stage.confirm(owner,nonce,confirmed,deliver)
+        finally:
+            if stage.state != "preview": self._drop_report(owner,stage)
+
+    def analysis_cancel(self, owner, offer_id):
+        stage = self._analysis_stage(owner,offer_id)
+        self._drop_report(owner,stage)
+        return {"state":"cancelled","writes":0}
+
     def report_decision(self, owner, nonce, confirmed):
         if type(nonce) is not str or type(confirmed) is not bool:
             raise ValueError()
@@ -273,8 +310,8 @@ class ChatComparisons:
             if stage.state != "preview":
                 self._drop_report(owner, stage)
 
-    def decide(self, owner, request_id, confirmed, deliver, *, output=None, fmt=None, goal_host=None):
-        if type(confirmed) is not bool or type(request_id) is not str or (goal_host is not None and fmt is not None):
+    def decide(self, owner, request_id, confirmed, deliver, *, output=None, fmt=None, goal_host=None, analysis=False):
+        if type(confirmed) is not bool or type(request_id) is not str or sum((goal_host is not None, fmt is not None, analysis is True)) > 1:
             raise ValueError()
         with self.lock:
             item = self.entries.get(owner)
@@ -286,6 +323,17 @@ class ChatComparisons:
         if not confirmed:
             offer.cancel()
             return deliver({"state":"dismissed","writes":0})
+        if analysis:
+            result, stage = offer.confirm(owner,request_id,True,lambda row:row,analysis=True)
+            try:
+                self._retain_followup(owner,stage)
+                result["analysisOffer"] = stage.offer_id
+                stage.guard()
+                return deliver(result)
+            except BaseException:
+                self._drop_report(owner,stage)
+                stage.cancel()
+                raise
         if goal_host is not None:
             result, stage = offer.confirm(owner,request_id,True,lambda row:row,goal_host=goal_host)
             try:

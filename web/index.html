@@ -70,7 +70,12 @@
 <button type="button" id="plan-review">只读复盘今日与目标进度</button>
 <button type="button" id="dynamic">智能检查未来七天</button>
 <button type="button" id="card-close" class="quiet">关闭桌面卡片</button>
-<p id="dynamic-status" role="status"></p><div id="goal-list"></div>
+<p id="dynamic-status" role="status"></p>
+<div id="goal-source-box" hidden>
+<button type="button" class="quiet" id="goal-source-check" disabled>查看所选项目跟进来源</button>
+<p id="goal-source-status" class="muted" role="status">点击查看所选项目关联目标的来源状态。</p>
+</div>
+<div id="goal-list"></div>
 </section>
 <section class="panel" id="recurring">
 <div class="heading"><h2>周期提醒</h2><span class="badge">北京时间 · 本地入箱</span></div>
