@@ -596,9 +596,9 @@ function citationPlan(box,offer,refs,current,call,save,note,setCleanup){
   const start=lifeNode(box,'button','根据引用安排待办')
   start.type='button'
   start.onclick=()=>{
-    if(!current()||save.disabled)return
+    if(!current()||save?.disabled)return
     start.remove()
-    save.remove()
+    save?.remove()
     note.textContent='引用仅供参考。请填写自己的安排，预览后再决定是否加入日程。'
     const panel=lifeNode(box,'div','')
     function field(name,type,value=''){
@@ -675,8 +675,9 @@ function compareCard(box,p,current,call){
   const cancel=lifeNode(box,'button','取消')
   run.type=cancel.type='button'
   cancel.onclick=()=>{if(current())clearToolCard()}
-  let id,readScope,format,reportNonce
+  let id,readScope,format,reportNonce,cleanupGoal
   const release=()=>{
+    cleanupGoal?.();cleanupGoal=null
     if(reportNonce)call({reportNonce,confirmed:false},'/api/chat/compare').catch(()=>{})
     reportNonce=null
     if(id)call({requestId:id,confirmed:false},'/api/chat/compare').catch(()=>{})
@@ -744,10 +745,13 @@ function compareCard(box,p,current,call){
         if(!current()){release();return}
         if(!id||r.state!=='await_consent'||r.alignment!==scope.alignment||r.writes!==0)throw Error('未核实比较范围。')
         status.textContent=r.left.file+' 与 '+r.right.file+' · '+r.note
-        if(r.reportEnabled){
+        if(r.reportEnabled||r.goalEnabled){
           format=lifeNode(lifeNode(body,'label','比较后预览报告 '),'select','')
           format.setAttribute('aria-label','报告格式')
-          for(const [key,name] of [['','仅比较'],['docx','Word'],['xlsx','Excel']]){
+          const outputs=[['','仅比较']]
+          if(r.reportEnabled)outputs.push(['docx','Word'],['xlsx','Excel'])
+          if(r.goalEnabled)outputs.push(['goal','选择差异安排待办'])
+          for(const [key,name] of outputs){
             lifeNode(format,'option',name).value=key
           }
         }
@@ -757,7 +761,11 @@ function compareCard(box,p,current,call){
         id=null
         run.remove()
         if(format)format.disabled=true
-        const r=await call({requestId,confirmed:true,format:format?.value||undefined},'/api/chat/compare')
+        const goal=format?.value==='goal'
+        const compare=data=>call(data,'/api/chat/compare')
+        const r=await compare({requestId,confirmed:true,...(goal?{goalPlan:true}:{format:format?.value||undefined})})
+        const goalOffer=r.goalOffer?.id
+        if(goalOffer)cleanupGoal=()=>compare({action:'goal_cancel',goalOffer}).catch(()=>{})
         reportNonce=r.report?.nonce
         if(!current()){release();return}
         if(r.state!=='literal_comparison'||r.writes!==0||!Array.isArray(r.pairs))throw Error('未核实比较结果。')
@@ -768,6 +776,29 @@ function compareCard(box,p,current,call){
           const why={ambiguous_key:'键重复',unmatched_key:'单侧缺失',missing_or_nontext_key:'缺少文本键'}
           lifeNode(body,'p',key+' · '+(pair.delta!=null?pair.right+' − '+pair.left+' = '+pair.delta:(why[pair.state]||'无法核实数值')))
         })
+        if(goalOffer){
+          const selected=[]
+          const note=lifeNode(body,'p','请勾选 1 至 3 项差异作为计划依据。')
+          for(const item of r.goalOffer.choices){
+            const row=lifeNode(body,'label','第 '+item.index+' 对 · '+item.key)
+            const check=lifeNode(row,'input','')
+            check.type='checkbox'
+            selected.push([item.index,check])
+          }
+          const adapter=async data=>{
+            if(data.action==='evidence_decide')return compare({action:'goal_decide',goalOffer,nonce:data.nonce,confirmed:data.confirmed})
+            const indices=selected.filter(([,node])=>node.checked).map(([index])=>index)
+            const result=await compare({action:'goal_preview',goalOffer,indices,spec:data.spec})
+            return {...result,sources:result.comparison.sources}
+          }
+          const start=citationPlan(body,goalOffer,[],current,adapter,null,note,fn=>{cleanupGoal=fn})
+          start.disabled=true
+          start.addEventListener('click',()=>{for(const [,node] of selected)node.disabled=true})
+          for(const [,node] of selected)node.onchange=()=>{
+            const count=selected.filter(([,n])=>n.checked).length
+            start.disabled=count<1||count>3
+          }
+        }else if(goal)lifeNode(body,'p','没有可用于计划的差异。')
         if(reportNonce&&r.report.format===format?.value){
           lifeNode(body,'pre',r.report.text)
           const note=lifeNode(body,'p','仅预览，尚未写入 · '+r.report.directory)

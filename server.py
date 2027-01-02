@@ -520,14 +520,36 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get("Origin")!="http://"+self.headers["Host"]:
                     return self.output({"error":"请从本机聊天页操作。"},403)
                 try:
+                    owner=session_key(payload["session"])
                     if set(payload)=={"session","reportNonce","confirmed"}:
-                        return self.output(COMPARISONS.report_decision(session_key(payload["session"]),
+                        return self.output(COMPARISONS.report_decision(owner,
                                                                      payload["reportNonce"],payload["confirmed"]))
+                    # 计划由当前已授权用户单独选择，不把模型输出作为来源事实。
+                    if "goalPlan" in payload or "action" in payload:
+                        if PROJECT_GOALS is None:raise PermissionError()
+                        with GOAL_HOST.lock:
+                            if owner in GOAL_HOST.access_pending:raise PermissionError()
+                            with closing(connect()) as db:
+                                if binding_epoch(db,owner) is None:raise PermissionError()
+                            fields=set(payload)
+                            if fields=={"session","requestId","confirmed","goalPlan"} and payload["goalPlan"] is True:
+                                return COMPARISONS.decide(owner,payload["requestId"],payload["confirmed"],
+                                                          self.output,goal_host=PROJECT_GOALS)
+                            if fields=={"session","action","goalOffer","indices","spec"} and payload["action"]=="goal_preview":
+                                return self.output(COMPARISONS.goal_preview(owner,payload["goalOffer"],
+                                    payload["indices"],payload["spec"],datetime.now(timezone.utc)))
+                            if fields=={"session","action","goalOffer","nonce","confirmed"} and payload["action"]=="goal_decide":
+                                return self.output(COMPARISONS.goal_decision(owner,payload["goalOffer"],
+                                    payload["nonce"],payload["confirmed"],datetime.now(timezone.utc)))
+                            if fields=={"session","action","goalOffer"} and payload["action"]=="goal_cancel":
+                                return self.output(COMPARISONS.goal_cancel(owner,payload["goalOffer"]))
+                            raise ValueError()
                     if set(payload)-{"format"}!={"session","requestId","confirmed"}:
                         raise ValueError()
-                    return COMPARISONS.decide(session_key(payload["session"]),payload["requestId"],
+                    return COMPARISONS.decide(owner,payload["requestId"],
                                               payload["confirmed"],self.output,output=REPORT_OUTPUT,fmt=payload.get("format"))
-                except (Denied,PermissionError,ProjectRefused,ValueError):
+
+                except (Denied,PermissionError,ProjectRefused,ValueError,sqlite3.Error,OSError):
                     return self.output({"error":"比较范围失效或原文件已变化，请重新选择。"},409)
 
             if self.path == "/api/chat/prepare":
@@ -550,6 +572,7 @@ class Handler(BaseHTTPRequestHandler):
                         preview=COMPARISONS.prepare(PROJECTS,DRAFTS,owner,epoch,payload,
                             lambda who,snapshot: chat_epoch(who)==snapshot)
                         preview["reportEnabled"]=REPORT_OUTPUT is not None and preview["alignment"]!="explicit_position"
+                        preview["goalEnabled"]=PROJECT_GOALS is not None and bool(epoch[1]) and preview["alignment"]!="explicit_position"
                     elif tool=="web.search":
                         from chat_web_adapter import prepare_chat_web
                         preview=prepare_chat_web(research_desk,DRAFTS,owner,epoch,payload,
