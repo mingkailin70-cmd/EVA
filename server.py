@@ -1622,7 +1622,7 @@ class Handler(BaseHTTPRequestHandler):
             if automatic and not text_only:
                 profile+=chat_capabilities.DEEP
             prepared=ModelInput.prepare(effort, profile, current["messages"],
-                                        chat_capabilities.followup_input(user,draft))
+                                        chat_capabilities.followup_input(user,draft),answer_style=style)
             return prepared
 
         class ContextExpired(PermissionError):
@@ -1641,7 +1641,7 @@ class Handler(BaseHTTPRequestHandler):
                 profile=profile.removesuffix(response_length.style_instruction(style))
                 style=None
             return ModelInput(strength,profile,
-                              prepared.history,prepared.user)
+                              prepared.history,prepared.user,answer_style=style)
 
         started = time.monotonic()
         first_ms = None
@@ -1669,7 +1669,7 @@ class Handler(BaseHTTPRequestHandler):
                 def load_retry():
                     current=next_input("off")
                     return ModelInput("off",current.profile+chat_capabilities.REPAIR,
-                                      current.history,current.user)
+                                      current.history,current.user,answer_style=current.answer_style)
                 return port.stream(stop,load_retry)
             def deepen():
                 if stop.is_set():

@@ -10,8 +10,11 @@ class ModelInput:
     history: tuple[tuple[str, str], ...]
     user: str
     max_tokens: int = 3072
+    answer_style: str | None = None
 
     def __post_init__(self):
+        if self.answer_style not in (None, "default", "requested"):
+            raise ValueError("invalid answer style")
         if type(self.max_tokens) is not int or not 1 <= self.max_tokens <= 3072:
             raise ValueError("invalid token budget")
         if self.effort not in ("off", "low", "high"):
@@ -26,8 +29,8 @@ class ModelInput:
                 raise ValueError("invalid turn")
 
     @classmethod
-    def prepare(cls, effort, profile, rows, user):
-        return cls(effort, profile, tuple((m["role"], m["content"]) for m in rows), user)
+    def prepare(cls, effort, profile, rows, user, *, answer_style=None):
+        return cls(effort, profile, tuple((m["role"], m["content"]) for m in rows), user, answer_style=answer_style)
 
 
 class ModelPort:
@@ -45,6 +48,8 @@ class ModelPort:
                 raise ValueError("invalid model input")
             history = [{"role": role, "content": text} for role, text in request.history]
             opts = {} if request.max_tokens == 3072 else {"max_tokens": request.max_tokens}
+            if request.answer_style and getattr(self.engine,"supports_answer_style",False) is True:
+                opts["answer_style"]=request.answer_style
             return self.engine.stream(request.effort, request.profile, history, request.user, image=image, **opts)
 
         return exclusive_stream(self.engine, self.limit, self.demand, stop, invoke)

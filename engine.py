@@ -25,6 +25,7 @@ def clean(text):
 
 
 class Engine:
+    supports_answer_style = True
     def __init__(self):
         self.proc = None
         self.status = "offline"
@@ -88,7 +89,7 @@ class Engine:
             raise OSError("PolyStrata protocol error")
         return line
 
-    def stream(self, effort, profile, history, user, *, image=None, max_tokens=3072):
+    def stream(self, effort, profile, history, user, *, image=None, max_tokens=3072, answer_style=None):
         from planner_route import TokenLimit
         if type(max_tokens) is not int or not 1 <= max_tokens <= 3072:
             raise ValueError("invalid token budget")
@@ -107,6 +108,11 @@ class Engine:
             visual = "<|vision_start|>" + "<|image_pad|>" * count + "<|vision_end|>"
             prefix = f"GENI {max_tokens} image_pad={pad} {vector} "
         tail = turn("user", visual + clean(user)) + "<|im_start|>assistant\n<think>"
+        # Keep host format separate from verbatim history, user text and tool frames.
+        if answer_style in ("default", "requested"):
+            rule = ("以上轮最新更正为准，保留关键数字和否定。" if answer_style=="requested" else "")
+            tail = turn("system", "普通直答只写一段，合计最多120字。第一句给结论，第二句只写不可省的条件。"
+                        + rule + "安全优先，风险条件不明先提问。调用工具时仍输出完整协议。") + tail
         if effort == "off":
             tail += "</think>"
         old = [turn(m["role"], ("<think></think>" if m["role"] == "assistant" else "") + clean(m["content"])) for m in history]
