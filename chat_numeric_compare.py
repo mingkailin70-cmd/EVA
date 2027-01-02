@@ -95,6 +95,7 @@ class ComparisonPreview:
         self.used=False
         self.active=False
         self.report_stage=None
+        self.goal_stage=None
 
     def cancel(self):
         # 运行中只撤销，等原比较函数退出后释放文件句柄。
@@ -103,12 +104,15 @@ class ComparisonPreview:
             self.used=True
             close=not self.active
         if self.report_stage is not None:self.report_stage.cancel()
+        elif self.goal_stage is not None:self.goal_stage.cancel()
         elif close:self.project.close()
 
-    def confirm(self,owner,request_id,confirmed,send_one,*,report_output=None,report_format="docx"):
+    def confirm(self,owner,request_id,confirmed,send_one,*,report_output=None,report_format="docx",goal_host=None):
         if owner!=self.owner or request_id!=self.request_id or type(confirmed) is not bool or not callable(send_one):
             raise PermissionError("comparison_confirmation")
-        if report_output is not None and self.alignment not in ("explicit_text_key","explicit_key_sum"):
+        if report_output is not None and goal_host is not None:
+            raise PermissionError('comparison_followup_exclusive')
+        if (report_output is not None or goal_host is not None) and self.alignment not in ("explicit_text_key","explicit_key_sum"):
             raise PermissionError("report_requires_keyed_comparison")
         with self.lock:
             if self.used or self.stop.is_set():
@@ -131,13 +135,17 @@ class ComparisonPreview:
                 if report_output is not None:
                     from numeric_report_stage import NumericReportStage
                     stage=NumericReportStage(self,result,report_output,report_format)
+                elif goal_host is not None:
+                    from numeric_evidence_goal import NumericEvidenceGoalStage
+                    stage=NumericEvidenceGoalStage(self,result,goal_host)
                 try:
                     response=send_one({**result,"writes":0})
                     if stage is None:return response
                     if not scope(*binding):raise PermissionError("comparison_scope_changed")
                     with self.lock:
                         if self.stop.is_set():raise PermissionError("comparison_scope_changed")
-                        self.report_stage=stage
+                        if goal_host is not None:self.goal_stage=stage
+                        else:self.report_stage=stage
                     # 仅可信宿主持有后续阶段对象；HTTP只发送原比较回执。
                     return response,stage
                 except BaseException:
@@ -148,7 +156,7 @@ class ComparisonPreview:
         finally:
             self.stop.set()
             with self.lock:self.active=False
-            if self.report_stage is None:p.close()
+            if self.report_stage is None and self.goal_stage is None:p.close()
 
 
 class ChatComparisons:
@@ -181,6 +189,13 @@ class ChatComparisons:
                 raise PermissionError()
             old = self.entries.get(owner)
             self.entries[owner] = (offer, timer)
+            from numeric_evidence_goal import NumericEvidenceGoalStage
+            previous=self.reports.get(owner)
+            if type(previous) is NumericEvidenceGoalStage:
+                del self.reports[owner]
+            else:
+                previous=None
+        if previous:previous.cancel()
         if old:
             old[1].cancel()
             old[0].cancel()
@@ -194,12 +209,57 @@ class ChatComparisons:
             del self.reports[owner]
         stage.cancel()
 
+    def _retain_followup(self, owner, stage):
+        from threading import Timer
+        with self.lock:
+            if owner not in self.reports and len(self.reports)>=16:
+                raise PermissionError()
+            old = self.reports.get(owner)
+            self.reports[owner] = stage
+        if old:
+            old.cancel()
+        timer = Timer(60,self._drop_report,args=(owner,stage))
+        timer.daemon = True
+        timer.start()
+
+    def _goal_stage(self, owner, offer_id):
+        from numeric_evidence_goal import NumericEvidenceGoalStage
+        with self.lock:
+            stage = self.reports.get(owner)
+            if type(stage) is not NumericEvidenceGoalStage or stage.offer_id != offer_id:
+                raise PermissionError()
+            return stage
+
+    def goal_preview(self, owner, offer_id, indices, spec, now):
+        stage = self._goal_stage(owner, offer_id)
+        try:
+            return stage.preview(owner, indices, spec, now)
+        finally:
+            if stage.state == "cancelled":
+                self._drop_report(owner, stage)
+
+    def goal_decision(self, owner, offer_id, nonce, confirmed, now):
+        stage = self._goal_stage(owner, offer_id)
+        try:
+            return stage.confirm(owner, nonce, confirmed=confirmed, now=now)
+        finally:
+            if stage.state != "preview":
+                self._drop_report(owner, stage)
+
+    def goal_cancel(self, owner, offer_id):
+        stage = self._goal_stage(owner, offer_id)
+        result = stage.cancel()
+        self._drop_report(owner, stage)
+        return result
+
+
     def report_decision(self, owner, nonce, confirmed):
         if type(nonce) is not str or type(confirmed) is not bool:
             raise ValueError()
         with self.lock:
             stage = self.reports.get(owner)
-            if not stage:
+            from numeric_report_stage import NumericReportStage
+            if type(stage) is not NumericReportStage:
                 raise PermissionError()
         try:
             result = stage.confirm(owner, nonce, confirmed=confirmed)
@@ -213,8 +273,8 @@ class ChatComparisons:
             if stage.state != "preview":
                 self._drop_report(owner, stage)
 
-    def decide(self, owner, request_id, confirmed, deliver, *, output=None, fmt=None):
-        if type(confirmed) is not bool or type(request_id) is not str:
+    def decide(self, owner, request_id, confirmed, deliver, *, output=None, fmt=None, goal_host=None):
+        if type(confirmed) is not bool or type(request_id) is not str or (goal_host is not None and fmt is not None):
             raise ValueError()
         with self.lock:
             item = self.entries.get(owner)
@@ -226,27 +286,32 @@ class ChatComparisons:
         if not confirmed:
             offer.cancel()
             return deliver({"state":"dismissed","writes":0})
+        if goal_host is not None:
+            result, stage = offer.confirm(owner,request_id,True,lambda row:row,goal_host=goal_host)
+            try:
+                choices = stage.choices(owner)
+                if not choices:
+                    stage.cancel()
+                    return deliver(result)
+                self._retain_followup(owner, stage)
+                result["goalOffer"] = dict(id=stage.offer_id, choices=choices)
+                return deliver(result)
+            except BaseException:
+                self._drop_report(owner,stage)
+                stage.cancel()
+                raise
+
         if fmt is None:
             return offer.confirm(owner, request_id, True, deliver)
         if output is None or fmt not in ("docx","xlsx") or offer.alignment=="explicit_position":
             offer.cancel()
             raise PermissionError()
-        from threading import Timer
         result, stage = offer.confirm(owner,request_id,True,lambda row:row,
                                       report_output=output,report_format=fmt)
         try:
             stage.build()
             preview = stage.host_review()
-            with self.lock:
-                if owner not in self.reports and len(self.reports)>=16:
-                    raise PermissionError()
-                old = self.reports.get(owner)
-                self.reports[owner] = stage
-            if old:
-                old.cancel()
-            timer = Timer(60,self._drop_report,args=(owner,stage))
-            timer.daemon = True
-            timer.start()
+            self._retain_followup(owner, stage)
             result["report"] = dict(nonce=preview["binding"][-1],text=preview["text"],
                                     sha256=preview["sha256"],directory=str(output.root),format=fmt)
             stage.guard()

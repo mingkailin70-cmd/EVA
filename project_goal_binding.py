@@ -3,6 +3,8 @@ from contextlib import closing, contextmanager
 from threading import Lock, Timer
 import secrets
 import sqlite3
+import json
+import project_goal_sources as project_sources
 import time
 
 import goals_local
@@ -14,7 +16,9 @@ from datetime import datetime, timedelta, timezone
 def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS goal_projects(
         goal_id INTEGER PRIMARY KEY REFERENCES goals(id) ON DELETE CASCADE,
-        owner TEXT NOT NULL, project TEXT NOT NULL, generation TEXT NOT NULL)""")
+        owner TEXT NOT NULL, project TEXT NOT NULL, generation TEXT NOT NULL, evidence TEXT)""")
+    if not any(row[1]=="evidence" for row in db.execute("PRAGMA table_info(goal_projects)")):
+        db.execute("ALTER TABLE goal_projects ADD COLUMN evidence TEXT")
 
 
 class ProjectGoals:
@@ -68,7 +72,7 @@ class ProjectGoals:
             for owner in list(self.pairs):
                 self._drop_pair(owner)
 
-    def preview(self, owner, project, spec, now):
+    def preview(self, owner, project, spec, now, *, evidence=None):
         with self.lock:
             if self.closed:raise PermissionError()
             for k,pending in list(self.pending.items()):
@@ -86,13 +90,18 @@ class ProjectGoals:
                     observer=sqlite3.connect(self.projects.path.resolve().as_uri()+"?mode=ro",
                                              uri=True,timeout=2,check_same_thread=False)
                     version=observer.execute("PRAGMA data_version").fetchone()[0]
+                    persisted=None
+                    if evidence is not None:
+                        if type(evidence) is not project_sources.GoalSourceBinding:raise PermissionError()
+                        _,_,catalog=self.projects.source_catalog(owner)
+                        persisted=evidence.encode_for(project,generation,catalog["files"])
                     result=goals_local.change(db, dict(spec, session=owner), now)
                     token=result.pop("token")
                     nonce=secrets.token_urlsafe(24)
                 timer = Timer(self.ttl, self._expire, (owner, nonce))
                 timer.daemon = True
                 timer.start()
-                self.pending[owner]=(time.monotonic()+self.ttl,nonce,project,generation,epoch,token,observer,version,timer)
+                self.pending[owner]=(time.monotonic()+self.ttl,nonce,project,generation,epoch,token,observer,version,timer,persisted)
                 return dict(result,project=project,projectName=name,nonce=nonce)
             except Exception:
                 if token is not None:
@@ -108,19 +117,21 @@ class ProjectGoals:
             if not pending or pending[1] != nonce or type(confirm) is not bool:
                 raise PermissionError()
             del self.pending[owner]
-        end, _, project, generation, epoch, token, observer, version, timer = pending
+        end, _, project, generation, epoch, token, observer, version, timer, persisted = pending
         timer.cancel()
         if not confirm:
             return self._retire(owner,pending)
         try:
+            if persisted is not None and commit_guard is None:
+                raise PermissionError()
             with self._scope(owner, project) as (db, _, actual, grant):
                 if (actual != generation or grant != epoch or time.monotonic() >= end
                         or observer.execute("PRAGMA data_version").fetchone()[0]!=version):
                     raise PermissionError()
                 if commit_guard is not None: commit_guard()
                 result = goals_local.change(db, dict(action="confirm", session=owner, token=token), now)
-                db.execute("INSERT INTO goal_projects VALUES(?,?,?,?)",
-                           (result["id"], owner, project, generation))
+                db.execute("INSERT INTO goal_projects(goal_id,owner,project,generation,evidence) VALUES(?,?,?,?,?)",
+                           (result["id"], owner, project, generation, persisted))
                 if commit_guard is not None: commit_guard()
                 return result
         finally:
@@ -133,6 +144,52 @@ class ProjectGoals:
                 JOIN goals g ON g.id=b.goal_id WHERE g.stopped=0 AND b.owner=?
                 AND b.project=? AND b.generation=? ORDER BY b.goal_id""",
                 (owner, project, generation))]
+
+    @staticmethod
+    def _source_view(project,generation,entry,original,evidence,goal_id):
+        if evidence is None:return {"state":"legacy"}
+        try:
+            return dict(project_sources.status(evidence,project,generation,entry["root"],
+                                               json.loads(entry["manifest"]),original=original),
+                        goalId=goal_id)
+        except (ValueError,TypeError,KeyError,OSError):
+            return {"state":"stale","goalId":goal_id}
+
+    def source_status(self,owner,project,goal_id):
+        """Only the currently authorized project owner may inspect historical bindings."""
+        if type(goal_id) is not int or goal_id<1 or self.closed:
+            return {"state":"revoked"}
+        try:
+            with self._scope(owner,project) as (db,_,generation,_):
+                row=db.execute("""SELECT b.generation,b.evidence FROM goal_projects b
+                    JOIN goals g ON g.id=b.goal_id
+                    WHERE b.goal_id=? AND b.owner=? AND b.project=?""",
+                    (goal_id,owner,project)).fetchone()
+                if not row:return {"state":"revoked"}
+                # 读取当前登记元数据，不调用原文查询或重新索引。
+                with closing(self.projects.connect(True)) as registry:
+                    entry=self.projects._row(registry,owner,project)
+                    return self._source_view(project,generation,entry,*row,goal_id)
+        except PermissionError:
+            return {"state":"revoked"}
+
+    def source_statuses(self,owner,project):
+        """Bounded current-project follow-up list, including old generations."""
+        if self.closed:return {"state":"revoked"}
+        try:
+            with self._scope(owner,project) as (db,_,generation,_):
+                rows=db.execute("""SELECT b.goal_id,g.title,b.generation,b.evidence FROM goal_projects b
+                    JOIN goals g ON g.id=b.goal_id
+                    WHERE b.owner=? AND b.project=? AND g.stopped=0
+                    ORDER BY b.goal_id DESC LIMIT 17""",(owner,project)).fetchall()
+                with closing(self.projects.connect(True)) as registry:
+                    entry=self.projects._row(registry,owner,project)
+                    items=[dict(self._source_view(project,generation,entry,old,evidence,gid),
+                                goalId=gid,title=title) for gid,title,old,evidence in rows[:16]]
+                return dict(state="reviewed",items=items,truncated=len(rows)>16)
+        except PermissionError:
+            return {"state":"revoked"}
+
 
     def _drop_pair(self, owner):
         ticket=self.pairs.pop(owner,None)

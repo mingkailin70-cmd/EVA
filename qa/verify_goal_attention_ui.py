@@ -21,7 +21,7 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
         db.execute("INSERT INTO memory_access(session) VALUES('default')")
         for gid,label,total in [(1,'SYNTHETIC_SELECTED',5),(2,'SYNTHETIC_NO_HISTORY',1),(3,'SYNTHETIC_PROJECT_BOUND',1)]:
             db.execute('INSERT INTO goals(id,title,total) VALUES(?,?,?)',(gid,label,total))
-        db.execute('INSERT INTO goal_projects VALUES(?,?,?,?)',(3,'default',project,gen))
+        db.execute('INSERT INTO goal_projects(goal_id,owner,project,generation) VALUES(?,?,?,?)',(3,'default',project,gen))
         def add(gid,label,at,done=0):
             eid=db.execute("INSERT INTO entries(kind,content,due,done) VALUES('task',?,?,?)",
                             (label,at.isoformat() if at else None,done)).lastrowid

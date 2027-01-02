@@ -1131,7 +1131,9 @@ class Handler(BaseHTTPRequestHandler):
                             return self.output_goal(result,200,commit)
                     with GOAL_HOST.lock:
                         if owner in GOAL_HOST.access_pending:raise PermissionError()
-                        if action=="pair_preview" and {"action","projects"}<=set(payload)<={"action","projects","details","compare","weekly","today"}:
+                        if action=="sources" and set(payload)=={"action"}:
+                            result=PROJECT_GOALS.source_statuses(owner,PROJECTS.selected(owner))
+                        elif action=="pair_preview" and {"action","projects"}<=set(payload)<={"action","projects","details","compare","weekly","today"}:
                             result=PROJECT_GOALS.pair_preview(owner,payload["projects"],payload.get("details",False),payload.get("compare",False),payload.get("weekly",False),payload.get("today",False))
                         elif action=="preview":
                             result=PROJECT_GOALS.preview(owner,PROJECTS.selected(owner),payload,now)

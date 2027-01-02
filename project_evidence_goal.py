@@ -11,6 +11,7 @@ from copy import deepcopy
 from kb_excerpt_copy import ExcerptCopy
 from project_goal_binding import ProjectGoals
 from goal_host import Denied
+from project_goal_sources import bind_citations,citation_location
 
 
 class EvidenceGoalStage:
@@ -43,7 +44,8 @@ class EvidenceGoalStage:
                     or restricted is not None and not set(self.refs) <= restricted):
                 raise Denied()
             return [dict(ref=r, file=rows[r]["file"], fileId=rows[r]["file_id"],
-                         sha256=rows[r]["content_sha256"], quote=rows[r]["quote"])
+                         sha256=rows[r]["content_sha256"], quote=rows[r]["quote"],
+                         location=citation_location(rows[r]))
                     for r in self.refs]
 
     def preview(self, spec, now):
@@ -52,7 +54,8 @@ class EvidenceGoalStage:
                 raise Denied()
             try:
                 sources = self._guard()
-                result = self.goals.preview(self.owner, self.project, deepcopy(spec), now)
+                result = self.goals.preview(self.owner, self.project, deepcopy(spec), now,
+                                            evidence=bind_citations(self.offer.project,sources))
                 self.task_count = len(result["items"])
                 self.ticket = result.pop("nonce")
                 self._guard()
