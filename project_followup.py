@@ -8,7 +8,7 @@ LIMIT = 6
 
 
 def bind(data):
-    if type(data) is not dict or set(data) != {"question","refs"}:
+    if type(data) is not dict or set(data) not in ({"question","refs"},{"question","refs","mode"}):
         raise ValueError("invalid follow-up")
     question, refs = data["question"], data["refs"]
     if not isinstance(question,str) or not 1 <= len(question.strip()) <= 1000:
@@ -17,6 +17,10 @@ def bind(data):
             or any(not isinstance(r,str) or not 1 <= len(r) <= 160 or not r.isprintable() for r in refs)
             or len(set(refs)) != len(refs)):
         raise ValueError("invalid source selection")
+    if "mode" in data:
+        if data["mode"]!="compare_claim" or len(refs)!=2 or len(question.strip())>240 or not question.strip().isprintable():
+            raise ValueError("invalid project claim scope")
+        return question.strip(),tuple(refs),"compare_claim"
     return question.strip(),tuple(refs)
 
 
@@ -62,6 +66,8 @@ def _grounded_literals(text, numbers, passages, rows):
 
 
 def answer(binding, review, infer, guard, *, diagnostics=None):
+    if len(binding)==3 and binding[2]=="compare_claim":
+        return compare_claim(binding,review,infer,guard)
     question, refs = binding
     rows = review["items"][:LIMIT]
     if (review.get("conflicts") or review.get("conflictsTruncated")
@@ -101,6 +107,34 @@ def answer(binding, review, infer, guard, *, diagnostics=None):
     return dict(state="cited",text=text.strip(),sources=[
         _cited_source(rows[n-1], refs[n-1], passages[n-1]["quote"], n)
         for n in numbers])
+
+
+def compare_claim(binding, review, infer, guard):
+    from ports.web.claim_review import judge_groups
+    question, refs, _=binding
+    by_ref={row["ref"]:row for row in review["items"]}
+    if any(ref not in by_ref for ref in refs):
+        raise PermissionError("project source selection changed")
+    rows=[by_ref[ref] for ref in refs]
+    if (rows[0].get("file_id")==rows[1].get("file_id") or rows[0].get("file")==rows[1].get("file")
+            or any(not all(k in row for k in ("file_id","content_sha256","locator","number","start","end")) for row in rows)):
+        raise PermissionError("project claim requires two distinct files")
+    # 文件及位置由宿主绑定；模型只看两份摘录，不提供其他文件、路径或历史。
+    sources=[_cited_source(row,row["ref"],row["quote"][:600],i) for i,row in enumerate(rows,1)]
+    groups=[{side+"1":src["quote"]} for side,src in zip("AB",sources)]
+    guard()
+    try:
+        verdict, labels=judge_groups(groups,question,infer)
+    except ValueError:
+        guard()
+        return dict(state="invalid",text="未获得有效原文判断，请核对原件。",sources=[])
+    guard()
+    mapped={item["id"]:item["label"] for item in labels}
+    for side,src in zip("AB",sources):src["label"]=mapped.get(side+"1","不足")
+    return dict(state="compared",verdict=verdict,text="仅为本机模型对所选原文的判断；不代表事实已证实。",
+                sources=sources,claim_proven=False,factual_independence_verified=False,
+                sourceConflictCount=len(review.get("conflicts",[])),conflictsTruncated=bool(review.get("conflictsTruncated")),
+                sameContent=rows[0]["content_sha256"]==rows[1]["content_sha256"])
 
 
 def _cited_source(row, ref, quote, ordinal):

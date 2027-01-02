@@ -23,7 +23,7 @@ class FollowupLocations(TestCase):
 
     def dispatch(self,stage):
         run=ToolRun(stage.steps(),stage.steps(),stage.guard)
-        run.dispatch(run.plan([pp.KB_SEARCH]))
+        run.dispatch(run.plan(list(stage.steps())))
         self.assertNotIn("合成样例",str(run.results))
 
     def emit(self, raw, code, first):

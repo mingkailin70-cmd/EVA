@@ -11,6 +11,11 @@ import threading
 import time
 
 import life
+from tool_run import ToolRun
+
+AGENDA_LIST="tasks.list"
+AGENDA_CONFLICTS="tasks.conflicts"
+AGENDA_MOVE="tasks.suggest_move"
 
 BJ = timezone(timedelta(hours=8))
 UTC = timezone.utc
@@ -95,7 +100,11 @@ def inspect(db, scope, now):
 
 
 def inspect_rows(rows, scope, periodic=None):
-    periodic = periodic or {}
+    view, context = _conflict_view(rows,scope,periodic or {})
+    return _suggest_move(view,context)
+
+
+def _conflict_view(rows, scope, periodic):
     if len(rows) > 500:
         return {"text": "范围内超过 500 条提醒，请缩小时间范围。", "coverageComplete": False}, None
     slots = {}
@@ -116,6 +125,12 @@ def inspect_rows(rows, scope, periodic=None):
             "title": title, "taskId": who, "together": len(group)+len(rules)}
     # 保存可见的首项及同一时点的编号，避免在内存里缓存整批私密标题。
     snapshot = (group[0], tuple(row[0] for row in group), rules)
+    return view,(slots,periodic,who,title,due,old,snapshot)
+
+
+def _suggest_move(view, context):
+    if context is None:return view,None
+    slots,periodic,who,title,due,old,snapshot=context
     for step in range(1, 9):
         new = old + timedelta(minutes=15 * step)
         if new.date() != old.date() or new.hour >= 22:
@@ -126,6 +141,52 @@ def inspect_rows(rows, scope, periodic=None):
             return view, Move(who, title, due, target, snapshot)
     view["text"] += " 两小时内没有合适的同日空位（只建议 22 点前的提醒）。"
     return view, None
+
+
+class AgendaMoveStage:
+    """Only invoked by TaskLoop.review after explicit scope selection."""
+    def __init__(self, db, scope, at, current):
+        self.db,self.scope,self.at,self.current=db,scope,at,current
+        self._rows=self._periodic=self._context=self._view=self._move=None
+        self._listed=self._conflicts=self._proposal=None
+        self.guard()
+
+    def guard(self):
+        if not self.db.in_transaction or (self.current is not None and self.current(self.db) is not True):
+            raise PermissionError("agenda_scope_changed")
+
+    def steps(self):
+        return {AGENDA_LIST:((),self._list),AGENDA_CONFLICTS:((AGENDA_LIST,),self._inspect),
+                AGENDA_MOVE:((AGENDA_CONFLICTS,),self._suggest)}
+
+    def _list(self):
+        self.guard()
+        if self._listed is not None:raise PermissionError("agenda_already_read")
+        self._rows=pending_rows(self.db,self.scope,self.at,501)
+        self._periodic=_periodic_slots(self.db,self.scope,self.at)
+        self._listed=dict(state="read_only",count=min(len(self._rows),500),coverageComplete=len(self._rows)<=500,writes=0)
+        return dict(self._listed)
+
+    def _inspect(self, listed):
+        self.guard()
+        if self._listed is None or listed!=self._listed or self._conflicts is not None:
+            raise PermissionError("agenda_dependency_changed")
+        self._view,self._context=_conflict_view(self._rows,self.scope,self._periodic)
+        self._conflicts=dict(state="read_only",conflictFound=self._context is not None,coverageComplete=self._listed["coverageComplete"],writes=0)
+        return dict(self._conflicts)
+
+    def _suggest(self, conflicts):
+        self.guard()
+        if self._conflicts is None or conflicts!=self._conflicts or self._proposal is not None:
+            raise PermissionError("agenda_dependency_changed")
+        self._view,self._move=_suggest_move(self._view,self._context)
+        self._proposal=dict(state="await_confirmation" if self._move else "no_move",changes=int(self._move is not None),writes=0)
+        return dict(self._proposal)
+
+    def host_review(self):
+        self.guard()
+        if self._proposal is None:raise PermissionError("agenda_not_complete")
+        return dict(self._view),self._move
 
 
 def _digest(*parts):
@@ -162,12 +223,22 @@ class TaskLoop:
         self.pending = {}
         self.lock = threading.Lock()
 
-    def review(self, session, scope, *, at=None):
+    def review(self, session, scope, *, at=None, current=None):
         if scope not in ("今天", "明天", "未来7天", "未来七天"):
             raise ValueError("scope")
         with closing(self.connect()) as db:
+            db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            view, move = inspect(db, scope, at or self.now())
+            stage=AgendaMoveStage(db,scope,at or self.now(),current)
+            steps=stage.steps()
+            run=ToolRun(steps,steps,stage.guard)
+            run.dispatch(run.plan([AGENDA_MOVE]))
+            view,move=stage.host_review()
+            view["toolReceipt"]=dict(completed=list(run.results),result=dict(run.results[AGENDA_MOVE]))
+        if current is not None:
+            with closing(self.connect()) as db:
+                db.execute("BEGIN")
+                if current(db) is not True:raise PermissionError("agenda_scope_changed")
         if move:
             with self.lock:
                 t = self.clock()
@@ -175,7 +246,7 @@ class TaskLoop:
                 if len(self.pending) >= 64:
                     self.pending.pop(next(iter(self.pending)))
                 key = secrets.token_hex(24)
-                self.pending[key] = (t+300, session, scope, move)
+                self.pending[key] = (t+300, session, scope, move, current)
                 view["proposal"] = key
         return view
 
@@ -216,21 +287,25 @@ class TaskLoop:
         with self.lock:
             item = self.pending.get(token)
             if item and item[1] == session:
-                expires, _, scope, move = self.pending.pop(token)
+                expires, _, scope, move, scope_current = self.pending.pop(token)
         if not item or item[1] != session:
             receipt = self._lookup_move(session, token) if action == "confirm" else None
             return receipt or {"error": "方案不存在或已处理，请刷新待办核对。"}, 409
         if action == "dismiss":
-            return {"state": "dismissed", "text": "已取消这份建议，未修改待办。"}, 200
+            return {"state": "dismissed", "text": "已取消这份建议，未修改待办。", "writes":0}, 200
 
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            # 聊天授权来自原草稿会话代际；在原写事务内再核，不另设权限。
+            if scope_current is not None and scope_current(db) is not True:
+                db.rollback()
+                return {"state":"scope_invalid","error":"日程授权已变化，未改期。请重新查询。","writes":0},409
             # 确认后按最新数据重新计算，不能改成用户没看过的另一个时间。
             _, current = inspect(db, scope, self.now())
             if self.clock() >= expires or current != move:
                 db.rollback()
                 return {"error": "方案过期或提醒已变化，本次未修改。请核对新建议。",
-                        "review": self.review(session, scope)}, 409
+                        "review": self.review(session, scope,current=scope_current)}, 409
             n = db.execute("""
                 UPDATE entries SET due=?
                 WHERE id=? AND kind='task' AND done=0 AND content=? AND due=?
@@ -242,7 +317,7 @@ class TaskLoop:
         with closing(self.connect()) as db:
             if not self._matches(db, move):
                 return {"error": "提交后状态有变化，请刷新核对。"}, 409
-        return {"state": "verified", "taskId": move.who, "due": move.target,
+        return {"state": "verified", "taskId": move.who, "due": move.target,"writes":1,
                 "text": "已改期并回读核对。再次检查可以处理其他冲突。"}, 200
 
     @staticmethod

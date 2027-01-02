@@ -532,9 +532,14 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             return self.output(COMPARISONS.analysis_preview(owner,payload["analysisOffer"],payload["question"],infer_suggestion))
                         except (Busy,TimeoutError,RuntimeError):
-                            return self.output({"error":"本机模型暂不可用，分析未完成。"},503)
+                            return self.output({"error":"本机模型暂不可用，分析未完成。","writes":0,
+                                "toolReceipt":{"completed":[],"result":{"state":"unavailable","writes":0}}},503)
                     if fields=={"session","action","analysisOffer","nonce","confirmed"} and payload["action"]=="analysis_decide":
-                        return COMPARISONS.analysis_decision(owner,payload["analysisOffer"],payload["nonce"],payload["confirmed"],self.output)
+                        try:
+                            return COMPARISONS.analysis_decision(owner,payload["analysisOffer"],payload["nonce"],payload["confirmed"],self.output)
+                        except (Denied,PermissionError,ProjectRefused,ValueError,sqlite3.Error,OSError):
+                            return self.output({"error":"比较范围失效或原文件已变化，请重新选择。","writes":0,
+                                "toolReceipt":{"completed":[],"result":{"state":"scope_invalid","writes":0}}},409)
                     if fields=={"session","action","analysisOffer"} and payload["action"]=="analysis_cancel":
                         return self.output(COMPARISONS.analysis_cancel(owner,payload["analysisOffer"]))
                     # 计划由当前已授权用户单独选择，不把模型输出作为来源事实。
@@ -648,7 +653,8 @@ class Handler(BaseHTTPRequestHandler):
                         db.execute("PRAGMA query_only=ON")
                         db.execute("BEGIN")
                         at=datetime.now(timezone.utc)
-                        draft=DRAFTS.consume(owner,payload["draftToken"],session_memory.epoch(db,owner),at=at)
+                        draft_epoch=session_memory.epoch(db,owner)
+                        draft=DRAFTS.consume(owner,payload["draftToken"],draft_epoch,at=at)
                         if draft!={"tool":payload["tool"],"query":payload["scope"]}:
                             return self.output({"error":"提议已失效或时段不符，请重新查询。"},409)
                         if draft["tool"]=="plan.review":
@@ -661,9 +667,14 @@ class Handler(BaseHTTPRequestHandler):
                             return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],
                                                     note="请在复习面板核对时段，尚未创建待办。",writes=0))
                         if draft["tool"]=="tasks.suggest_move":
-                            plan=TASKS.review(owner,draft["query"],at=at)
+                            db.rollback()
+                            try:
+                                plan=TASKS.review(owner,draft["query"],at=at,
+                                    current=lambda current_db:session_memory.epoch(current_db,owner)==draft_epoch)
+                            except PermissionError:
+                                return self.output({"error":"日程授权已变化，请重新查询。","writes":0},409)
                             return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],
-                                                    note=plan["text"],plan=plan,writes=0))
+                                                    note=plan["text"],plan=plan,toolReceipt=plan["toolReceipt"],writes=0))
                         note=task_loop.agenda_preview(db,draft["query"],at,
                                                       conflicts=draft["tool"]=="tasks.conflicts")
                     return self.output(dict(state="preview_only",tool=draft["tool"],scope=draft["query"],note=note,writes=0))
@@ -1007,7 +1018,17 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             answer=research_desk.compare_claim(owner,payload,infer_claim)
                         except (Busy,TimeoutError,RuntimeError):
-                            return self.output({"error":"模型暂不可用，请重新查看来源。"},503)
+                            return self.output({"error":"模型暂不可用，请重新查看来源。","writes":0,
+                                "toolReceipt":{"completed":[],"result":{"state":"unavailable","sources":0,"writes":0}}},503)
+                        except PermissionError:
+                            return self.output({"error":"授权已失效或范围不符。请重新预览。","writes":0,
+                                "toolReceipt":{"completed":[],"result":{"state":"scope_invalid","sources":0,"writes":0}}},409)
+                        except (ValueError,KeyError) as exc:
+                            wrong=str(exc)=="invalid_evidence"
+                            state="invalid_evidence" if wrong else "invalid_model_result" if str(exc) in ("invalid_model_result","invalid_comparison_result") else "invalid_scope"
+                            message="模型未正确对应两页的摘录编号，无法采信。" if wrong else "模型没有返回有效的双页判断，未产生结论。" if state=="invalid_model_result" else "输入或来源不匹配，请重新预览。"
+                            return self.output({"error":message,"state":state,"sources":[],"writes":0,
+                                "toolReceipt":{"completed":[],"result":{"state":state,"sources":0,"writes":0}}},422)
                         return self.output(answer)
                     if payload.get("action") == "compare_start":
                         result = research_desk.request(owner, payload)

@@ -177,9 +177,11 @@ class ResearchDesk:
             with self.lock:
                 c = self._compare_locked(owner, key, public_web.network())
                 revision = c.get("revision", 0)
+                claim_snapshot=c.get("last_claim")
             # The commit predicate also runs under desk.lock; do not reacquire it.
             def current():
-                return self.compares.get(key) is c and c.get("revision", 0) == revision
+                return (self.compares.get(key) is c and c.get("revision", 0) == revision
+                        and c.get("last_claim") is claim_snapshot and not c.get("evaluating"))
             stage, review = self.plan_report(owner, key, output, current)
             if review["state"] == "preview":
                 with self.lock:
@@ -249,7 +251,7 @@ class ResearchDesk:
             return result
 
     def compare_claim(self, owner, payload, infer):
-        from ports.web.claim_review import compare
+        from ports.web.claim_stage import OriginClaimStage, ORIGIN_CLAIM
         if set(payload)!={"action","id","review","pair","claim"} or type(payload["id"]) is not str:
             raise ValueError()
         key=payload["id"]
@@ -259,6 +261,7 @@ class ResearchDesk:
             if not token or token[0]!=payload["review"] or token[1]!=c["records"] or c["pending"]:
                 raise PermissionError()
             del c["review"]
+            c.pop("last_claim",None)
             c["evaluating"]=token
         def guard():
             with self.lock:
@@ -266,14 +269,18 @@ class ResearchDesk:
                         or c["records"]!=token[1] or c.get("evaluating") is not token):
                     raise PermissionError()
 
-        def scoped_infer(prompt,raw):
-            guard()
-            return infer(prompt,raw)
-
         try:
-            summary=self.compare_review(owner,key,expected=token[1])
-            result=compare(summary,payload["pair"],payload["claim"],scoped_infer)
-            guard()
+            # 原票据已经消耗；统一工具图现只得到获准的只读两步，不扩大访问范围。
+            stage=OriginClaimStage(guard,lambda:self.compare_review(owner,key,expected=token[1]),
+                                   payload["pair"],payload["claim"],infer)
+            result=execute(stage,ORIGIN_CLAIM)
+            receipt=stage.host_claim_receipt()
+            with self.lock:
+                if (self._compare_locked(owner,key,public_web.network()) is not c or c["pending"]
+                        or c["records"]!=token[1] or c.get("evaluating") is not token):
+                    raise PermissionError()
+                # 同一原站观察的最新可信核验，仅暂存；没有自动报告或写入。
+                c["last_claim"]=dict(receipt,revision=c.get("revision",0),id=secrets.token_urlsafe(18))
             return result
         finally:
             with self.lock:
@@ -306,6 +313,7 @@ class ResearchDesk:
                     raise PermissionError()
                 c.pop("review",None)
                 c.pop("evaluating",None)
+                c.pop("last_claim",None)
                 c["revision"]=c.get("revision",0)+1
                 c["pending"]=key
                 until=min(until,c["until"])

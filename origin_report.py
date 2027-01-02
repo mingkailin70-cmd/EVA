@@ -10,10 +10,44 @@ from ports.web.origin_summary import summarize
 from project_report import TempOutput, render_report_docx, sha
 
 
-def _draft(summary):
+def _claim_lines(summary, receipt, numbers):
+    # 仅记录同批受信结果，逐项回查摘要中的原文和两种SHA；不把缺失当反对。
+    pair=tuple(receipt["pair"])
+    result=receipt["result"]
+    if (pair not in [tuple(x) for x in summary["candidate_pairs"]] or len(pair)!=2
+            or result.get("claim_proven") is not False or result.get("factual_independence_verified") is not False
+            or result.get("publisher_independence_verified") is not False or result.get("writes")!=0):
+        raise PermissionError("claim_report_scope_changed")
+    by_url={o["url"]:o for o in summary["observations"]}
+    evidence={}
+    for item in result["evidence"]:
+        url=item["url"]
+        if (url not in pair or url in evidence or item["label"] not in ("支持","反对")):
+            raise PermissionError("claim_report_evidence_changed")
+        o=by_url[url]
+        if (item["body_sha256"]!=o["body_sha256"] or (item["excerpt"],item["sha256"]) not in
+                zip(o["excerpts"],o["excerpt_sha256"])):
+            raise PermissionError("claim_report_evidence_changed")
+        evidence[url]=item
+    expected="insufficient" if len(evidence)!=2 else "conflict" if len({e["label"] for e in evidence.values()})==2 else "agree"
+    origin_status=next((o["status"] for o in summary["origin_checks"] if tuple(o["urls"])==pair),"unknown")
+    if expected!=result["verdict"] or origin_status!=result["origin_status"]:
+        raise PermissionError("claim_report_result_changed")
+    outcomes={"conflict":"两份摘录意见冲突，不能得出事实结论。","agree":"两份摘录判断同向，但不能得出事实结论。","insufficient":"摘录不足，不能作双源判断。"}
+    lines=["", "三、已确认的陈述核验（仅本机模型判断）", "待核陈述："+receipt["claim"],
+           "判断："+outcomes[expected],"事实与来源独立性均未证实；共同来源或引用关系不得独立计数。"]
+    for url in pair:
+        item=evidence.get(url)
+        lines.append(f"来源 {numbers[url]}（{url}）："+(item["label"] if item else "不足；没有取得支持/反对的有效引文。"))
+        if item:
+            lines.extend(["判别引用："+item["excerpt"],"摘录 SHA-256："+item["sha256"],"正文 SHA-256："+item["body_sha256"]])
+    return lines
+
+
+def _draft(summary, claim=None):
     now = datetime.now(timezone.utc)
-    lines = ["网页原文证据报告（仅记录观察）", "检索主题：" + summary["term"],
-             "语义一致性未评估；事实独立性未验证；不能据此确认结论或排除冲突。",
+    lines = ["网页原文证据与陈述核验报告（观察及模型判断）" if claim else "网页原文证据报告（仅记录观察）", "检索主题：" + summary["term"],
+             "仅所选陈述经本机模型比较；事实独立性未验证；不能据此确认结论或排除冲突。" if claim else "语义一致性未评估；事实独立性未验证；不能据此确认结论或排除冲突。",
              "", "一、原站观察及匹配摘录"]
     sources = summary["observations"]
     if not any(o["excerpt_sha256"] for o in sources):
@@ -47,7 +81,11 @@ def _draft(summary):
         lines.append(f"来源 {numbers[a]} / {numbers[b]}：{states[item['status']]}。")
     if not summary["candidate_pairs"]:
         lines.append("不同发布者的可比较原文证据不足。")
-    lines.extend(["", "三、待核事项", "需人工核对摘录中的一致、差异及冲突；未判定语义、事实真伪或因果关系。"])
+    if claim:
+        lines.extend(_claim_lines(summary,claim,numbers))
+        lines.extend(["", "四、待核事项", "需人工复核所选陈述及原文；未证实事实真伪或因果关系。"])
+    else:
+        lines.extend(["", "三、待核事项", "需人工核对摘录中的一致、差异及冲突；未判定语义、事实真伪或因果关系。"])
     text = "\n".join(lines)
     digest = sha(text.encode("utf-8"))
     # 预览时也校验正式 DOCX 的真实可渲染性，不延迟到确认后发现无效字符。
@@ -68,7 +106,7 @@ class OriginReport:
             raise PermissionError("origin_report_session")
         desk = self.desk
         c = desk._compare_locked(owner, task, public_web.network())
-        if c["pending"] is not None or not c["records"]:
+        if c["pending"] is not None or not c["records"] or c.get("evaluating"):
             raise PermissionError("origin_report_incomplete")
         records = deepcopy(c["records"])
         def current(user, supplied_session, supplied_task):
@@ -76,11 +114,14 @@ class OriginReport:
                     and desk._compare_locked(owner, task, public_web.network()) is c
                     and c["pending"] is None and c["records"] == records)
         summary = summarize(owner, session, task, c["term"], records, current)
-        text, digest = _draft(summary)
+        claim=c.get("last_claim")
+        if claim and claim["revision"]!=c.get("revision",0):
+            raise PermissionError("claim_report_scope_changed")
+        text, digest = _draft(summary,claim)
         if not current(owner, session, task):
             raise PermissionError("origin_report_scope_changed")
         binding = (owner, session, task, c.get("revision", 0), c["route"], records,
-                   str(self.output.root), self.output.instance, digest)
+                   str(self.output.root), self.output.instance, claim["id"] if claim else None, digest)
         return c, text, digest, binding
 
     def preview(self, owner, session, task, *, expected_binding=None):

@@ -595,6 +595,7 @@ function chatSources(box,call,current,query,ranked){
         const labels={agree:'两页摘录均'+result.evidence[0]?.label+'该陈述',conflict:'两页摘录对该陈述意见冲突',insufficient:'摘录不足，无法作双源判断'}
         if(!labels[result.verdict])throw Error('未核实比较结果。')
         answer.textContent='模型判断：'+labels[result.verdict]+'。'+(reasons[result.origin_status]||'来源独立性未核实')+'；事实未证实。'
+        if(reportEnabled)lifeNode(answer,'p','关闭来源核验后，可预览含本次陈述核验的 Word 报告；保存仍需另行确认。')
         for(const e of result.evidence){
           lifeNode(answer,'p',e.label+' · '+e.url)
           lifeNode(answer,'blockquote',e.excerpt)
@@ -1207,6 +1208,58 @@ function showToolCard(p,owner,turn){
         msg.textContent=d.items.length?'以下仅为匹配片段，可能截断、分散或存在冲突，请核对原件。':'无完整匹配。'
         for(const item of d.items)lifeNode(box,'p',item.file+' · '+item.ref+' · '+item.quote)
         ticket=null // one-shot read already consumed
+        if(d.items.some(a=>d.items.some(b=>a.file_id!==b.file_id&&a.file!==b.file))){
+          const panel=lifeNode(box,'div','')
+          lifeNode(panel,'p','可选择两份文件的原文对照一条陈述，不自动解决已有冲突。')
+          const select=(name)=>{
+            const node=lifeNode(lifeNode(panel,'label',name+' '),'select','')
+            node.setAttribute('aria-label',name)
+            lifeNode(node,'option','请选择已展示片段').value=''
+            d.items.forEach((item,i)=>{lifeNode(node,'option',item.file+' · '+item.quote.slice(0,90)).value=String(i)})
+            return node
+          }
+          const left=select('左侧项目片段'),right=select('右侧项目片段')
+          const claim=lifeNode(panel,'input','');claim.setAttribute('aria-label','待核项目陈述');claim.maxLength=240
+          const go=lifeNode(panel,'button','预览项目原文对照');go.type='button';go.disabled=true
+          const note=lifeNode(panel,'p','选择不同文件的两条原文，并输入有明确范围的陈述。')
+          function valid(){
+            const a=d.items[Number(left.value)],b=d.items[Number(right.value)]
+            return left.value!==''&&right.value!==''&&a.file_id!==b.file_id&&a.file!==b.file&&!!claim.value.trim()
+          }
+          left.onchange=right.onchange=claim.oninput=()=>{go.disabled=!valid()}
+          go.onclick=async()=>{
+            if(!current()||go.disabled||!valid()||ticket)return
+            go.disabled=left.disabled=right.disabled=claim.disabled=true;askFromCard=null
+            const selected=[d.items[Number(left.value)],d.items[Number(right.value)]]
+            try{
+              const v=await call({action:'prepare_kb_followup',question:approvedQuery,followup:{mode:'compare_claim',question:claim.value.trim(),refs:selected.map(x=>x.ref)}})
+              ticket=v.requestId
+              if(!current()){release();return}
+              if(v.state!=='await_consent'||!ticket)throw Error('未核实授权范围。')
+              note.textContent=v.note
+              go.textContent='确认重新读取并对照';go.disabled=false
+              go.onclick=async()=>{
+                if(!current()||go.disabled||!ticket)return
+                go.disabled=true
+                try{
+                  const res=await call({action:'confirm',requestId:ticket})
+                  if(!current())return
+                  const reply=res.reply
+                  if(res.state!=='read_only'||res.completion!=='project_passage_answer'||res.writes!==0||!reply)throw Error('未获有效回执。')
+                  if(reply.state==='invalid'){note.textContent=reply.text;return}
+                  if(reply.state!=='compared'||reply.claim_proven!==false||reply.factual_independence_verified!==false||reply.sources?.length!==2||reply.sources.some((src,i)=>src.ref!==selected[i].ref||src.file!==selected[i].file||src.file_id!==selected[i].file_id||src.content_sha256!==selected[i].content_sha256||!src.quote||!selected[i].quote.startsWith(src.quote)))throw Error('出处未核实。')
+                  const labels={agree:'两份片段均'+reply.sources[0].label+'该陈述',conflict:'两份片段对该陈述冲突',insufficient:'片段不足，不能作双份判断'}
+                  note.textContent=(labels[reply.verdict]||'未核实结论')+'。'+reply.text+(reply.sameContent?' 两文件内容SHA相同，不作独立来源。':'')+(reply.sourceConflictCount||reply.conflictsTruncated?' 已登记冲突仍未解决。':'')
+                  for(const src of reply.sources){
+                    lifeNode(panel,'p',src.label+' · '+src.file+' · '+src.quote)
+                    lifeNode(panel,'small','文件 SHA-256 '+src.content_sha256+' · 位置 '+JSON.stringify(src.location))
+                  }
+                }catch(e){if(current())note.textContent='对照未核实，请重新检索。'+e.message}
+                finally{release();go.remove()}
+              }
+            }catch(e){release();if(current())note.textContent='未核实对照范围。'+e.message}
+          }
+        }
         if(d.items.length&&!d.conflicts?.length&&!d.conflictsTruncated){
           const items=d.items.slice(0,6)
           const label=lifeNode(box,'label','')

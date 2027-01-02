@@ -164,7 +164,10 @@ class GoalHost:
             if kb:note=("关键词「"+question+"」；仅本次只读检索已登记项目 "+b.project.name+
                 " 的有界本地索引原文（含明确获准工作表的字面单元格）。非联网、非语义/向量检索、不修改文件。")
             if extra:
-                note+=f" 重新核对前{len(extra[1])}条片段，仅将每条前600字符和本次追问交给本机模型，不带聊天或记忆，不保存。"
+                if len(extra)==3:
+                    note+=" 重新核对原项目版本及两条明确选择的片段（须来自不同文件）；只将每条前600字符与陈述交给本机模型，不带聊天或记忆，不保存。"
+                else:
+                    note+=f" 重新核对前{len(extra[1])}条片段，仅将每条前600字符和本次追问交给本机模型，不带聊天或记忆，不保存。"
             if kb and coords:
                 table,row,label,value=coords
                 note=f"只读对照两份 Word 的 XML 表 {table} 行 {row}，科目格 {label} 和金额格 {value}。仅展示这四格，不生成副本。"

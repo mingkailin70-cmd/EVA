@@ -5,6 +5,7 @@ import time
 GOAL="project-record-preview"
 KB_GOAL="project-kb-search"
 KB_SEARCH="project.search_passages"
+KB_ANSWER="project.answer_passages"
 REVIEW_GOAL="project-agenda-review"
 PERSONAL_REVIEW_GOAL="personal-project-agenda-review"
 REPORT_GOAL="project-weekly-report-preview"
