@@ -107,9 +107,10 @@ def routing(rows):
                                           bool(r.get("diagnostics",{}).get("failure")) for r in tools))
 
 
-def brevity(turns):
+def brevity(turns, *, followups=()):
     from response_length import prefers_brief,limit
-    soft=[t for t in turns if prefers_brief(t["q"]) and limit(t["q"]) is None]
+    soft=[t for i,t in enumerate(turns)
+          if prefers_brief(t["q"],has_history=i in followups) and limit(t["q"]) is None]
     def consistent(t):
         check=t.get("length_check") or {}
         size=len(t["text"])
@@ -121,6 +122,22 @@ def brevity(turns):
                 requested=len(soft),within_target=sum(len(t["text"])<=120 for t in soft),
                 missing_or_inconsistent=sum(not consistent(t) for t in soft),
                 performance=performance(soft))
+
+
+def conversation_brevity(history):
+    """Count each delivered turn once, keeping incomplete groups out of the denominator."""
+    rows, followups = [], set()
+    groups = 0
+    for group in history:
+        if group["status"] != "done":
+            continue
+        groups += 1
+        for index, turn in enumerate(group["turns"]):
+            if index:
+                followups.add(len(rows))
+            rows.append(turn)
+    return dict(groups=groups, turns=len(rows), followup_turns=len(followups),
+                **brevity(rows, followups=followups))
 
 
 def dialogue(matrix):
@@ -135,7 +152,7 @@ def dialogue(matrix):
                   recovered_returns=performance(recovered),
                   without_confirmed_recovery=len(malformed)-len(recovered))
     ordinary=turns("问答")
-    return dict(schema_errors=schema_counts(attempts),mixed_output=mixed_counts(attempts), repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), multi_turn=performance(turns("多轮")),
+    return dict(schema_errors=schema_counts(attempts),mixed_output=mixed_counts(attempts), repair=repair, ordinary=performance(ordinary), brevity=brevity(ordinary), all_turn_brevity=conversation_brevity(matrix.history), multi_turn=performance(turns("多轮")),
                 short_returns=sum(len(t["text"])<=120 for t in ordinary),
                 content_verified=0)
 

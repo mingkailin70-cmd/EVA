@@ -150,6 +150,15 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(result["content_verified"],0)
         self.assertNotIn("private",json.dumps(result))
 
+    def test_followup_shortening_counts_only_inside_completed_groups(self):
+        from qa.window_metrics import conversation_brevity
+        first=dict(q="再短一点",text="仍然没有历史")
+        reply=dict(q="再短一点",text="长"*122)
+        result=conversation_brevity([dict(status="done",turns=[first,reply]),
+                                      dict(status="error",turns=[first,reply])])
+        self.assertEqual((result["groups"],result["turns"],result["followup_turns"]),(1,2,1))
+        self.assertEqual((result["requested"],result["within_target"]),(1,0))
+
     def test_brevity_recounts_visible_text(self):
         from qa.window_metrics import brevity
         rows=[dict(q="请简短回答，问题",text="长"*121,length_check=dict(targetChars=120,chars=3,withinTarget=True)),
